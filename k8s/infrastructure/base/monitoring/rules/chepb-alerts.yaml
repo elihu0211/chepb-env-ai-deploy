@@ -306,7 +306,7 @@ spec:
         # 大批跑的時候才撞得到，而那時它是 warning、依通知政策只進日誌。
         #
         # 絕對速率判準下，生成節點降級比率可以長期接近一半而告警從不觸發，「沒收到
-        # 告警」因此不是健康的證據。上游 api.ithu.tw 的結構化輸出失效以時間窗形式出現，
+        # 告警」因此不是健康的證據。上游的結構化輸出失效以時間窗形式出現，
         # 不是本倉能修的，但降級比率必須看得見。
         #
         # 分母用 chepb_agent_node_invocation_total（該 variant 全部 status 的生成節點
@@ -352,7 +352,7 @@ spec:
               但串流沒產出任何 JSON（可重試、常見成因是推理吃光輸出配額）；
               malformed_output＝content 解不出 JSON（可重試、上游沒照 response_format 改吐散文）；
               schema＝欄位不全的 ValidationError（不可重試）；timeout＝節點內逾時。
-              查 LiteLLM 與 gpt-oss-120b (iThu) 端點；本倉側可看的證據在
+              查 LiteLLM 與系統設定接的上游推論端點；本倉側可看的證據在
               llm.structured_output.empty 這條 log。
 
         - alert: SmartQueryCitationFabricationRateHigh

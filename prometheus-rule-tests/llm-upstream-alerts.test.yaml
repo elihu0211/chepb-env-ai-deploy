@@ -132,7 +132,7 @@ tests:
       # 正常低量逾時（staging）：30 分鐘內只增加 1 次——不響。
       - series: 'litellm_deployment_failure_responses_total{namespace="chepb-staging",exception_status="408",requested_model="default"}'
         values: '3x20 4x40'
-      # 502 與 batch／gpt-oss-120b 群組不算：即使大量增加也不響。
+      # 502（structured 群組）與 batch 群組的 408 不算：即使大量增加也不響。
       - series: 'litellm_deployment_failure_responses_total{namespace="chepb-staging",exception_status="502",requested_model="structured"}'
         values: '0+5x60'
       - series: 'litellm_deployment_failure_responses_total{namespace="chepb-staging",exception_status="408",requested_model="batch"}'

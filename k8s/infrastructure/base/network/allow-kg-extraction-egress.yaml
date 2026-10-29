@@ -14,7 +14,7 @@ spec:
     - Egress
   egress:
     # litellm-proxy（同 ns，chepb 自有 LLM gateway）— LLM-driven CITES + Concept extraction
-    # Uses LLM_BASE_URL=http://litellm-proxy:4000 → gpt-oss-120b（iThu，外部 HTTPS）。
+    # Uses LLM_BASE_URL=http://litellm-proxy:4000 → 外部推論端點（HTTPS；實際模型由系統設定決定）。
     - ports:
         - protocol: TCP
           port: 4000

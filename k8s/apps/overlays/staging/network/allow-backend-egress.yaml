@@ -50,7 +50,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8333
-    # litellm-proxy（同 ns，chepb 自有 LLM gateway）— litellm 路由至 iThu gpt-oss-120b
+    # litellm-proxy（同 ns，chepb 自有 LLM gateway）— litellm 再路由至系統設定指定的外部推論端點
     - to:
         - podSelector:
             matchLabels:

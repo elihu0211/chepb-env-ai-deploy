@@ -52,6 +52,9 @@ configMapGenerator:
   - name: chepb-regulations-flags
     envs:
       - regulations-flags.env
+  - name: chepb-knowledge-backend
+    envs:
+      - knowledge-backend.env
   # rag-config.yaml 與 moenv-config.yaml 的單一真相來源皆位於本目錄。
   - name: chepb-rag-config
     files:
@@ -93,6 +96,8 @@ resources:
   - servicemonitor-penalty-enrich-controller.yaml
   - cronjob-classify-concept-facets.yaml
   - cronjob-backfill-chunk-positions.yaml
+  # 過渡：RAGFlow → Postgres kb 同步，RAGFlow 退場時刪除
+  - cronjob-sync-ragflow-to-kb.yaml
   - service-active.yaml
 
   - servicemonitor.yaml

@@ -317,6 +317,12 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-backfill-chunk-positions
+  - path: patches/patch-sync-ragflow-to-kb-cronjob.yaml
+    target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: chepb-sync-ragflow-to-kb
   - path: patches/patch-housekeeping-daily-cronjob.yaml
 
     target:

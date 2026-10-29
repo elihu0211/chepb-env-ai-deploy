@@ -11,7 +11,8 @@ metadata:
   namespace: chepb-staging
 spec:
   hard:
-    requests.memory: 38Gi
+    # 2026-10-29：38Gi→39Gi，跟著 CNPG 2Gi→3Gi（infrastructure/overlays/staging/cnpg/cluster-patch.yaml）。
+    requests.memory: 39Gi
     requests.cpu: "9"
   scopeSelector:
     matchExpressions:

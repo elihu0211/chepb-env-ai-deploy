@@ -94,7 +94,10 @@ spec:
         passwordSecret:
           name: cnpg-staging-litellm-secret
   storage:
-    size: 10Gi
+    # 2026-10-29：10Gi→15Gi（resizeInUseVolumes，線上擴）。RAGFlow 退場後切片與向量進 `kb` schema，
+    # staging 約 10.3 萬片＝表連索引約 0.8GiB，回填當下另有約 1GB WAL；pgdata 原本已用 5.5G。
+    # 量測見 chepb-1150011621-docs `openspec/changes/eval-remove-ragflow/results-stage3.md` §3。
+    size: 15Gi
   # Guaranteed QoS（requests＝limits）：CNPG 官方建議 PostgreSQL 一律 Guaranteed，
   # postmaster OOM score 才會壓到 -997、OOM 時先殺子行程而非整個 instance。
   # https://cloudnative-pg.io/docs/devel/resource_management
@@ -104,13 +107,16 @@ spec:
   # ⚠ check-staging-quota-headroom.py 只加總 Deployment／StatefulSet，看不到 CNPG
   # Cluster／Pooler 的 pod：把本 pod（2Gi）與 pooler 算進去，HPA 全開時的真實 steady
   # 約 36Gi，離 hard 40Gi 剩約 4Gi 而非門禁印的 6Gi。RQ hard 不動，節點帳本不受影響。
+  # 2026-10-29：2Gi→3Gi（仍 Guaranteed）。7 天 working set 峰值 2002Mi 已頂到 2Gi，`kb` schema 加入後熱資料
+  # （HNSW 約 260MiB＋sparse 精確掃描讀的資料列）再多約 0.8GiB；RQ hard 同步 +1Gi（resourcequota.yaml），
+  # 不吃掉既有 rollout surge 的餘裕。量測同上 §3.3–3.4。
   resources:
     requests:
       cpu: "2"
-      memory: 2Gi
+      memory: 3Gi
     limits:
       cpu: "2"
-      memory: 2Gi
+      memory: 3Gi
   backup:
     barmanObjectStore:
       destinationPath: s3://chepb-staging-pg-backups/

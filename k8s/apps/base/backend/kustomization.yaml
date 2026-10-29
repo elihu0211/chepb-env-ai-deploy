@@ -52,6 +52,9 @@ configMapGenerator:
   - name: chepb-regulations-flags
     envs:
       - regulations-flags.env
+  - name: chepb-knowledge-backend
+    envs:
+      - knowledge-backend.env
   # rag-config.yaml 與 moenv-config.yaml 的單一真相來源皆位於本目錄。
   - name: chepb-rag-config
     files:

@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # chepb-owned LLM gateway（litellm-proxy）。chepb workload → litellm-proxy:4000（同 ns）
-# → gpt-oss-120b（iThu，外部 HTTPS）。
+# → 外部推論端點（HTTPS；實際模型由系統設定決定，見下段）。
 #
 # store_model_in_db 啟用後，primary/backup 兩個角色的實際供應商設定（model/api_base/
 # api_key/能力標記）改由系統設定頁面透過 backend → LiteLLM Admin API 秒級更新，存在

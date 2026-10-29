@@ -231,13 +231,10 @@ spec:
             # 讓 prisma-python 找到 install-npm initContainer 準備好的 npm（見上）
             - name: PATH
               value: "/npm-runtime/bin:/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin"
-            # 2026-09-19 prod 量測：api.bazaarlink.ai 的 Cloudflare DNS 含 AAAA，但
-            # 叢集 pod 沒有全域 IPv6（只有 fe80）。openai SDK 經 getaddrinfo 拿到
-            # AAAA-only、或先連 AAAA 卻沒有 IPv6 路由時丟 Connection error；LiteLLM
-            # 映成 HTTP 500 OpenAIException，Fallbacks=None → backend fail_closed →
-            # 使用者卡片「這次無法完成查詢」。同日對 IPv4 104.21.27.200 /
-            # 172.67.169.186 帶 SNI api.bazaarlink.ai + DB 解密 key 是 HTTP 200
-            # pong；default-backup（api.ithu.tw、IPv4-only）本來就 200。根治是讓
+            # 叢集 pod 沒有全域 IPv6（只有 fe80）。上游 DNS 含 AAAA 時，openai SDK 經
+            # getaddrinfo 拿到 AAAA-only、或先連 AAAA 卻沒有 IPv6 路由時丟 Connection
+            # error；LiteLLM 映成 HTTP 500 OpenAIException，Fallbacks=None → backend
+            # fail_closed → 使用者卡片「這次無法完成查詢」。根治是讓
             # LiteLLM 行程 getaddrinfo 只走 AF_INET（/etc/litellm-ipv4/sitecustomize.py），
             # 不是把 readiness 指去 /health?model=default（全域 primary 掛掉會把
             # backup 也摘掉）、也不是恢復 cooldown／靜默 vendor fallback。
@@ -303,7 +300,7 @@ spec:
             failureThreshold: 3
           readinessProbe:
             # /health/readiness：只探 DB／行程就緒，不打上游 LLM。官方
-            # /health?model=default 會真的呼叫 model group，primary（bazaarlink）
+            # /health?model=default 會真的呼叫 model group，primary
             # 掛掉時連 backup 也會被標 NotReady——不要改成那條來「修」AAAA／連線問題。
             httpGet:
               path: /health/readiness

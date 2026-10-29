@@ -10,8 +10,8 @@ spec:
   # 是一段有起訖的窗，而重試階梯（initial_interval=8、backoff=2）三次全部落在 27 秒的
   # 真實跨度內。要決定「把間隔拉長」還是「把恢復移到請求之外」，缺的就是窗長。
   #
-  # 只掛 staging：上游端點兩區共用（皆為 api.ithu.tw 的同一個模型群組），量一區就夠，
-  # 沒有理由對正式區多打一份流量。
+  # 只掛 staging：兩區系統設定接同一個上游時量一區就夠，沒有理由對正式區多打一份流量；
+  # 兩區改接不同上游時要重新評估。
   schedule: "*/15 * * * *"
   timeZone: Asia/Taipei
   # Forbid + activeDeadlineSeconds < 排程間隔：上一輪還沒收尾就不開下一輪，避免探針自己

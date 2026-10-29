@@ -18,18 +18,16 @@ litellm_settings:
   callbacks: ["prometheus"]
   # 客戶端送了上游 provider 不支援的參數時，靜默丟棄而不是整個呼叫回 UnsupportedParamsError。
   #
-  # 起因（2026-09-02 事故止血）：`structured` 群組（gpt-oss-120b）收到 `reasoning_effort`，
-  # litellm 判定該 provider 不接受，整個呼叫回 UnsupportedParamsError；沒有 fallback，該群組
-  # 全面不可用（classify fail_closed → golden eval 當輪全數無效）。當時誰在送這個參數沒有查出來。
+  # 起因：上游不接受的參數（例如 `reasoning_effort`）會讓 litellm 整個呼叫回
+  # UnsupportedParamsError；沒有 fallback 時該群組全面不可用（classify fail_closed）。
   #
   # 現況（2026-09-12 c29b0d8ff 起）：**backend 刻意送 `reasoning_effort`**。全域值是
   # backend/llm-config.env 的 `LLM_REASONING_EFFORT`，節點層級覆寫（如分類）在
   # regulations-flags.env；由 shared/infrastructure/llm/client.py `_build_llm` 放進 request body，
   # 設定為 None（不設）才不送。
-  #   * prod 上游（gpt-5.6-luna-pro）支援，這個值會生效。
-  #   * staging 上游（gpt-oss-120b）不支援，**被這裡的 drop_params 靜默丟棄**：送出不報錯，但
-  #     完全不生效（2026-07-28 實測三種 effort 值輸出逐位元組相同）。所以 staging 的延遲與輸出
-  #     不反映 reasoning_effort 的效果，不能拿 staging 數字推 prod。
+  #   * 生不生效取決於系統設定（LiteLLM 資料庫）接的模型，換模型後要重驗。上游支援就生效；
+  #     不支援就**被這裡的 drop_params 靜默丟棄**：送出不報錯，但完全不生效。不支援的那一區，
+  #     延遲與輸出不反映 reasoning_effort 的效果，不能拿它的數字推另一區。
   #
   # 取捨：drop_params 是 proxy 全域的，往後任何「客戶端送了 provider 不支援的參數」都會被靜默
   # 丟棄而不是回 400。對這個 gateway 划算——它同時服務 backend 各節點、系統設定頁的測試連線、

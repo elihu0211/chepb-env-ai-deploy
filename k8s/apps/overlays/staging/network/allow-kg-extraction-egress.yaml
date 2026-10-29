@@ -13,8 +13,8 @@ spec:
     - Egress
   egress:
     # litellm-proxy（同 ns，chepb 自有 LLM gateway）— LLM-driven CITES + Concept extraction
-    # Uses LLM_BASE_URL=http://litellm-proxy:4000；litellm 再連外部 LLM endpoint（iTHU gpt-oss-120b，
-    # 見 B06-LiteLLM-推論閘道）。舊的 vllm.shared-ai namespace 已於 !2864 移除，不存在。
+    # Uses LLM_BASE_URL=http://litellm-proxy:4000；litellm 再連外部 LLM endpoint（實際模型由
+    # 系統設定決定，見 B06-LiteLLM-推論閘道）。舊的 vllm.shared-ai namespace 已於 !2864 移除，不存在。
     # pods MUST NOT 直接連任何推論後端（一律經 litellm 路由）。
     - ports:
         - protocol: TCP

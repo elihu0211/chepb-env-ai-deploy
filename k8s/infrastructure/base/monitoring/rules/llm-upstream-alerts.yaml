@@ -1,4 +1,5 @@
-# 上游 LLM（api.ithu.tw，LiteLLM primary／backup 都指向它）不可用的偵測。
+# 上游 LLM（東海 LLM API，api.ithu.tw）不可用的偵測。探針目標寫死這個主機
+# （apps/base/llm-upstream-probe）；系統設定改接其他上游時，探針目標與本檔要一起改。
 #
 # 2026-10-22 事故（UTC+8 12:42–14:57）：prod 對外 IP 的封包被上游靜默丟棄約兩小時，每一輪走 LLM 的
 # 諮詢都降級，沒有任何告警。根因在我們控制之外（東海網管那一側），缺口在偵測：

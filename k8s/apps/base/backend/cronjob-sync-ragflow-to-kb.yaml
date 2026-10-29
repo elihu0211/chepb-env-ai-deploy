@@ -1,0 +1,143 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-sync-ragflow-to-kb
+spec:
+  # 過渡設施：檢索讀 Postgres kb、入庫仍在 RAGFlow（唯一真值）。每 2 分鐘把 RAGFlow 的新增、修改、刪除
+  # 同步進 kb（backend/src/chepb/contexts/knowledge/infrastructure/ragflow_kb_sync.py）。RAGFlow 退場時連同
+  # CLI 與本檔整支刪除。
+  #
+  # 兩區都部署、不 suspend：CLI 在 KNOWLEDGE_BACKEND 不是 postgres 時立即 exit 0（一行 info 日誌），
+  # 旗標切換或回退都不必另外動這支。旗標來自 chepb-knowledge-backend ConfigMap，與 chepb-backend 同源。
+  #
+  # 版本相同的文件連切片都不列，穩態一輪只是每個知識庫幾次列表；每輪處理量另有上限
+  # （--max-documents／--max-reembed-chunks／--time-budget-seconds），剩下的下一輪接續。
+  schedule: "*/2 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  # 錯過一次就等下一次（2 分鐘後），不補跑。
+  startingDeadlineSeconds: 100
+  jobTemplate:
+    spec:
+      # 不重試：下一次排程就是重試，失敗訊號由該次的 level=error 摘要與 Job 失敗帶出。
+      backoffLimit: 0
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗（批次 class 在節點上最低，常被搶佔）。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+      # 時間預算 240 s 之後不再開始新文件，留給進行中那份與收尾。
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: chepb-sync-ragflow-to-kb
+            postgres-access: "true"
+            ragflow-access: "true"
+            embedding-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sync-ragflow-to-kb
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - python
+            - -m
+            - chepb.cli.sync_ragflow_to_kb
+            - --max-documents
+            - "200"
+            - --max-reembed-chunks
+            - "2000"
+            - --time-budget-seconds
+            - "240"
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            # 走 pooler（chepb-postgres），與 chepb-backend 主容器同一組連線：kb 的 RLS 範圍以交易層級
+            # set_config 帶入，transaction pooling 下不會外漏。
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
+            - name: RAGFLOW_BASE_URL
+              value: http://chepb-ragflow
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            - name: PYTHONUNBUFFERED
+              value: '1'
+            envFrom:
+            - configMapRef:
+                name: chepb-knowledge-backend
+            - configMapRef:
+                name: chepb-embedding-config
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: chepb-ragflow-api-secret
+                optional: true
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+            resources:
+              # 無本地模型：編碼走 chepb-embedding。記憶體峰值是一份文件的舊向量（每片 1024 維）＋新切片。
+              requests:
+                cpu: "50m"
+                memory: "384Mi"
+              limits:
+                memory: "1024Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+            - mountPath: /etc/chepb/rag-config.yaml
+              name: rag-config
+              subPath: rag-config.yaml
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 100Mi
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+              - key: law_category_mapping.yaml
+                path: law_category_mapping.yaml
+          - name: rag-config
+            configMap:
+              name: chepb-rag-config
+              items:
+              - key: rag-config.yaml
+                path: rag-config.yaml

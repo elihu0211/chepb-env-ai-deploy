@@ -94,11 +94,11 @@ spec:
         passwordSecret:
           name: cnpg-staging-litellm-secret
   storage:
-    # 維持 10Gi，不要擴：staging 的 chepb-ssd 是 rancher.io/local-path（allowVolumeExpansion=false），PVC
-    # 改不動，CNPG 會每輪 reconcile 報「only dynamically provisioned pvc can be resized」並卡住同一個 Cluster
-    # 的其他變更（2026-10-29 擴到 15Gi 時，3Gi 記憶體因此遲遲沒套用）。local-path 不強制容量上限，實際可用量
-    # 是節點磁碟（936G，用 43%），kb schema 的增量（約 0.8GiB＋回填 WAL）不受這個數字限制。
-    size: 10Gi
+    # 15Gi：與叢集現值一致，不能改小。!4302 讓 Cluster 記下 15Gi；CNPG admission webhook 拒絕縮小
+    # （"can't shrink existing storage"），改回 10Gi 會讓 Argo sync 失敗並卡住同一個 Cluster 的其他變更
+    # （含 3Gi 記憶體）。staging 的 chepb-ssd 是 rancher.io/local-path（allowVolumeExpansion=false），PVC 實際仍是
+    # 10Gi、無法擴，但 local-path 不強制容量，名義值無影響；實際上限是節點磁碟。
+    size: 15Gi
   # Guaranteed QoS（requests＝limits）：CNPG 官方建議 PostgreSQL 一律 Guaranteed，
   # postmaster OOM score 才會壓到 -997、OOM 時先殺子行程而非整個 instance。
   # https://cloudnative-pg.io/docs/devel/resource_management

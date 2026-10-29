@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-postgres
+  namespace: chepb
+spec:
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+  # Routes to PgBouncer Pooler rather than postgres primary directly.
+  # All clients using "chepb-postgres" hostname go through the Pooler.
+  # Clients using "chepb-postgres-rw" (from CNPG-generated secrets) still go
+  # direct — backend DATABASE_URL migration tracked separately.
+  selector:
+    cnpg.io/poolerName: chepb-postgres-pooler-rw
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-valkey
+  namespace: chepb
+  # servicemonitor-valkey.yaml 的 selector 比對這裡（Service 自己的 metadata.labels），
+  # 不是下面 spec.selector（那是選 pod 用的）——缺了這個 label，Prometheus 端 targets
+  # 永遠是 0（見 apps/base/embedding/service.yaml 同一段註解與踩過的雷）。
+  labels:
+    app: chepb-valkey
+spec:
+  clusterIP: None
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: 6379
+    - name: metrics
+      port: 9121
+      targetPort: 9121
+  selector:
+    app: chepb-valkey
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-valkey-cache
+  namespace: chepb
+  labels:
+    app: chepb-valkey-cache
+spec:
+  clusterIP: None
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: 6379
+    - name: metrics
+      port: 9121
+      targetPort: 9121
+  selector:
+    app: chepb-valkey-cache
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-seaweedfs
+  namespace: chepb
+spec:
+  clusterIP: None
+  ports:
+    - name: master
+      port: 9333
+      targetPort: 9333
+    - name: s3
+      port: 8333
+      targetPort: 8333
+  selector:
+    app: chepb-seaweedfs
+

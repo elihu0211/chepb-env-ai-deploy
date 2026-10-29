@@ -1,0 +1,81 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ragflow-egress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-ragflow
+  policyTypes:
+    - Egress
+  egress:
+    # PostgreSQL (CNPG cluster pods)
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: chepb-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Elasticsearch 已改由 elasticsearch-access capability label 授權（見
+    # allow-elasticsearch-access-egress.yaml），web／worker／datasync 三支都帶了那個
+    # label，這裡不再重複宣告——留著會變成同一件事有兩處真相，改一邊另一邊靜默失準。
+    # Valkey (task queue, Redis-compatible)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-valkey
+      ports:
+        - protocol: TCP
+          port: 6379
+    # SeaweedFS S3 (object storage)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-seaweedfs
+      ports:
+        - protocol: TCP
+          port: 8333
+    # litellm-proxy (LLM + embedding委派)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: litellm-proxy
+      ports:
+        - protocol: TCP
+          port: 4000
+    # chepb-embedding (/v1/embeddings OpenAI-compat)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-embedding
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Internet egress（HuggingFace 模型/tokenizer 下載、外部 LLM/embedding 端點）
+    # RFC1918 + CGNAT carve-out 防橫向移動到其他 k8s namespace（比照 backend）。
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              - "10.0.0.0/8"
+              - "172.16.0.0/12"
+              - "192.168.0.0/16"
+              - "169.254.0.0/16"
+              - "100.64.0.0/10"
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+    # DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

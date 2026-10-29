@@ -1,0 +1,85 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-reconcile-concept-skos
+spec:
+  # 概念層 SKOS 結構違規（冗餘上位邊、S27 衝突的 RELATED、階層循環）的候選對帳，**只有 dry-run**：
+  # 程式本身沒有 --apply（見 chepb.cli.reconcile_concept_skos 模組 docstring 與 OpenSpec change
+  # cleanup-concept-layer-skos-integrity）。產出的是結構化日誌的候選計數，讓 chepb-kg-audit 量到的
+  # skos_* 四項指標有一份可逐邊比對的清單，而不是只剩一個數字。
+  #
+  # 排在 chepb-kg-audit（週一 06:00 UTC）之後 30 分鐘，讀的是同一批資料；兩者都是唯讀，
+  # 不互相等待，只是避免同時掃 Concept 全表。
+  schedule: "30 6 * * 1"           # 週一 06:30 UTC（台北 週一 14:30）
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 五支 SQL：兩個計數、冗餘上位與 RELATED 衝突、四跳以內的循環。10 分鐘上限是防呆。
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-reconcile-concept-skos
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: reconcile-concept-skos
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.reconcile_concept_skos"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            # base 寫死 production（k8s env 優先於 envFrom）；staging overlay 覆蓋回 staging，
+            # 同 patch-audit-interpretation-ragflow-parity-cronjob.yaml 慣例。
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            # ENVIRONMENT=production 會觸發 validate_production_secrets，要求
+            # IDP_ISSUER_URL／IDP_CLIENT_ID／KEYCLOAK_ADMIN_CLIENT_SECRET。這些在 chepb-app-secret。
+            - secretRef:
+                name: chepb-app-secret
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "192Mi"
+              limits:
+                cpu: "500m"
+                memory: "384Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 32Mi

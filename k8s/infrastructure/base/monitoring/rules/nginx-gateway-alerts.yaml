@@ -1,0 +1,173 @@
+# Alerts for the NGINX Gateway Fabric (NGF) ingress and its cert-manager-issued
+# mTLS certificates.
+#
+# ── Why this exists ───────────────────────────────────────────────────────────
+# The cluster suffered two NGF 502 outages in 2026-06:
+#   1. an imperative cert-generator Job rotated the control↔data-plane mTLS certs
+#      out of sync → handshake failure on restart → CrashLoopBackOff (c947a368);
+#   2. a bad /livez livenessProbe 404'd → kubelet killed the control plane in a
+#      loop (fix/ngf-remove-bad-livez-probe).
+# BOTH surfaced as CrashLoopBackOff / unavailable Deployment in the `nginx-gateway`
+# namespace — yet the existing chepb-alerts KubePodCrashLooping rule is scoped to
+# `namespace=~"chepb|chepb-staging"` and never fired. These rules close that blind
+# spot, and add expiry/renewal monitoring for the now cert-manager-managed certs
+# (previously there was zero certificate-expiry visibility — a latent future 502).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: nginx-gateway-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: nginx-gateway.ingress
+      rules:
+        # Catches both historical 502 modes: cert-mismatch CrashLoop and the
+        # bad-liveness-probe kill loop (control plane AND data plane live here).
+        - alert: NGFPodCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="nginx-gateway"}[15m]) > 3
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "NGINX Gateway pod {{ $labels.pod }} crash looping"
+            description: "Pod nginx-gateway/{{ $labels.pod }} restarted {{ $value }} times in 15m — ingress 502 risk. Check mTLS certs (cert-manager) and probes."
+
+        # No available replica in the ingress namespace = cluster-wide ingress down.
+        - alert: NGFDeploymentUnavailable
+          expr: |
+            kube_deployment_status_replicas_available{namespace="nginx-gateway"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "NGINX Gateway deployment {{ $labels.deployment }} has 0 available replicas"
+            description: "Deployment nginx-gateway/{{ $labels.deployment }} has no available replicas for 5m — ingress is down (all routes 502)."
+
+    - name: cert-manager.certificates
+      rules:
+        # NGF control↔data-plane mTLS, the self-signed CA, and all ingress TLS
+        # leaf certs are cert-manager-managed. Requires the cert-manager
+        # ServiceMonitor (servicemonitor-cert-manager.yaml).
+        #
+        # ── Why "renewal overdue" and not "expiring in < N days" / "Ready=False" ──
+        # 2026-09-15: the previous pair could not page on a failed renewal.
+        #   * CertManagerCertExpiringSoon (< 21d) was severity=warning, and warning is
+        #     routed to 'null' by the Alertmanager policy (critical = email only, see
+        #     application-kube-prometheus-stack.yaml). A fixed 21d is also wrong for
+        #     every cert here: LE certs renew at 30d left, NGF leafs at 90d, the CA at
+        #     365d — by the time any of them reaches 21d, renewal has been failing
+        #     for weeks or months.
+        #   * CertManagerCertNotReady does NOT fire on a failed renewal. cert-manager's
+        #     readiness policy chain (internal/controller/certificates/policies/
+        #     policies.go, NewReadinessPolicyChain) only checks secret/spec mismatch and
+        #     CurrentCertificateHasExpired; there is no renewal-time or failed-issuance
+        #     check. Ready stays True until the old cert actually expires, i.e. the
+        #     outage itself.
+        #
+        # The signal that does exist for every Certificate regardless of duration /
+        # renewBefore / renewBeforePercentage is status.renewalTime, exported as
+        # certmanager_certificate_renewal_timestamp_seconds (0 when unset). A healthy
+        # renewal moves it forward within minutes of being reached; if wall-clock time
+        # has passed it and it has not moved, issuance is failing. This is the same
+        # signal the upstream cert-manager-mixin bases CertManagerCertExpirySoon on
+        # (remaining < 70% of the renewal window) — we page earlier than that.
+        #
+        # All expressions aggregate by (namespace, name) so a cert-manager pod restart
+        # (new pod/instance labels) does not reset `for:`.
+
+        # First missed attempt. Informational only (warning → logs). A normal
+        # renewal (ACME HTTP-01 or CA issuer) completes in minutes; 1h past
+        # renewalTime means at least the first attempt failed and cert-manager is in
+        # its exponential retry backoff.
+        - alert: CertManagerCertRenewalDelayed
+          expr: |
+            (
+              time() - max by (namespace, name) (certmanager_certificate_renewal_timestamp_seconds)
+            ) > 3600
+            and max by (namespace, name) (certmanager_certificate_renewal_timestamp_seconds) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} renewal is {{ $value | humanizeDuration }} late"
+            description: "status.renewalTime of Certificate {{ $labels.namespace }}/{{ $labels.name }} passed {{ $value | humanizeDuration }} ago and it has not been renewed yet. cert-manager is retrying with backoff; becomes CertManagerCertRenewalOverdue (critical) if still not renewed."
+            runbook: "kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}; check the latest CertificateRequest / Order / Challenge events and status.lastFailureTime."
+
+        # THE renewal-failure page. Grace = min(24h, 10% of the renewal window) so
+        # it scales down for short-lived certs but never waits more than a day:
+        # LE 90d/renewal at 30d left → 24h; NGF leaf 1y/renewBefore 90d → 24h;
+        # CA 5y/renewBefore 1y → 24h. 24h ≈ 5 failed attempts in cert-manager's
+        # 1h→2h→4h→8h→16h backoff, so this is a persistent failure, not a blip.
+        # `renewal > 0` skips Certificates that have never been issued (those have
+        # Ready=False → CertManagerCertNotReady).
+        - alert: CertManagerCertRenewalOverdue
+          expr: |
+            (
+              time() - max by (namespace, name) (certmanager_certificate_renewal_timestamp_seconds)
+            )
+            > clamp_max(
+                (
+                  max by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds)
+                  - max by (namespace, name) (certmanager_certificate_renewal_timestamp_seconds)
+                ) * 0.1,
+                86400
+              )
+            and max by (namespace, name) (certmanager_certificate_renewal_timestamp_seconds) > 0
+            and max by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds) > 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} renewal failed ({{ $value | humanizeDuration }} past renewal time)"
+            description: "Certificate {{ $labels.namespace }}/{{ $labels.name }} should have been renewed {{ $value | humanizeDuration }} ago but still carries the old certificate. Renewal is failing persistently; Ready stays True until the old certificate expires, at which point TLS for this name breaks."
+            runbook: "kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }} → the newest CertificateRequest → (ACME) Order / Challenge. Common causes: HTTP-01 challenge route unreachable, LE rate limit, issuer/CA secret missing. After fixing the cause, `cmctl renew -n {{ $labels.namespace }} {{ $labels.name }}` skips the remaining backoff."
+
+        # Last-resort backstop independent of renewalTime (e.g. renewBefore mis-set
+        # to almost the full lifetime, or the renewal metric going missing). 7d is a
+        # reaction window before an outage, not a renewal estimate, so it holds for
+        # any duration.
+        - alert: CertManagerCertExpiryImminent
+          expr: |
+            (
+              max by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds) - time()
+            ) < 7 * 86400
+            and max by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds) > 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }}"
+            description: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }} and has not been renewed. TLS for this name breaks at expiry."
+            runbook: "Same as CertManagerCertRenewalOverdue. If renewal cannot be fixed in time, issue a replacement manually and plan for the outage."
+
+        # Ready=False means the secret is missing/mismatched or the certificate has
+        # ALREADY EXPIRED (see readiness policy chain above) — not "renewal failing"
+        # while the old cert is valid; that is CertManagerCertRenewalOverdue.
+        - alert: CertManagerCertNotReady
+          expr: |
+            max by (namespace, name) (certmanager_certificate_ready_status{condition="False"}) == 1
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} not ready"
+            description: "Certificate {{ $labels.namespace }}/{{ $labels.name }} has Ready=False for 1h: the certificate has expired, was never issued, or its secret no longer matches the spec. Clients of this name are likely already failing TLS."
+            runbook: "kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }} (the Ready condition reason names the failing policy), then follow the newest CertificateRequest."
+
+        # Every rule above is silent when the metrics are missing (scrape broken by a
+        # NetworkPolicy / ServiceMonitor change, controller not exporting). The
+        # Deployment-down case is CriticalControllerDown; this covers "running but
+        # not scraped", which would otherwise silently disable renewal alerting.
+        - alert: CertManagerMetricsAbsent
+          expr: |
+            absent(up{job="cert-manager"} == 1)
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: "cert-manager metrics are not being scraped"
+            description: "No successful scrape of job=cert-manager for 1h. Certificate renewal-failure alerts cannot fire until this is fixed."
+            runbook: "kubectl -n monitoring get servicemonitor cert-manager; check the Prometheus target page for job=cert-manager and the cert-manager namespace NetworkPolicy (allow-prometheus-scrape on :9402)."

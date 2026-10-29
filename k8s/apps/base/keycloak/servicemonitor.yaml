@@ -1,0 +1,15 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: chepb-keycloak
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: chepb-keycloak
+  endpoints:
+  # Keycloak 於 management interface（port 9000）暴露 /metrics（--metrics-enabled）。
+  - port: management
+    path: /metrics
+    interval: 30s

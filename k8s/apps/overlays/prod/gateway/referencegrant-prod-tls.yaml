@@ -1,0 +1,15 @@
+# 對稱 overlays/staging/gateway/referencegrant-staging-tls.yaml：cluster-gateway
+# 在 nginx-gateway ns，憑證 Secret 在 chepb ns，跨 namespace 需要這張授權。
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-cluster-gateway-prod-tls
+  namespace: chepb
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      namespace: nginx-gateway
+  to:
+    - group: ""
+      kind: Secret

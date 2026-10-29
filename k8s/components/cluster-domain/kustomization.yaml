@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# 叢集對外網域唯一真相來源。所有 build root（apps/infra/langfuse/argocd overlays）
+# 用 components: 繼承此 component，再以各自的 replacements: 把值注入自己的 leaf 資源。
+# cluster-domain.yaml 標 config.kubernetes.io/local-config: "true" → 僅供 build-time
+# replacements 取值，不部署成任何叢集物件（零新增 deployed object）。
+resources:
+  - cluster-domain.yaml

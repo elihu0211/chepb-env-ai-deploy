@@ -1,0 +1,34 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-litellm-egress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      app: litellm-proxy
+  policyTypes:
+    - Egress
+  egress:
+    # chepb-embedding（同 ns）— litellm 把 bge-m3 embedding 路由至此（RAGFlow 委派）
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-embedding
+      ports:
+        - protocol: TCP
+          port: 8000
+    # 外部 LLM endpoint（OpenAI-compatible，HTTPS）— RFC1918 + CGNAT carve-out
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 443
+    # DNS 由 namespace-wide allow-dns（podSelector:{}）涵蓋，此處不重複

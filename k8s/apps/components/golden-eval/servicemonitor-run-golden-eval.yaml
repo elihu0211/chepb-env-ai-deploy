@@ -1,0 +1,52 @@
+# 比照 servicemonitor-ingest-controller.yaml／servicemonitor-penalty-embed-controller.yaml
+# 的既有慣例（release: kube-prometheus-stack 標籤是 operator 的 serviceMonitorSelector
+# 必要條件，漏掉會被靜默忽略）。
+#
+# 與 CronJob 同在 components/golden-eval，兩區共用。
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: chepb-run-golden-eval
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: chepb-run-golden-eval
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      # 只抓 Ready 的 endpoint。Prometheus Operator 產生的是 `role: endpoints` 的
+      # service discovery，它會把 Endpoints 物件的 notReadyAddresses 一起發現出來，
+      # 預設沒有任何 ready 過濾——對常駐 Deployment 這是刻意的（滾動更新期間仍想看到
+      # 舊 Pod），對一次性 Job 則相反。
+      #
+      # ⚠ 這一層**不是** TargetDown 噪音的解方，不要那樣理解。加它的當下（同一天稍早）
+      # 是這樣假設的，隨後的直接觀察把假設推翻了：2026-09-02 09:33~09:47 逐 15 秒輪詢
+      # 這個 Service 的 Endpoints，看著 5 個 Job Pod 一個個跑完退出，`notReadyAddresses`
+      # **全程為空**——終態 Pod 是被 endpoints controller 直接移除的，不會先經過
+      # not-ready 階段（例如 v5-base-6g5ww 09:33:33 還在 addresses、09:40:29 就整個
+      # 不見了）。既然 endpoint 從不進入 not-ready 狀態，這條 keep 規則在正常路徑上
+      # 沒有任何過濾作用。
+      #
+      # 那 TargetDown 是怎麼被點著的：2026-09-02 實測 diag-tiered-4dg5s，08:45:30
+      # container 結束後 scrape_samples_scraped 每 30 秒仍有樣本、值為 0，一路到
+      # 09:14:30 Pod 物件被刪除才停——29 分鐘。與上面的觀察合起來看，最一致的解釋是
+      # 那次 endpoints controller 沒有及時把終態 Pod 移出 Endpoints（於是它留在
+      # addresses、ready=true），直到 Pod 物件被刪除才連帶消失。**這個成因尚未被直接
+      # 證實**，因為 Pod 與 target 都已消失、本叢集 kube-state-metrics 也沒有暴露
+      # kube_endpoint_address_* 系列可回溯。若成立，這條 keep 規則對那個異常路徑同樣
+      # 無效（ready=true 會被保留）。
+      #
+      # 那為什麼留著：只抓 ready endpoint 對 `role: endpoints` 本來就是合理的一般做法，
+      # 對「Pod 正在終止、尚未到終態」這種秒級窗口仍有意義（該窗口太短，撐不過
+      # TargetDown 的 for: 10m，所以對這次的噪音沒有貢獻）。真正止住噪音的是
+      # Alertmanager 那條 TargetDown 路由（見 argocd/application-kube-prometheus-stack.yaml）。
+      #
+      # 對正常在跑的 Job 沒有任何影響：Job Pod 沒有 readinessProbe，container 一
+      # running 就 Ready=true，執行期間的 metrics 照抓不誤。
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_endpoint_ready]
+          action: keep
+          regex: "true"

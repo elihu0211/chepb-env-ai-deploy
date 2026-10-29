@@ -1,0 +1,79 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-reconcile-penalty-amounts
+spec:
+  # 拿條文原文（PenaltyCriterion.source_text）校正金額欄位，不呼叫 LLM——同一份
+  # `reconcile_tier_amounts` 既守新資料（抽取當下）也修舊資料（本 Job），不會漂移成兩套判斷。
+  #
+  # 這支腳本原本只存在於 CLI，要人記得手動跑：抽取端每次吐出的錯誤金額與單邊上限哨兵
+  # （`(1, X)`／`(X, X)` 之類，見 domain/penalty_range）就這樣長期留在 KG，直到有人剛好
+  # 查到才發現。維護動作沒有排程等於不存在，故改為週期性冪等對帳。
+  #
+  # 接在 chepb-compile-sanctions（週五 15:00 UTC）與 chepb-sync-moj-laws（週五 14:00 UTC）
+  # 之後：條文與 SANCTION_FOR 先落地，再對帳金額。時間錯開每日 19:00 的
+  # prune-checkpoint-history 與 20:00 的 behaviour-term-refresh。
+  schedule: "30 19 * * 6"          # 保留原時鐘；自動排程已併入 chepb-legal-ontology-pipeline（且改在 compile-sanctions 之後）
+  suspend: true
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 全庫約 1,200 筆，純 regex 比對無外部呼叫，實測秒級完成；此為保守上限。
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: chepb-reconcile-penalty-amounts
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: reconcile-penalty-amounts
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.reconcile_penalty_amounts", "--yes"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - secretRef:
+                name: chepb-app-secret
+            resources:
+              # PostgreSQL 讀寫與 regex 解析，無模型載入、無 HTTP 抓取。
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "500m"
+                memory: "512Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 50Mi

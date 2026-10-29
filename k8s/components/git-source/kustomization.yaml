@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# ArgoCD source repo URL 唯一真相來源。與 ../cluster-domain 同一機制。
+#
+# ⚠ 只在真正的 build root 宣告本 component 的 `components:`（目前是
+# infra/k8s/argocd、infra/k8s/infrastructure/base/argocd/self）。
+# argocd-clusters/{twcc,staging-server} 透過 `resources: -../../argocd` 遞迴繼承了
+# infra/k8s/argocd 已經套用的這份 component 產物，若在那裡「再」宣告一次
+# `components: -../../components/git-source` 會撞 kustomize
+# 「may not add resource with an already registered id: ConfigMap.v1.[noGrp]/git-source」
+# ——local-config ConfigMap 雖然不會出現在最終渲染輸出，但在 kustomize 內部的
+# accumulation graph 裡仍然算重複註冊（已本機用 kustomize build 驗證過)。twcc 需要
+# 注入這個值時，只在自己的 kustomization.yaml 加 `replacements:`（source 用
+# `kind: ConfigMap, name: git-source`，不需要也不能再加 components）。
+resources:
+  - git-source.yaml

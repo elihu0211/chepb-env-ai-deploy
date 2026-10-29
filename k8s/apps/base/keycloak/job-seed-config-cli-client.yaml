@@ -1,0 +1,155 @@
+# Seed Job：在 master realm 建立／維護 automation 用的 confidential service-account
+# client「keycloak-config-cli」，使 config-cli 與 ops 腳本能以 client_credentials 認證，
+# 不再依賴 master human admin 帳密 → human admin 可安全開 TOTP/MFA（client_credentials
+# 流程無 OTP 欄位，不會被 MFA gate）。
+#
+# 持久化：KC 狀態存外部 Postgres，pod 重啟不丟；但 DB 災難重建會丟。此 Job 為 PostSync
+# hook（每次 ArgoCD sync 在 KC StatefulSet 同步後重跑），sync-wave 1 早於 config-cli（wave 2），
+# DB 重建後首次 sync 即冪等重建該 client → 符合「DR=從來源重建」。
+#
+# 自維護認證（R8 解）：client 已存在 → 用 client_credentials 自我維護（即使 human admin
+# 已開 TOTP 也不受影響）；client 不存在（首次/DR）→ 一次性用 master bootstrap admin 密碼建立
+# （此情境下 admin 必然尚未/已重置為無 TOTP）。如此單一 admin 帳號開 TOTP 後 seed 仍可運作。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chepb-keycloak-seed-config-cli-client
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    # wave 1：早於 config-cli（wave 2），確保 client 在 config-cli 以 client_credentials 認證前已存在。
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    ignore-check.kube-linter.io/no-read-only-root-fs: "kcadm.sh (java) writes config/temp under /tmp; /tmp is an emptyDir, root fs stays read-only"
+spec:
+  activeDeadlineSeconds: 1200
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        # 沿用 config-cli 的 app label → 直接落在既有 allow-keycloak-config-cli-egress
+        # NetworkPolicy（已 enforced、可達 KC :8080/:8180/:9000 + DNS）。獨立 label 需新增
+        # NP，而 NP update 在本叢集 Cilium 重載 flaky（seed identity 未套到）→ initContainer hang。
+        app: chepb-keycloak-config-cli
+        component: seed-config-cli-client
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      # KC image 在私有 GitLab registry → 需與 StatefulSet 同一把 pull secret（兩 ns 皆有此 secret）。
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      - name: wait-for-keycloak
+        image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        # 與 job-config-cli.yaml 的 wait-for-keycloak 逐字一致，改一邊要改兩邊。
+        command:
+        - sh
+        - -c
+        - |
+          i=0
+          until wget -qO- http://chepb-keycloak:9000/health/started >/dev/null 2>&1; do
+            i=$((i+1))
+            if [ "$i" -ge 120 ]; then
+              echo "ERROR: Keycloak not ready after 10 minutes"; exit 1
+            fi
+            echo "Waiting for Keycloak health/started (attempt $i/120)..."; sleep 5;
+          done
+          echo "Keycloak is ready"
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            cpu: 50m
+            memory: 32Mi
+      containers:
+      - name: seed
+        image: kc
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        env:
+        - name: KEYCLOAK_URL
+          value: http://chepb-keycloak:8180
+        - name: HOME
+          value: /tmp
+        - name: KC_BOOTSTRAP_USER
+          valueFrom:
+            secretKeyRef:
+              name: chepb-infra-secret
+              key: KC_ADMIN
+        - name: KC_BOOTSTRAP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: chepb-infra-secret
+              key: KC_ADMIN_PASSWORD
+        - name: KC_CONFIG_CLI_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: chepb-infra-secret
+              key: KC_CONFIG_CLI_CLIENT_SECRET
+        command:
+        - /bin/bash
+        - -c
+        - |
+          set -eu
+          CFG=/tmp/kcadm.cfg
+          KCADM=/opt/keycloak/bin/kcadm.sh
+          SVC="$KEYCLOAK_URL"
+          echo "Seed: target=$SVC realm=master client=keycloak-config-cli"
+          # 自維護認證：client 已存在用 client_credentials（不受 admin TOTP 影響），否則一次性 bootstrap 密碼
+          if "$KCADM" config credentials --config "$CFG" --server "$SVC" --realm master \
+               --client keycloak-config-cli --secret "$KC_CONFIG_CLI_CLIENT_SECRET" >/dev/null 2>&1; then
+            echo "auth=client_credentials (client exists)"
+          else
+            echo "auth=bootstrap-password (first-time / DR rebuild)"
+            "$KCADM" config credentials --config "$CFG" --server "$SVC" --realm master \
+               --user "$KC_BOOTSTRAP_USER" --password "$KC_BOOTSTRAP_PASSWORD"
+          fi
+          CID=$("$KCADM" get clients --config "$CFG" -r master -q clientId=keycloak-config-cli \
+                  --fields id --format csv --noquotes 2>/dev/null | tr -d '"\r' || true)
+          if [ -z "$CID" ]; then
+            echo "creating client keycloak-config-cli"
+            "$KCADM" create clients --config "$CFG" -r master \
+              -s clientId=keycloak-config-cli -s enabled=true -s publicClient=false \
+              -s serviceAccountsEnabled=true -s standardFlowEnabled=false \
+              -s directAccessGrantsEnabled=false -s implicitFlowEnabled=false \
+              -s clientAuthenticatorType=client-secret
+            CID=$("$KCADM" get clients --config "$CFG" -r master -q clientId=keycloak-config-cli \
+                    --fields id --format csv --noquotes | tr -d '"\r')
+          fi
+          echo "client id=$CID; aligning secret + master admin role"
+          "$KCADM" update clients/"$CID" --config "$CFG" -r master -s secret="$KC_CONFIG_CLI_CLIENT_SECRET"
+          "$KCADM" add-roles --config "$CFG" -r master \
+            --uusername service-account-keycloak-config-cli --rolename admin \
+            || echo "master admin role already assigned (idempotent)"
+          echo "seed OK: keycloak-config-cli ready for client_credentials"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi

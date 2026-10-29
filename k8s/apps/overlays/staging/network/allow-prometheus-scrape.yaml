@@ -1,0 +1,41 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: chepb-staging
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 9187
+        # Keycloak management interface（/metrics，--metrics-enabled）
+        - protocol: TCP
+          port: 9000
+        # chepb-ingest-controller /metrics（parse-lag/queued/in_flight/deferred gauges）
+        - protocol: TCP
+          port: 9100
+        # litellm-proxy /metrics（chepb-litellm ServiceMonitor 一直有掃描但漏放行，Prometheus
+        # 端一律 TargetDown/context deadline exceeded，NetworkPolicy 靜默丟包而非明確拒絕）
+        - protocol: TCP
+          port: 4000
+        # redis_exporter sidecar（staging-valkey／staging-valkey-cache），見
+        # infrastructure/base/monitoring/servicemonitor-valkey.yaml
+        - protocol: TCP
+          port: 9121
+        # pgbouncer（CNPG Pooler）metrics，見 infrastructure/base/monitoring/podmonitor-cnpg-pooler.yaml
+        - protocol: TCP
+          port: 9127
+        # llm-upstream-probe（blackbox-exporter /probe），見 base/llm-upstream-probe/servicemonitor.yaml
+        - protocol: TCP
+          port: 9115

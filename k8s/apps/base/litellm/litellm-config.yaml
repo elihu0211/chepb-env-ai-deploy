@@ -1,0 +1,159 @@
+# store_model_in_db 啟用中：3 個群組（default/structured/batch，每個群組放 primary 與
+# backup 兩個 deployment，另有只放備援的 batch-backup，見檔尾「主備援」）已遷出這份 config.yaml，改由 Postgres DB 管理
+# （見下方 general_settings）。
+# 原因：LiteLLM 的 PATCH /model/{id}/update 明確拒絕編輯 config-only model，且同一
+# model_name 若同時存在 config 版與 DB 版，router 會視為兩個 load-balance 目標、不會互相
+# 取代——群組必須整批交給 DB，不能和 DB 版本並存。credential_list 機制也一併移除：
+# DB-backed model 的 api_base/api_key 直接內嵌在各自的 litellm_params，逐一 PATCH，不再
+# 需要 credential_list 間接層。全新空 DB（新環境／災難復原）不再靠 git 種子 Job 預先種入
+# ——2026-07-06 實測證實 os.environ/VAR 佔位字串在這條 DB-backed model 路徑不會被 LiteLLM
+# 展開，靠它塞 api_key 整批失效。改由 admin 直接在「系統設定」頁面填入 primary/backup
+# 表單並儲存，backend（llm_provider_service.update_provider）判斷群組不存在就自動
+# POST /model/new 建立（帶明文金鑰），已存在則 PATCH，同一份表單完成初次設定與後續變更。
+# 詳見 openspec/changes/add-litellm-provider-settings/design.md Decision 3／3b。
+model_list: []
+
+litellm_settings:
+  telemetry: false
+  callbacks: ["prometheus"]
+  # 客戶端送了上游 provider 不支援的參數時，靜默丟棄而不是整個呼叫回 UnsupportedParamsError。
+  #
+  # 起因（2026-09-02 事故止血）：`structured` 群組（gpt-oss-120b）收到 `reasoning_effort`，
+  # litellm 判定該 provider 不接受，整個呼叫回 UnsupportedParamsError；沒有 fallback，該群組
+  # 全面不可用（classify fail_closed → golden eval 當輪全數無效）。當時誰在送這個參數沒有查出來。
+  #
+  # 現況（2026-09-12 c29b0d8ff 起）：**backend 刻意送 `reasoning_effort`**。全域值是
+  # backend/llm-config.env 的 `LLM_REASONING_EFFORT`，節點層級覆寫（如分類）在
+  # regulations-flags.env；由 shared/infrastructure/llm/client.py `_build_llm` 放進 request body，
+  # 設定為 None（不設）才不送。
+  #   * prod 上游（gpt-5.6-luna-pro）支援，這個值會生效。
+  #   * staging 上游（gpt-oss-120b）不支援，**被這裡的 drop_params 靜默丟棄**：送出不報錯，但
+  #     完全不生效（2026-07-28 實測三種 effort 值輸出逐位元組相同）。所以 staging 的延遲與輸出
+  #     不反映 reasoning_effort 的效果，不能拿 staging 數字推 prod。
+  #
+  # 取捨：drop_params 是 proxy 全域的，往後任何「客戶端送了 provider 不支援的參數」都會被靜默
+  # 丟棄而不是回 400。對這個 gateway 划算——它同時服務 backend 各節點、系統設定頁的測試連線、
+  # golden eval Job，多餘參數不該讓整個群組不可用；模型又可從系統設定切換，參數支援度會跟著變。
+  # 代價是這類不相容只能從 litellm 的 debug log 看出來。更精準的 per-model
+  # `additional_drop_params` 得走 /model/{id}/update 寫進 DB（本部署 model_list 為空、群組都在
+  # DB，見檔頭），會離開 git 的管轄範圍，故選 config 這一層。
+  drop_params: true
+  # end_user 費用追蹤：預設關閉（降 Prometheus cardinality）。開啟後 litellm_spend_metric /
+  # litellm_total_tokens_metric 等才帶 end_user label，供 Grafana 按使用者切分費用。
+  # 後端在 request body 帶 user 欄位，送出當下由 transport 注入（見
+  # shared/infrastructure/llm/_transport.py `_with_end_user`）。
+  # ref: https://docs.litellm.ai/docs/proxy/prometheus
+  enable_end_user_cost_tracking_prometheus_only: true
+  # 回應快取（`cache` / `cache_params`）已於 2026-09-10 移除，**不要再加回來**。
+  #
+  # 量測結果：正式區的 `litellm_cache_hits_metric_total` 在 Prometheus 至少 7 天的保留期內
+  # 從未產生過序列——Prometheus 的 counter 沒被加過就不會有序列，也就是這個快取上線至今
+  # 一次都沒有命中過。staging 同一條計數器在 2026-09-10 之前同樣不存在。原本的用意是
+  # 「重複或相近諮詢直接回傳、token 成本為 0」，但它是 request body 逐位元組的 exact match，
+  # 而使用者面向的節點 body 內嵌檢索脈絡與 allow-list，兩次同樣的問句組不出同一份 body，
+  # 命中率結構上就是零。
+  #
+  # 而它有實際傷害。generate 節點的 RetryPolicy 重試時 `_attempt(shrink=node_attempt > 1)`
+  # 讓第 2、3 次 attempt 送出逐位元組相同的 body，於是第 3 次不是新的抽樣，是 proxy 重播
+  # 第 2 次的回應：2026-09-10 07:58Z staging trace `2eca1d55` 的第 3 次 attempt 在 43 毫秒
+  # 內回來（前兩次各花 8～10 秒），三次嘗試實際只有兩次打到上游。`llm_generate_max_attempts`
+  # 宣告 3、交付 2，而且完全無聲——沒有任何一行日誌會說「這次是快取」。
+  #
+  # 同一個機制還會把壞回應釘住整個 TTL：litellm 1.93.0 的 `_should_store_result_in_cache`
+  # 只看 call type 與 `no-store`，從不檢查回應內容，所以上游那句「我已收到您的指令，正在
+  # 處理中...」跟一個好答案一樣會被寫進 Valkey（實測該筆 key TTL 剩 6800 秒）。輸出對不對
+  # 只有應用層知道，proxy 沒有資訊可以判斷，這一層就不該替它做快取決策。
+  #
+  # 對應同步變更：`shared/infrastructure/llm/client.py` 的 `bypass_response_cache` 參數與
+  # 三個呼叫端的旗標一併移除——快取整個不存在之後，那個「記得對某些節點關掉」的 per-node
+  # 旗標就是會被下一個新節點漏掉的形狀。
+  #
+  # 註：下方 `router_settings` 的 redis_host/redis_port/redis_password 是另一回事
+  # （多副本之間同步 rpm/tpm 的 pre-call check），與回應快取無關，保留。
+
+general_settings:
+  # 秒級生效的核心開關：primary/backup 角色的實際供應商設定改存 Postgres，
+  # 透過 Admin API（/model/new、/model/{id}/update）動態管理，不需重啟 pod。
+  store_model_in_db: true
+  # 組合自 cnpg-litellm-secret／cnpg-staging-litellm-secret + chepb-postgres 既有
+  # host/port + 新建的 litellm database（見 deployment.yaml 的 _PG_PASS/DATABASE_URL）。
+  database_url: os.environ/DATABASE_URL
+  # 既有、已掛在本 Deployment 但先前從未被 config 消費的 litellm-master-key-secret。
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # openspec/changes/litellm-production-scaling：官方 production checklist 建議值
+  # （10-20），限制 Prisma client 對 chepb-postgres 的連線池上限，避免未設定時吃套件
+  # 內部預設、無明確依據。
+  database_connection_pool_limit: 15
+  # 同上 openspec 變更：chepb 已有 Langfuse 涵蓋 LLM 呼叫觀測（見
+  # langfuse-llm-observability 既有能力），litellm 自身的 spend/error log 落地
+  # litellm 資料庫屬冗餘紀錄、無過期清理機制，長期會讓對應資料表無界增長。
+  disable_spend_logs: true
+  disable_error_logs: true
+  # 主備援自動轉移的健康訊號（官方 docs.litellm.ai/docs/proxy/health_check_routing）：背景定期對
+  # 每個 deployment 打一次最小請求，不健康的就從路由排除、恢復後自動回來；「系統設定」頁面讀的
+  # GET /health 也是這份快取（開了 background_health_checks 後該端點回快取，不會當場打上游）。
+  # 每個 pod 各跑一輪，每次每個 deployment 一個 max_tokens=16 的請求，量級可忽略。
+  # ignore_transient_errors：429／408 是壓力不是故障，不該讓 deployment 被排除。
+  # 不設 allowed_fails_policy：設了之後 router 不再套這個二元過濾，改由 cooldown 單獨決定
+  # （router.py `_async_filter_health_check_unhealthy_deployments`），那是更鈍的工具。
+  background_health_checks: true
+  health_check_interval: 60
+  enable_health_check_routing: true
+  health_check_ignore_transient_errors: true
+
+router_settings:
+  # 2026-07-06 staging 實測：usage-based-routing-v2 對「剛建立、還沒有用量紀錄」的
+  # deployment 會在 lowest_tpm_rpm_v2.py::async_get_available_deployments() 內部
+  # assert deployment is not None 失敗，回 429 "No deployments available"——即使
+  # Cooldown Deployments=[] 且 /health/test_connection 證實憑證完全正常。這個策略本來
+  # 就需要 Redis 追蹤跨部署的 TPM/RPM（見官方文件 usage-based-routing 範例），我們沒接
+  # Redis，且每個 model_name 底下目前只有一個實體部署，根本沒有「在多個部署間選最低用量
+  # 那個」的場景。改用官方預設、效能建議的 simple-shuffle，行為對我們現況完全等價
+  # （只有一個候選就直接選它），且不依賴用量追蹤，不會踩到這個邊界案例。
+  #
+  # openspec/changes/litellm-production-scaling（2026-08-12）：上面這段決策維持不變
+  # （不切換 usage-based-routing-v2——每個群組仍只有單一候選 deployment，動態選擇無用
+  # 武之地，且過去的 assert 失敗前例是否因接 Redis 而根治尚未驗證，效益不明確不划算）。
+  # 這裡新增的 redis_host/redis_port/redis_password 解決的是另一件事：rpm/tpm 的
+  # pre-call check 在多副本（replicas: 2）間讀取一致的用量計數——依官方文件，沒有 Redis
+  # 時 rpm/tpm 只在單一 pod 內生效，不會跨副本同步，兩個 pod 各自獨立累計到各自的上限
+  # 才觸發限流（`batch` 群組 429 事故的放大因子之一）。復用既有 chepb-valkey（app 自身
+  # session/cache 也在用同一顆），LiteLLM 對其 Redis key 已有自帶的 `litellm.` 前綴
+  # 命名慣例（見官方 caching 文件範例 key 格式），與 app 自身 key 空間天然不衝突，不需要
+  # 額外指定獨立 db index。Redis 不可用時 SHALL fail-open（見
+  # openspec/specs/litellm-concurrency-capacity/spec.md），staging 上線後須實測驗證
+  # 這是官方預設行為、非字面假設。
+  routing_strategy: simple-shuffle
+  # 同一個 order 等級內的重試次數；等級用完才升到下一個 order（備援）。每個等級各自重試，所以
+  # 實際最壞耗時是 (num_retries + 1) × 單次逾時 × 等級數——設 1 讓 primary 在健康檢查還沒標出
+  # 不健康之前，每個請求最多多等一次。
+  num_retries: 1
+  # 真實請求失敗觸發的 cooldown（429、失敗率過半、401／404／408 這類不可重試的錯誤）。
+  # 預設只有 5 秒，primary 還沒恢復就會被頻繁重新試打；60 秒對暫時性過載足夠。
+  cooldown_time: 60
+  redis_host: os.environ/REDIS_HOST
+  redis_port: 6379
+  redis_password: os.environ/REDIS_PASSWORD
+
+# 主備援（2026-10-02 重新設計，取代 2026-08-20 移除的 router_settings.fallbacks 方案）：
+# 用 LiteLLM 原生的 deployment 優先序（官方 docs.litellm.ai/docs/routing "Deployment
+# Ordering (Priority)"）——同一個 model_name 群組（default／batch／structured）放兩個
+# deployment，primary 的 litellm_params.order=1、backup 的 order=2，兩者由「系統設定」頁面
+# 透過 Admin API 寫入（見 backend contexts/system_settings 的 ROLE_MODEL_GROUPS）。LiteLLM 在
+# health／cooldown 過濾之後才套 order 過濾：primary 不健康時請求直接由 backup 服務、不必先
+# 打死 primary 再轉；primary 恢復後自動回切。應用端沒有任何「目前由誰服務」的狀態。
+#
+# 為什麼不是 2026-08-20 之前的「各自獨立群組＋跨群組 fallbacks」：LiteLLM 1.93.0 對單一
+# deployment 的群組預設不 cooldown（cooldown_handlers.py `is_single_deployment_model_group`），
+# health-check routing 在「全部不健康」時也會 bypass 過濾，所以 primary 掛掉時每個請求仍會先打死
+# primary、等逾時才轉備援。2026-08-20 的移除理由「每群組只有單一 deployment、cooldown 沒有第二個
+# 健康目標可切」正是群組分開造成的；同一群組放兩個 deployment 後那個前提不成立。
+#
+# 另有一個只放備援 deployment 的 batch-backup 群組，給批次內容政策改道與「只測備援」指名用（見
+# backend litellm_admin_client.ROLE_MODEL_GROUPS）。不用 tag routing 指名：1.93.0 實測
+# enable_tag_filtering: true 會讓 order 的逐級轉移失效，primary 掛掉時請求仍全部打向 primary。
+#
+# 2026-06-22「使用者問答不跨模型 fallback（答案版本漂移）」的決定在此被推翻：primary 異常時使用者
+# 問答會由 backup 模型作答，答案可能與平常不同。補償是「不再靜默」——系統設定頁面會顯示目前由
+# 哪個角色服務。這不是用 cooldown／靜默 vendor fallback 去掩蓋連線問題：2026-09-19 的 AAAA 事故
+# 根治仍是 sitecustomize.py 的 IPv4-only，與這裡無關。

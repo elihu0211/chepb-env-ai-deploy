@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 上游 LLM 的主動探測（blackbox-exporter）。與使用者流量無關，見 deployment.yaml 檔頭。
+resources:
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - servicemonitor.yaml
+configMapGenerator:
+  - name: llm-upstream-probe-config
+    files:
+      - blackbox.yml

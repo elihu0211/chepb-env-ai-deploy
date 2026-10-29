@@ -1,0 +1,22 @@
+# ClusterIP 是這個拓撲的終點狀態，不是過渡：WAF 擺在 cluster-gateway 後面當
+# 內部反向代理，唯一的呼叫方是同叢集的 NGF data plane（見
+# ../gateway/httproute-api.yaml 的 backendRefs），永遠不需要對外的
+# LoadBalancer 身分或自己的浮動 IP。
+#
+# port 與 targetPort 都是明文 HTTP 8080（deployment.yaml 的 PORT）：TLS 已在
+# cluster-gateway 終止，Apache 這一層收的是解密後的請求。
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-waf
+  labels:
+    app: chepb-waf
+spec:
+  type: ClusterIP
+  selector:
+    app: chepb-waf
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP

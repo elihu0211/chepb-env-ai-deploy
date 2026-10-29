@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# 單一定義來源：chepb-backend replicas 基準值 2（2026-07-16 prod 稽核；2026-07-20
+# backend OOM 事故後補齊 staging）。base/backend/hpa.yaml 的 minReplicas:2 假設至少 2 replica 存在，
+# 這裡就是那個基準值的來源。prod/staging overlay 都在 components: 引用同一份，不再各自貼一份
+# /spec/replicas patch。
+#
+# 必須放在 components/（而非 base/kustomization.yaml 的 patches:）：chepb-backend
+# Deployment 本身也是透過 components/plain-deployment-backend 注入，不在 base 自己的
+# resources 範圍內——若把這個 JSON6902 patch 直接放進 base/kustomization.yaml，
+# `kubectl kustomize base/` 單獨 build（nested build，overlay 引用 base 時會先跑一次）
+# 會因為找不到 patch target 而失敗。放進 Component 則由「引用它的那個 overlay」在
+# components: 列表跑到這裡時才套用，此時 plain-deployment-backend 已經把 Deployment
+# 加進資源集合。順序上必須排在 plain-deployment-backend 之後（同 rollout-surge-first
+# 既有的排列方式，兩者都要求 backend Deployment 先存在）。
+patches:
+  - target: {group: apps, version: v1, kind: Deployment, name: chepb-backend}
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 2

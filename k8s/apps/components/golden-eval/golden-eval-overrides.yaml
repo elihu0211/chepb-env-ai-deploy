@@ -1,0 +1,47 @@
+# golden eval Job 跟 chepb-backend 不同的那幾個值。Job 的 env／envFrom／volumes／volumeMounts
+# ／pod 標籤由 overlay replacements 從 chepb-backend 整組複製，再以本檔的值覆蓋或補上。
+# local-config：只供 build-time replacements 取值，不部署成叢集物件（同 components/cluster-domain）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: golden-eval-overrides
+  annotations:
+    config.kubernetes.io/local-config: "true"
+data:
+  # pod 的 app 標籤：Service／ServiceMonitor 以它選 pod，不能沿用 chepb-backend（會被後端
+  # 的 Service 選進去）。OTEL service.name 用同一個值。往 Langfuse 的網路政策也以
+  # 這個 app 值放行（兩區 network/allow-backend-to-langfuse.yaml 與 Langfuse 側的
+  # allow-backend-otlp-ingress.yaml）。不另設 langfuse-access 這類 opt-in 標籤：kustomize
+  # replacements 以 create 新增的值會失去字串型別，"true" 會 render 成布林被 API server 拒收。
+  app: chepb-run-golden-eval
+  # 標成 golden-eval 環境：儀表板只看 default，評測查詢與 judge 分數不會混進使用者流量。
+  LANGFUSE_TRACING_ENVIRONMENT: golden-eval
+  # 預設不把 trace 送進 Langfuse（空字串＝停用）。評測 Job 的 OTLP 匯出是這條路徑上量最大的
+  # 寫入者：一題約 45 個 span、4MB 原始資料（完整 prompt 與檢索內容在每個 span 各存一份），
+  # 2026-09-28～29 兩天在正式區 Langfuse 灌進 34GB 事件檔與 32.9 萬筆 observation，
+  # 是 09-29 /data 磁碟驅逐的直接原因。評測報告（分桶通過率、逐題 verdict）已完整寫在
+  # Job 日誌／report.json，判分與 exit code 不讀 Langfuse，所以關掉不影響任何結果。
+  # 空值會同時讓 setup_telemetry() 提前返回（不建 exporter、不裝 LangChain instrumentor），
+  # 並讓 langfuse_api_configured() 為 False（題庫同步成 dataset、寫 dataset run、寫 judge
+  # 分數整段變 no-op）——見 backend/src/chepb/platform/telemetry.py、cli/_golden_eval_langfuse.py。
+  #
+  # 要看完整 trace（單次除錯，題數要少）才逐次開回：--set-env 指回該區後端的 Langfuse 端點，
+  #   scripts/ops/run-golden-eval.sh --items a-01,b-02 --no-gate \
+  #     --set-env OTEL_EXPORTER_OTLP_ENDPOINT="$(kubectl --context <ctx> -n <ns> get deploy chepb-backend \
+  #       -o jsonpath='{.spec.template.spec.containers[?(@.name=="backend")].env[?(@.name=="OTEL_EXPORTER_OTLP_ENDPOINT")].value}')"
+  # 需要 Langfuse 才能運作的 --feedback-candidates（讀 👎 候選池 dataset）同樣要這樣開。
+  # 開著的量：每題約 4MB 原始事件（2026-09-28～29 實測 7,385 個 trace／34GB），全量約 550 題
+  # 就是 2GB 以上，正式區只在小題數使用。
+  OTEL_EXPORTER_OTLP_ENDPOINT: ""
+  # 報告輸出的 emptyDir（CLI 的 --output 寫在這裡，容器結束前由命令 cat 進 log）。題庫不在這裡：
+  # 題庫隨映像出貨（backend/src/chepb/cli/golden_sets/），Job 不需要任何另外送進去的檔案。
+  eval-output-mount-path: /eval-output
+  eval-output-size-limit: 64Mi
+  # held-out 封存題庫的 age 私鑰：SealedSecret `chepb-golden-eval-heldout-key`（兩區 namespace 各一份，
+  # sealed-secrets/ 內）。optional=true：沒有這份 Secret（或 key）時 pod 照常啟動，評測在報告寫
+  # heldout.status=not_run 明說沒跑封存集；要強制必跑用 run_golden_eval 的 --require-heldout。
+  # 值是字串 "true"：replacements 以 create 新增的值不帶字串型別，render 出來是布林 true——這裡
+  # 正好需要布林（資源 spec 的 optional 欄位）。
+  heldout-key-secret-name: chepb-golden-eval-heldout-key
+  heldout-key-secret-key: age-identity
+  heldout-key-optional: "true"

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-postgres
+  namespace: chepb-staging
+spec:
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+  # Mirrors the prod chepb-postgres Service: routes through PgBouncer Pooler
+  # so DATABASE_URL = chepb-postgres:5432 works uniformly across namespaces.
+  selector:
+    cnpg.io/poolerName: chepb-postgres-pooler-rw

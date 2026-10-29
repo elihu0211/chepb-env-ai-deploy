@@ -1,0 +1,196 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-run-golden-eval
+spec:
+  # openspec: regulations-golden-eval-cronjob、golden-eval-industry-automation。本檔的 schedule 是佔位值，
+  # 與 suspend: true 雙重保險：兩區預設都是手動觸發。staging 的 nightly 排程由 staging overlay 的
+  # patches/patch-run-golden-eval-cronjob.yaml 覆蓋（時間、時區、startingDeadlineSeconds，並把 suspend 改為
+  # false——2026-10-02 起 staging 每夜自動跑）；prod 維持 suspended 手動。2026-08-19 直接 kubectl exec 進正在服務流量的 chepb-backend
+  # pod 手動跑 chepb.cli.run_golden_eval，跑到一半該 pod 因例行 rolling deploy 被終止
+  # （SIGKILL exit 137）——staging 部署節奏密集，long-running kubectl exec 撐不過下一次
+  # 部署。這個 repo 已經因為裸 Job 卡在 ArgoCD 持續協調的 kustomize 樹裡踩過三次坑（image
+  # tag 一變動就被 auto-sync 強制刪除重建，長跑批次永遠跑不完還卡住整條 sync operation），
+  # 確立修法是 CronJob（不設 schedule）+ 手動 kubectl create job 觸發，完全脫離 Deployment
+  # 滾動更新與 ArgoCD sync 的阻塞語意。
+  #
+  # 題庫隨映像出貨（backend/src/chepb/cli/golden_sets/），與判分程式碼同一個 commit、同一個映像，
+  # Job 不需要任何另外送進去的檔案：CLI 的 --golden-set 用映像內預設的 dev 集，另有 age 加密的
+  # held-out 封存集一併評測（私鑰來自 SealedSecret，見下方主容器的註解與 golden-eval-overrides.yaml）。
+  # 早期設計（openspec regulations-golden-eval-cronjob Decision 4）是「題庫在私人 docs repo、
+  # 觸發者 kubectl cp 進 Job」，前提是偶發的手動執行；改為無人值守的排程後題庫必須在叢集內自帶，
+  # 那條路徑（wait-for-golden-set init container、GOLDEN_SET_EXPECTED_SIZE 位元組比對）已整段移除。
+  #
+  # 兩區共用本 component（見 kustomization.yaml）。2026-09-11 prod 曾手動 kubectl apply 一份
+  # 本檔的複本，之後沒有任何東西更新它：映像停在當天、引用的 ConfigMap 名稱隨 hash 化消失
+  # （pod 卡 Init）、網路標籤仍是改名前的 valkey-access、帶著 staging 的 Keycloak client。
+  # 現在 env／envFrom／volumes／volumeMounts／pod 標籤一律在 overlay 以 replacements 從
+  # chepb-backend Deployment 取值，本檔只寫評測專屬的部分。
+  schedule: "0 0 31 2 *" # 每年 2/31 才會觸發，實質上永不自動執行；suspend: true 是主要保險
+  timeZone: "Etc/UTC"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # 手動 Job 沒有 TTL 會永久釘住映像（2026-08-28 prod 磁碟滿載事故的根因）。一天足夠
+      # scripts/ops/run-golden-eval.sh 在 Job 結束時把報告從 log 取回（腳本正常結束會自己
+      # 刪 Job，TTL 是腳本被中斷那條路的保險）。`kubectl create job --from=cronjob` 會帶上
+      # jobTemplate.spec，所以每個一次性 Job 都繼承它。
+      ttlSecondsAfterFinished: 86400
+      # 全量評估不設 kubelet 牆鐘上限。先前 `activeDeadlineSeconds: 43200`（12h）會在進度仍正常時把 Job 砍掉（題數變多或單題變慢就會撞牆）。卡住改由容器內 `python -m chepb.cli.run_golden_eval --stall-seconds` 斷路：每題拿到 semaphore 後重新計時，單題無進展超過該秒數才中止該題、其餘繼續。本機 `scripts/ops/run-golden-eval.sh` 的 STALL 輪詢只觀測，腳本中斷不影響 Job。
+      # 重試 2 次，只給「評測沒有機會自己說話就死了」的情形（OOMKilled、節點重啟）。nightly 帶
+      # --checkpoint-progress：每題跑完落庫，新 Pod 從斷點續跑、不重做已完成的題，所以重試的成本是被殺那一題
+      # 加重新初始化，不是整夜重來。2026-10-20 staging 的評測在約 467 題時被 OOMKilled，原本 backoffLimit: 0
+      # 讓整夜結果歸零。評測自己的結論（exit 1 gate 沒過、exit 2 量測不成立）不重試，見下方 podFailurePolicy。
+      # 沒帶 --checkpoint-progress 的手動 Job 被殺後重試等於從頭再跑，scripts/ops/run-golden-eval.sh 對它們
+      # 把 backoffLimit 改回 0（`kubectl create job --from=cronjob` 會繼承這裡的值）。
+      backoffLimit: 2
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗：批次 class 是節點上最低的（見
+        # base/priorityclasses），被搶佔的機率本來就高，不能讓它吃掉 backoffLimit。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+        # 評測自己的結論（1＝gate 沒過、2＝量測不成立，含寫庫失敗與崩潰）是最終答案，重跑只會得到同一個答案或
+        # 重複寫基線。只有被外力打斷（137 OOMKilled 等）才走 backoffLimit 重試。
+        - action: FailJob
+          onExitCodes:
+            containerName: run-golden-eval
+            operator: In
+            values: [1, 2]
+      template:
+        metadata:
+          # 標籤由 overlay replacements 從 chepb-backend 的 pod 標籤整組複製（網路政策的
+          # *-access opt-in 與後端同源），再把 app 蓋成 golden-eval-overrides.yaml 的值。
+          labels:
+            app: chepb-run-golden-eval
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+          # 比照 plain-deployment-backend/deployment.yaml 的 wait-for-postgres：golden
+          # eval 會經由 checkpointer/audit log 寫 Postgres，開跑前先確認連得到。
+          - name: wait-for-postgres
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - python3
+            - -c
+            - |
+              import socket, time, sys
+              host, port = "chepb-postgres", 5432
+              print(f"waiting for postgres at {host}:{port}", flush=True)
+              while True:
+                  try:
+                      s = socket.create_connection((host, port), timeout=5)
+                      s.close()
+                      print("postgres ready", flush=True)
+                      sys.exit(0)
+                  except OSError as e:
+                      print(f"  not ready: {e}", flush=True)
+                      time.sleep(3)
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            resources:
+              requests:
+                cpu: "10m"
+                memory: "32Mi"
+              limits:
+                memory: "64Mi"
+          containers:
+          - name: run-golden-eval
+            image: backend
+            imagePullPolicy: IfNotPresent
+            # 2026-08-19 首次驗證觸發後發現：restartPolicy: Never 的 Job，container 一結束
+            # kubelet 就會清掉 emptyDir 實際內容（即使 Pod 物件本身還留著），kubectl cp/exec/
+            # ephemeral debug container 事後全部碰不到檔案——當初 design.md 設想的「Pod 完成後
+            # 保留一段時間可供複製」不成立。改成執行完直接把報告 cat 進 stdout，讓報告內容進
+            # container log（kubectl logs 對已完成的 Pod 仍然有效，不受 emptyDir 清除影響）。
+            command:
+            - sh
+            - -c
+            - |
+              # 刻意不用 set -e 包住評估本身：run_golden_eval 在分桶門檻未達標時回非零
+              # exit code（那正是閘門的訊號），set -e 會讓腳本當場中止、報告永遠不會被
+              # cat 進 log——而 restartPolicy: Never 的 Job 一結束 emptyDir 就被 kubelet
+              # 清空，kubectl cp 也拿不到檔案，等於門檻一失敗就完全失去診斷資訊。
+              # 先收下 exit code，把報告印完，最後才用它決定 Job 成敗。
+              #
+              # 命令本身就是排程（nightly）要的樣子：
+              #   --persist              結果寫進 evaluation.golden_eval_runs、設分數 gauge 並讓 /metrics 在
+              #                          結束後停留，趨勢才有資料。寫入失敗回 exit code 2，Job 失敗、告警看得見。
+              #   --fail-on-regression   與上一輪（同環境、同題庫版本）逐題比對，顯著退步（McNemar）就 exit 1。
+              #   --checkpoint-progress  每題跑完落庫（evaluation.golden_eval_item_progress）、被殺後由 Job 重試
+              #                          從斷點續跑；工作集逼近上限時主動換行程。設計見 backend
+              #                          cli/_golden_eval_progress.py。依附 --persist，手動 Job 一併關掉。
+              #   --require-heldout      封存集因任何原因沒能跑（缺私鑰、缺檔）就在開跑前失敗，不是跑完 7 小時
+              #                          才在報告發現 heldout.status=not_run。
+              # 手動 Job 不該這樣：實驗常故意失敗、也不該留下基線。scripts/ops/run-golden-eval.sh 在
+              # GOLDEN_EVAL_EXTRA_ARGS 後面接 --no-persist --no-fail-on-regression --no-checkpoint-progress --no-require-heldout
+              # 關掉它們（argparse 取後者）；要手動產生一筆正式基線才明示 --persist。
+              #
+              # GOLDEN_EVAL_EXTRA_ARGS 供 scripts/ops/run-golden-eval.sh 注入
+              # --item-id / --no-gate 與上面三個旗標的 --no-*；未注入時為空字串，行為即 nightly。
+              python -m chepb.cli.run_golden_eval \
+                --output /eval-output/report.json \
+                --feedback-candidates \
+                --persist \
+                --fail-on-regression \
+                --checkpoint-progress \
+                --require-heldout \
+                ${GOLDEN_EVAL_EXTRA_ARGS}
+              RC=$?
+              echo "===GOLDEN_EVAL_REPORT_JSON_START==="
+              cat /eval-output/report.json 2>/dev/null || echo '{"error":"report not produced"}'
+              echo "===GOLDEN_EVAL_REPORT_JSON_END==="
+              exit $RC
+            # eval 執行期間曝露 /metrics 供 Prometheus 抓（見 service-run-golden-eval.yaml
+            # 與 servicemonitor-run-golden-eval.yaml）。9100 沿用 ingest-controller／
+            # penalty-embed-controller 的既有慣例，且已在 network/allow-prometheus-scrape.yaml
+            # 的放行清單內（該策略 podSelector: {} 套用整個 namespace），本 Job 不需要
+            # 任何額外的 NetworkPolicy。
+            ports:
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            # env／envFrom／volumeMounts 不寫在這裡：overlay 的 replacements 從 chepb-backend
+            # 容器整組複製（連同各 overlay 對後端 env 的 patch，如 prod 的 Langfuse 端點、
+            # staging 的 Keycloak admin client），再依 golden-eval-overrides.yaml 蓋上評測專屬
+            # 的 OTEL_SERVICE_NAME／LANGFUSE_TRACING_ENVIRONMENT／OTEL_EXPORTER_OTLP_ENDPOINT（空＝不送 trace）、
+            # 補上 GOLDEN_EVAL_HELDOUT_AGE_IDENTITY（封存題庫私鑰，secretKeyRef、optional），
+            # 並加掛 /eval-output。先前手抄
+            # 一份清單，已經漏掉後端之後加的 LAW_CATEGORY_MAPPING_PATH 掛載與 GOTENBERG_URL。
+            # GOLDEN_EVAL_EXTRA_ARGS 不預設：未設時 ${GOLDEN_EVAL_EXTRA_ARGS} 展開為空，
+            # scripts/ops/run-golden-eval.sh 會自己注入。
+            resources:
+              # 真實 LangGraph pipeline（檢索/分類/生成/評分節點），量級比照
+              # plain-deployment-backend 的 backend 主 container，不是
+              # cronjob-ragflow-chunk-integrity-check.yaml 那種輕量 API-only job。
+              requests:
+                cpu: "100m"
+                memory: "512Mi"
+              limits:
+                memory: "2Gi"
+          # volumes 同樣由 overlay replacements 從 chepb-backend 複製（主容器掛載用到的那幾個，
+          # ConfigMap 名稱帶 hash，隨後端一起換），再加上 eval-output：報告輸出的 emptyDir。

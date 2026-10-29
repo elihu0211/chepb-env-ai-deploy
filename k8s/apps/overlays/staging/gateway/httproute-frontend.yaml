@@ -1,0 +1,69 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chepb-staging-frontend
+  namespace: chepb-staging
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+      namespace: nginx-gateway
+      sectionName: chepb-staging-websecure
+  hostnames:
+    - chepb-staging.envkm.thu.edu.tw
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            add:
+              - name: X-Frame-Options
+                value: DENY
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: Content-Security-Policy
+                value: "default-src 'self'; script-src 'self' 'sha256-PtjX8JnUnO6ntMkptsIjSmFv2+n3+8orfhtoseAQWlo=' 'sha256-CWtPGBA1MnF+AOW5qVsMjdtqIz1Y8NEb/NyMb4c01oc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss: blob:; worker-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
+              - name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - name: Referrer-Policy
+                value: strict-origin-when-cross-origin
+              - name: Permissions-Policy
+                value: "geolocation=(self), microphone=(), camera=()"
+      backendRefs:
+        - name: chepb-frontend-active
+          group: ""
+          kind: Service
+          weight: 1
+          port: 80
+    # 自架底圖（basemap 映像）：樣式、圖磚、字型、圖示，全部同源。比 "/" 長的前綴優先，所以不會落到前端。
+    # 回應只有靜態資料，沒有任何頁面或腳本，CSP 收到最緊。
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /basemap
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            add:
+              - name: X-Frame-Options
+                value: DENY
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: Content-Security-Policy
+                value: "default-src 'none'; frame-ancestors 'none'"
+              - name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - name: Referrer-Policy
+                value: strict-origin-when-cross-origin
+              - name: Cross-Origin-Resource-Policy
+                value: same-origin
+      backendRefs:
+        - name: chepb-basemap
+          group: ""
+          kind: Service
+          weight: 1
+          port: 80

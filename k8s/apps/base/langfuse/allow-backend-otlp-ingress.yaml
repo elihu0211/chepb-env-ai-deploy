@@ -1,0 +1,36 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-otlp-ingress
+  namespace: langfuse
+  annotations:
+    # Allow chepb-backend (staging + prod) to push OTLP traces via HTTP to langfuse-web:3000.
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: web
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: 3000
+          protocol: TCP
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chepb-staging
+          podSelector:
+            matchExpressions:
+              # golden eval Job（components/golden-eval）寫 golden-eval 環境的 trace 與實驗；
+              # 對側 egress 見兩區 overlays/*/network/allow-backend-to-langfuse.yaml。
+              - key: app
+                operator: In
+                values: [chepb-backend, chepb-run-golden-eval]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chepb
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [chepb-backend, chepb-run-golden-eval]

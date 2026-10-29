@@ -1,0 +1,137 @@
+# 純快取實例，與 chepb-valkey（state：session／SSO／限流／RAGFlow 佇列，noeviction）分離。
+# 這裡放 shared/infrastructure/cache.py 的 CacheClient 全部 key：全部帶 TTL，被淘汰只是
+# 重算一次，不影響正確性——allkeys-lru 才是它該用的策略。
+# 不持久化：cache 重啟即空無妨，同 staging-valkey 既有理由，省 PVC 生命週期管理。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-valkey-cache
+  namespace: chepb
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chepb-valkey-cache
+  template:
+    metadata:
+      labels:
+        app: chepb-valkey-cache
+    spec:
+      # CIS 5.1.6 — 純 datastore，不需要 k8s API 存取
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: valkey
+        image: valkey/valkey:9.1.0@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        command:
+        - valkey-server
+        - --requirepass
+        - $(VALKEY_PASSWORD)
+        - --appendonly
+        - 'no'
+        - --save
+        - ''
+        - --maxmemory
+        - 384mb
+        - --maxmemory-policy
+        - allkeys-lru
+        # 碎片率在 chepb-valkey 上實測 1.94；淘汰騰出的空間不一定立刻歸還給 OS，開主動
+        # 碎片整理避免 RSS 長期偏離 maxmemory 太多。
+        - --activedefrag
+        - 'yes'
+        ports:
+        - containerPort: 6379
+          protocol: TCP
+        env:
+        # 與 chepb-valkey 共用同一組密碼：拆分的動機是淘汰策略隔離，不是存取邊界隔離，
+        # 兩者外洩範圍本來就一樣（見 chepb-infra-secret 的既有用途）。
+        - name: VALKEY_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: chepb-infra-secret
+        - name: REDISCLI_AUTH
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: chepb-infra-secret
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sleep", "3"]
+        # 探針與不設 CPU limit 的理由同 datastores/statefulset-valkey.yaml 同一段註解
+        # （exec 次數才是開銷主體；CFS 節流會連 valkey-server 一起凍住）。cache 被重啟
+        # 不丟正確性，liveness 仍用 tcpSocket：PING 慢只代表暫時忙，不是無法恢復的失敗。
+        livenessProbe:
+          tcpSocket:
+            port: 6379
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        readinessProbe:
+          exec:
+            command: ["valkey-cli", "-e", "ping"]
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        resources:
+          limits:
+            # limits ≥ 2× maxmemory：chepb-valkey 實測碎片率 1.94，limit 貼著 maxmemory
+            # 設會在淘汰前就先被 OOMKill（見該檔案 VPA 註解記錄的既有事故風險）。
+            memory: 768Mi
+          requests:
+            cpu: 50m
+            memory: 256Mi
+        volumeMounts:
+        - mountPath: /data
+          name: valkey-data
+      # redis_exporter：state／cache 各自的記憶體用量、淘汰率、up 狀態，供
+      # infrastructure/base/monitoring/rules/chepb-alerts.yaml 的 chepb.valkey 群組讀取。
+      - name: redis-exporter
+        image: oliver006/redis_exporter:v1.79.0@sha256:67e175f144212fe5796b3134dae1f3db33782b57dc53f7c6f5d938f8f70d9754
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        env:
+        - name: REDIS_ADDR
+          value: redis://localhost:6379
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: chepb-infra-secret
+        ports:
+        - name: metrics
+          containerPort: 9121
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
+      volumes:
+      - name: valkey-data
+        emptyDir:
+          sizeLimit: 16Mi

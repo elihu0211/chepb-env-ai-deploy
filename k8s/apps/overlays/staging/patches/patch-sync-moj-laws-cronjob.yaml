@@ -1,0 +1,17 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-sync-moj-laws
+spec:
+  # 自動排程已併入 chepb-legal-ontology-pipeline。覆寫必須維持 suspend，否則 staging 會把 base 的暫停蓋掉、與週流水線雙寫。
+  suspend: true
+  # base env 寫死 ENVIRONMENT=production（k8s env 優先於 envFrom）；staging 覆蓋回 staging，同 kg-extraction 慣例。
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: sync-moj-laws
+              env:
+                - name: ENVIRONMENT
+                  value: staging

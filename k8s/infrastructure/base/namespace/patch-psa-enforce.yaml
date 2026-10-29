@@ -1,0 +1,34 @@
+# ============================================================
+# Phase 5 — chepb namespace PSA enforce = baseline
+# 啟用日期：2026-05-16(23 天觀察期後)
+# ============================================================
+#
+# 前置驗證(2026-05-16 完成):
+#   - warn+audit=restricted 觀察期:2026-04-23 起、共 23 天
+#   - `kubectl label ns chepb pod-security.kubernetes.io/enforce=baseline
+#      --dry-run=server` 結果:零違規警告(對 baseline 規則完全相容)
+#   - chepb-argocd / chepb-staging 同時 dry-run 也零違規,但本次只動 chepb
+#     prod,觀察 1 週後再決定其他 ns 是否同步 ramp
+#
+# baseline vs restricted:
+#   本 patch 設 enforce=baseline(NOT restricted),理由:
+#   - baseline 擋住主要 escape 路徑(privileged container、hostNetwork、
+#     hostPath 等),足夠擋住 90% 攻擊面
+#   - restricted 額外要求 runAsNonRoot + readOnlyRootFilesystem +
+#     seccompProfile RuntimeDefault + capabilities.drop=[ALL];chepb 內
+#     其餘不相容工作負載列 P2 backlog 處理
+#   - warn=restricted 保留,持續顯示朝 restricted 改進方向
+#
+# 例外:gitlab-ci / etcd-backup / shared-ai 自有 enforce=privileged 標籤
+# (各自需特權容器),不受本 patch 影響。
+#
+# 官方依據:
+#   https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/
+# ============================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chepb
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: v1.34

@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-embedding-runtime-config
+data:
+  # base 的 8 是 TWCC 8 vCPU 的「未限制單次 forward pass 安全上限」數字（見 base
+  # base embedding/runtime-config.env 註解），但等於整台節點的全部核數——EMBEDDING_GATE_CAPACITY
+  # 恆為 1（未設 _MAX，無成長空間），單一 forward pass 仍會把 8 threads 全部吃滿，這段
+  # 期間跟它共用同一顆 8 核節點的 Prometheus／Loki／ArgoCD／Langfuse／RAGFlow 等其餘服務
+  # 完全沒有可用核（2026-08-07 三支法規/函釋/規則全量 --force resync 同時觸發密集
+  # embedding 請求時實測：chepb-embedding 單 pod 吃到 node 93% 實際 CPU、其中它自己
+  # 5.5/8 核，導致 Prometheus/Loki cache/Langfuse ClickHouse 在同一時段被連環
+  # Preempted，見 project-twcc-prod-embedding-thread-budget-cpu-contention）。
+  #
+  # 降到 4：留 4 核給節點上其他所有服務，不動 EMBEDDING_GATE_CAPACITY／resources.requests
+  # /limits.cpu——base embedding/runtime-config.env 已明講故意不用 CPU requests/limits 當這個
+  # 數字的來源（limits.cpu 會 CFS throttle；requests.cpu 拉高在單節點叢集上會被排程器
+  # 當真實資源預約，重演 deployment.yaml 記錄過的記憶體「幻影保留」FailedScheduling
+  # 事故的 CPU 版本），純粹只調這一個執行期執行緒預算旋鈕。
+  #
+  # 比照 staging 已驗證的做法（patches/patch-embedding-runtime-config.yaml 那份）：
+  # 用獨立 overlay patch 覆寫，不改 base，base 繼續當其他環境的通用預設值。
+  #
+  # 須與 infra/k8s/capacity/twcc-prod.yaml embedding.threadBudget 同步改
+  # （scripts/ci/check-prod-quota-headroom.py 會擋兩者漂移）。
+  #
+  # 4→8（2026-08-11，8c→16c 垂直擴展）：數字剛好回到跟 base 一樣，但仍保留這份
+  # override patch，不直接讓 prod 隱性繼承 base 預設——prod 自己的理由（留一半核數
+  # 給其他服務）獨立於 base 未來會不會改，不應該只靠巧合對齊。16 核留 8 核給其他
+  # 服務，絕對值比升級前（8 核留 4 核）更寬裕，未實測支持更高比例前不進一步調高。
+  #
+  # 8→12（2026-08-13）：先前「未實測支持更高比例」的缺口這次補上——TWCC 主控台
+  # 24 小時監控（非 kubectl 單點量測）顯示節點 CPU 持續維持在 35-65%，`kubectl top
+  # pod` 逐一核對同時段其餘服務（ragflow-web/postgres/ragflow-worker/
+  # ingest-controller 等）合計穩定用量僅 ~2-3 核，遠低於「留 8 核」這個保守假設。
+  # 留 4 核給其他服務（12/16）仍有 ~1-2 核緩衝空間應付觀測到的瞬時尖峰（如
+  # ragflow-web 曾單點衝到 ~1 核）。這一步只動執行緒預算，EMBEDDING_GATE_CAPACITY
+  # 恆為 1 未變——不引入併發 forward pass，因此不觸及 openspec/changes/
+  # embedding-gate-adaptive-concurrency/design.md decision 2 記錄的 OOM 風險
+  # （併發 forward pass 疊加 6Gi memory limit；prod 目前無 resources.limits.cpu，
+  # capacity>1 前必須先加這道防線，見 check-embedding-gate-capacity-cpu-budget.py）。
+  # 12→4（2026-08-19，開 EMBEDDING_GATE_CAPACITY_MAX 見下）：moenv-penalty-data-floor-2018
+  # 回填期間發現 prod interactive 查詢在 capacity=1 下大量 503——實測 30 人×每分鐘一次的
+  # 目標在單一推論名額下需求超載達 230%，capacity=1 無論怎麼調 batch 間隔都無法達標。
+  #
+  # 執行緒數調降對單次延遲的代價，這次沒有用猜的：對 staging（已跑 thread_budget=4
+  # 兩週）打真實長度法規內容（~500 字，貼近實際 rerank 候選）實測 15 筆候選 rerank
+  # ~1.27s——比 prod 目前 thread_budget=12 的 ~1.63s 還快，代表降到 4 執行緒對這個
+  # workload 沒有負面代價（ONNX int8 改寫後執行緒邊際效益已遞減，12→4 沒有讓運算變慢）。
+  #
+  # EMBEDDING_GATE_CAPACITY_MAX：比照 staging 已驗證 2 週、interactive 飽和率僅 0.13%
+  # 的設定開到 3。capacity_max(3) × thread_budget(4) = 12 ≤
+  # resources.limits.cpu(14，見 patch-embedding-deployment.yaml) × 90% 安全邊際，過
+  # check-embedding-gate-capacity-cpu-budget.py。用實測數字反推：一次法規諮詢（law／
+  # ruling 兩分區 rerank + SKOS 條文 rerank + query embed）約佔用閘門 4.6 秒，30 人×
+  # 每分鐘一次 = 每 60 秒需 138 閘門秒；capacity=3 下 138/(60×3)=77% 使用率，capacity=2
+  # 仍是 115% 超載——3 是清過目標的最低容量，不是隨意選的中間值。
+  #
+  # 須與 infra/k8s/capacity/twcc-prod.yaml embedding.threadBudget 同步改（見上）。
+  # 4→12（2026-09-24，全域執行緒池）：embed 與 rerank 兩個 ONNX session 改共用一個全域池
+  # （backend/src/chepb/embedding/onnx_threads.py）。staging 實測（fp32 reranker、6 對
+  # 512 token 為一單元）：各 session 4 條 單獨 1.42s／三個同時 3.17s；全域池 12 條
+  # 0.89s／2.54s；開到 14（＝CPU 上限）反而 1.02s／2.79s（撞 CFS 限流）。
+  #
+  # 12→10（2026-09-28）：12 是用「推論執行緒總數＝本值」算的，那個前提錯了。ORT 大小 N
+  # 的池只建 N−1 條 worker，每個併發 run() 的呼叫執行緒各自參與平行區段（ORT 1.26
+  # threadpool.cc「uses the caller as one of the threads」、EigenNonBlockingThreadPool.h
+  # 「multiple main threads」），同時可運行的推論執行緒是 (本值 − 1) + 閘門容量上限：
+  # 12 時 11 + 3 = 14 > limits.cpu(14) × 90% = 12.6。符合的最大整數是 10：9 + 3 = 12。
+  # check-embedding-gate-capacity-cpu-budget.py 以這條公式硬性把關。rerank 延遲要部署後
+  # 重量（先前 14 篇長條文 1.6s @12 執行緒）。
+  #
+  # 10→12（2026-09-28）：部署後實測 rerank 比 12 條慢 14–16%，改把 limits.cpu 14→16（見
+  # patch-embedding-deployment.yaml）換回 12：(12 − 1) + 3 = 14 ≤ 16 × 90% = 14.4。
+  # 12→9（2026-10-10）：全節點可運行執行緒約 40 對 14.8 核（PSI cpu 0.96），系統元件探針逾時；
+  # (9 − 1) + 3 = 11 ≤ 14.4。吞吐對照見 infra/k8s/capacity/twcc-prod.yaml 同日註解。
+  EMBEDDING_THREAD_BUDGET: "9"
+  EMBEDDING_GATE_CAPACITY_MAX: "3"
+  # 2026-09-02：容量改為靜態（AIMD 控制器已移除，見 embedding/app.py 的「Gate capacity」）。
+  # 明確設成 3 而非沿用程式碼預設 1——被移除的控制器實際就收斂在 3（Prometheus
+  # chepb_embedding_gate_capacity_current 實測），這裡只是把它變成宣告值而不是探索結果。
+  # CPU 安全性由 (EMBEDDING_THREAD_BUDGET − 1) + 容量上限 ≤ limits.cpu × 90% 的 CI 不變量
+  # 背書（見上），容量是該式的一項，改它要一起過檢查。
+  EMBEDDING_GATE_CAPACITY: "3"

@@ -1,0 +1,27 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-loki-ruler
+  namespace: monitoring
+  # Loki ruler（loki-stack namespace，SingleBinary pod 內建 -target=all）評估
+  # K8sRBACChanged/K8sSuspiciousExec 這類告警規則後，要主動 POST 到 Alertmanager
+  # 的 /api/v2/alerts（port 9093）——2026-08-14 實測沒這條規則時 ruler log 顯示
+  # "Error sending alerts ... err=context deadline exceeded"，monitoring
+  # namespace 原本只開放 same-namespace 跟 kube-system 的 Prometheus scrape，
+  # loki-stack 完全沒被允許進來，封包被 Cilium 默默丟棄（不是 REJECT，符合
+  # deadline exceeded 而非 connection refused 的現象）。規則檔本身、LogQL
+  # 查詢邏輯都已個別驗證過沒問題，純網路層缺口。
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: loki-stack
+      ports:
+        - port: 9093
+          protocol: TCP

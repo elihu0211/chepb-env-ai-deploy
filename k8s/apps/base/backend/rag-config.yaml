@@ -1,0 +1,213 @@
+# rag-config：八科三室、RAGFlow 桶名、MOJ 同步範圍。
+# ConfigMap chepb-rag-config 由 configMapGenerator 取自本檔，後端以 /etc/chepb/rag-config.yaml 載入。
+#
+# 桶名 = ragflow_dataset_prefix + 短名，不在程式硬編碼。
+ragflow_dataset_prefix: "chepb-"
+
+# 法規、行政規則、函釋、自治法規都在 PostgreSQL reg.*，沒有 RAGFlow 桶。
+
+# 環保 e 櫃檯 FAQ。桶名 chepb-citizen-qa。切塊 qa。
+citizen_qa_dataset: "citizen-qa"
+citizen_qa_chunk_method: "qa"
+
+# 裁罰案例不走 RAGFlow，存在 reg.penalty_cases。
+
+# departments：官網八科三室，同一層。
+# https://www.chepb.gov.tw/u4951294413482409063/a4SPage
+#
+# code：Keycloak group，即 department_code。
+# kind：division＝科，office＝室。上傳與分案都不靠這個欄位過濾。
+# name：中文全名。畫面顯示這個。
+# name_en：英文全名。API 有回，畫面不讀。
+# short_name：縮寫。API 有回，畫面不讀。
+# sort_order：由小到大，對齊組織圖由左至右。
+# extension：分機。API 有回，畫面不讀。
+# responsibilities：官網業務職掌。分案依這段對應單位。
+# assignment_role：primary 或 auxiliary。不決定顯示哪個單位；auxiliary 當協辦時不算跨媒介升級。
+# kb_dataset：KB 短名。桶名 = 前綴 + 短名。切塊固定 naive。
+departments:
+  - code: GENERAL_PLANNING
+    kind: division
+    name: 綜合計畫科
+    name_en: "General Planning Division"
+    short_name: 綜計科
+    sort_order: 1
+    extension: "101"
+    assignment_role: primary
+    kb_dataset: kb-planning
+    responsibilities: "綜合業務、環境影響評估、環保教育宣導、環保義工、公害糾紛處理、環境用藥管理、毒性化學物質管理及災害防救、資訊管理等事項"
+  - code: AIR_QUALITY
+    kind: division
+    name: 空氣品質科
+    name_en: "Air Quality Division"
+    short_name: 空品科
+    sort_order: 2
+    extension: "201"
+    assignment_role: primary
+    kb_dataset: kb-air
+    responsibilities: "空氣污染防制、噪音與振動之管制、空氣品質監測、環境噪音監測及空氣污染防制費徵收等事項"
+  - code: WATER_PROTECTION
+    kind: division
+    name: 水質保護科
+    name_en: "Water Protection Division"
+    short_name: 水質科
+    sort_order: 3
+    extension: "301"
+    assignment_role: primary
+    kb_dataset: kb-water
+    responsibilities: "水污染、海洋污染、土壤及地下水污染之防治、水質管理、飲用水管理及河川水質監測等事項、事業設立/變更環保許可審查業務窗口"
+  - code: WASTE_MANAGEMENT
+    kind: division
+    name: 廢棄物管理科
+    name_en: "Waste Management Division"
+    short_name: 廢管科
+    sort_order: 4
+    extension: "401"
+    assignment_role: primary
+    kb_dataset: kb-waste
+    responsibilities: "事業廢棄物管理、公民營廢棄物清除處理機構、環境衛生及鄉（鎮、市）公所清潔隊聯繫窗口、事業資源化產品推動等事項"
+  - code: CLIMATE_CHANGE
+    kind: division
+    name: 氣候變遷因應科
+    name_en: "Climate Change Response Division"
+    short_name: 氣候科
+    sort_order: 5
+    extension: "501"
+    assignment_role: primary
+    kb_dataset: kb-climate
+    responsibilities: "本縣氣候變遷因應推動會、政策規劃、調適行動方案推動、溫室氣體排放管理與低碳永續家園推動及空氣污染、水污染、廢棄物、飲用水及其他環境檢驗分析等事項"
+  - code: ENV_ENGINEERING
+    kind: division
+    name: 環境工程科
+    name_en: "Environmental Engineering Division"
+    short_name: 環工科
+    sort_order: 6
+    extension: "611"
+    assignment_role: primary
+    kb_dataset: kb-env-eng
+    responsibilities: "環境工程、區域性垃圾、水肥、灰渣、堆肥、資源回收場、垃圾資源回收焚化廠規劃、興建、營運處理、執行機關資源回收業務及資源回收業之稽核登記，各鄉鎮市公所垃圾處理場（廠）之管理監督暨廢棄物清除、處理費徵收及規劃等事項"
+  - code: INSPECTION
+    kind: division
+    name: 稽查科
+    name_en: "Inspection Division"
+    short_name: 稽查科
+    sort_order: 7
+    extension: "801"
+    assignment_role: auxiliary
+    kb_dataset: kb-inspection
+    responsibilities: "公害稽查、取締及陳情案件處理等事項"
+  - code: ADMINISTRATION
+    kind: division
+    name: 行政科
+    name_en: "Administration Division"
+    short_name: 行政科
+    sort_order: 8
+    extension: "701"
+    assignment_role: auxiliary
+    kb_dataset: kb-admin
+    responsibilities: "文書、印信、研考、法制、催繳、採購、財產管理及事務管理等事項"
+
+  - code: PERSONNEL
+    kind: office
+    name: 人事室
+    name_en: "Personnel Office"
+    short_name: 人事室
+    sort_order: 9
+    extension: "723"
+    assignment_role: auxiliary
+    kb_dataset: kb-personnel
+    responsibilities: "人事管理事項"
+  - code: ACCOUNTING
+    kind: office
+    name: 會計室
+    name_en: "Accounting Office"
+    short_name: 會計室
+    sort_order: 10
+    extension: "717"
+    assignment_role: auxiliary
+    kb_dataset: kb-accounting
+    responsibilities: "歲計、會計、統計事項"
+  - code: ETHICS
+    kind: office
+    name: 政風室
+    name_en: "Ethics Office"
+    short_name: 政風室
+    sort_order: 11
+    extension: "901"
+    assignment_role: auxiliary
+    kb_dataset: kb-ethics
+    responsibilities: "政風事項"
+
+# scope：MOJ 同步範圍。子目到 law-*/rule-* 的路由在 law-category-mapping.yaml。
+scope:
+  # LawCategory 含任一關鍵字即納入，含廢止法規。新舊機關名稱都列，不在程式特判。
+  authority_keywords:
+    - "環境部"            # 現行機關名稱（2023 升格後）
+    - "行政院環境保護署"  # 廢止前舊機關名稱
+
+  # 關鍵字涵蓋不到、仍要進語料的他部會法規。逐筆列舉，reason 必填。
+  # 寫入 law-crossref，每次諮詢都查。納入語料不放行 out_of_scope。
+  include_pcodes:
+    - pcode: "D0120001"
+      reason: "消防法——未經許可於山林田野引火燃燒、施放天燈致生火災，露天燃燒案件常見競合"
+    - pcode: "C0000001"
+      reason: "中華民國刑法——第175條失火燒燬他人物品等公共危險罪，露天燃燒延燒時之刑事責任"
+    - pcode: "K0040012"
+      reason: "道路交通管理處罰條例——第82條燃燒產生濃煙妨礙行車視線，露天燃燒之交通面競合"
+    - pcode: "A0030210"
+      reason: "行政罰法——第24條數個行政法上義務競合、第26條刑事優先，一行為觸犯數法之處理框架"
+    - pcode: "A0030020"
+      reason: "訴願法——裁處前確認事項之救濟教示固定援引第4條、第14條、第58條；與行政罰法同屬程序框架，主管機關關鍵字涵蓋不到"
+    - pcode: "A0030055"
+      reason: "行政程序法——裁處前給予陳述意見（第102條）、書面處分應記載事項（第96條）、處分瑕疵與撤銷（第111條以下），環保裁處的程序框架"
+    - pcode: "A0030023"
+      reason: "行政執行法——按次處罰以外的怠金（第30條以下）、罰鍰逾期未繳移送強制執行（第11條），處分後的執行框架"
+    - pcode: "A0040003"
+      reason: "地方制度法——自治條例得訂罰則之範圍與上限（第26條）、自治法規與中央法規之位階（第30條），地方自治法規入庫後判斷其效力的依據"
+    - pcode: "A0030133"
+      reason: "中央法規標準法——特別法優先適用（第16條）、應以法律規定之事項不得以命令定之（第5、6條）、法規廢止與失效（第21條以下），多部法規競合時的擇用依據"
+    - pcode: "A0030297"
+      reason: "資通安全管理法——環境部所管特定非公務機關資通安全管理作業辦法之授權母法"
+    - pcode: "I0050021"
+      reason: "個人資料保護法——環境部指定非公務機關個人資料檔案安全維護管理辦法之授權母法"
+    - pcode: "J0110055"
+      reason: "自來水法——環境部公告「新店溪青潭自來水水質水量保護區為重要取水口以上集水區」之授權母法（§11 I 7）。2026-09-03 以 penalty_keywords 掃過條文：133 條中 18 條帶罰則（13.5%），與現有 crossref 的消防法（26.2%）、行政罰法（17.4%）同級，水質水量保護區管制與環境業務實質相關，非純程序性法律"
+
+  # 明確排除。reason 必填。
+  exclude_pcodes:
+    - pcode: "O0070003"
+      reason: "檢驗測定許可申請收費標準，純行政收費，無裁罰執法內容"
+    - pcode: "O0120002"
+      reason: "環境教育法施行細則，程序性規定，無裁罰條文"
+
+  # 條文含任一詞才送裁罰抽取。用「廢止許可」，不用「廢止」。
+  penalty_keywords:
+    - "罰鍰"        # 行政罰鍰（最常見）
+    - "罰金"        # 刑事罰金
+    - "有期徒刑"    # 刑事責任
+    - "停工"        # 命令停工
+    - "廢止許可"    # 廢止許可證/登記/核准（裁罰手段；勿改回「廢止」，會誤觸廢止法規文字）
+    - "按日連續"    # 按日連續處罰
+
+# chcg_scope：彰化縣法規同步範圍（sync_chcg_laws --sync-scope）。
+# 站上目錄 https://lawsearch.chcg.gov.tw/GLRSNEWSOUT/LawCategoryMain.aspx?CategoryID=<id>
+chcg_scope:
+  # 環境保護類：本身就是環保業務，照入庫判準全收。
+  primary_category_id: "22"
+
+  # 其他類別逐筆納入，reason 必填。不整類納入：其他類別符合入庫判準的自治法規絕大多數與
+  # 環保無關（2026-10-21 盤點：農業類 30 部只有 2 部相關、教育類 81 部只有 1 部）。
+  # 入庫判準不因此放寬，仍照 local-law-corpus 規格判位階。
+  include_entries:
+    - category_id: "08"
+      source_id: "FL049841"
+      reason: "彰化縣農作物污染防制自治條例——農地灌溉水與作物污染防制，與土壤及地下水污染整治、水污染防治的轄區執行直接相關"
+    - category_id: "08"
+      source_id: "FL084899"
+      reason: "彰化縣新設置畜牧場管理自治條例——畜牧場設置管制，畜牧廢水是本縣水污染陳情與稽查大宗"
+    - category_id: "06"
+      source_id: "FL048276"
+      reason: "彰化縣下水道管理自治條例——事業與住戶排入下水道的管制及罰則，與水污染防治法放流管制相鄰"
+    - category_id: "15"
+      source_id: "FL050389"
+      reason: "彰化縣環境保護局組織規程——本局職掌的地方法源，判斷問題是否屬本局業務時引用"

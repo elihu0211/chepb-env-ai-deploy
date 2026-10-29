@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-ragflow
+  labels:
+    app: chepb-ragflow
+spec:
+  type: ClusterIP
+  selector:
+    app: chepb-ragflow
+    ragflow-role: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP

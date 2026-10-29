@@ -1,0 +1,89 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-report-citation-alce
+spec:
+  # 離線 ALCE 分欄報表（existence precision／recall／support faithfulness）。
+  # --gate：隨映像 gate fixture + 門檻 1.0；契約漂移則 Job Failed（可追）。
+  # 不呼叫 LLM。
+  schedule: "30 3 * * 1" # 每週一 03:30 台北（接在 intent-classifier-eval 之後）
+  timeZone: Asia/Taipei
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗：批次 class 是節點上最低的（見
+        # base/priorityclasses），被搶佔的機率本來就高，不能讓它吃掉 backoffLimit。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+      template:
+        metadata:
+          labels:
+            app: chepb-report-citation-alce
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: report-citation-alce
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - sh
+            - -c
+            - |
+              python -m chepb.cli.report_citation_alce \
+                --gate \
+                --output /tmp/citation-alce-report.json \
+                --md-output /tmp/citation-alce-report.md
+              RC=$?
+              echo "===CITATION_ALCE_REPORT_JSON_START==="
+              cat /tmp/citation-alce-report.json 2>/dev/null || echo '{"error":"report not produced"}'
+              echo "===CITATION_ALCE_REPORT_JSON_END==="
+              echo "===ALCE_REPORT_MD_BEGIN==="
+              cat /tmp/citation-alce-report.md 2>/dev/null || echo '_report not produced_'
+              echo "===ALCE_REPORT_MD_END==="
+              exit $RC
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: JSON_LOGS
+              value: "true"
+            - name: TZ
+              value: Asia/Taipei
+            - name: OTEL_SERVICE_NAME
+              value: "chepb-report-citation-alce"
+            - name: LANGCHAIN_TRACING_V2
+              value: "false"
+            resources:
+              requests:
+                cpu: "20m"
+                memory: "128Mi"
+              limits:
+                memory: "256Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 32Mi

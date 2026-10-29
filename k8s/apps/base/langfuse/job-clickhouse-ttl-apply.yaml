@@ -1,0 +1,114 @@
+# ALTER TABLE ... MODIFY TTL 是 schema DDL，冪等（重複套用相同值不報錯），故用
+# PostSync hook 每次 Helm sync 後自動套用，避免設定漂移。不需要每日重跑（跟
+# cronjob-clickhouse-optimize-ttl.yaml 的「強制觸發清除」是不同關注點）。
+# 設計見 openspec/changes/langfuse-clickhouse-retention/design.md D1/D2。
+#
+# 2026-08-25：加入 script 內重試（見下方 run_with_retry）+ 放寬
+# backoffLimit/activeDeadlineSeconds。根因：ClickHouse 背景 merge 尖峰造成
+# clickhouse-client 連線/查詢暫時失敗，5 次 ArgoCD sync-level retry 全部撞在
+# 同一窗口內，operationState 卡在 Failed。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: langfuse-clickhouse-ttl-apply
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  activeDeadlineSeconds: 450
+  ttlSecondsAfterFinished: 1800
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: langfuse-clickhouse-ttl-apply
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: clickhouse-ttl-apply
+        # 與 langfuse-clickhouse-shard0 部署的版本一致（bitnamilegacy/clickhouse:25.2.1），
+        # 確保 clickhouse-client 協定版本相容。
+        image: docker.io/bitnamilegacy/clickhouse:25.7.5-debian-12-r0@sha256:2261b50861e29ad3a15d427db96ebf23aabb3be5b12b870192862777246cb349
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        envFrom:
+        - configMapRef:
+            name: langfuse-retention-config
+        env:
+        - name: HOME
+          value: /tmp
+        # CLICKHOUSE_PASSWORD 環境變數會被 clickhouse-client 自動讀取，不需要 --password
+        # 參數（避免密碼出現在 process 清單 / kubectl describe 的 command args）。
+        - name: CLICKHOUSE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_CLICKHOUSE_PASSWORD
+        command: ["/bin/bash", "-c"]
+        args:
+        - |
+          set -euo pipefail
+          CH_ARGS="--host langfuse-clickhouse --port 9000 --user default"
+          # 吸收 ClickHouse 因背景 merge 暫時忙碌／連線失敗的暫態，避免單一
+          # 尖峰直接判定整個 Job 失敗（2026-08-24 實際發生過，見上方註解）。
+          run_with_retry() {
+            local stmt="$1" attempt=1 max_attempts=3 delay=10
+            until clickhouse-client ${CH_ARGS} --query "${stmt}"; do
+              if [ "${attempt}" -ge "${max_attempts}" ]; then
+                echo "✗ 重試 ${max_attempts} 次仍失敗，放棄：${stmt}" >&2
+                return 1
+              fi
+              echo "  ⚠ 第 ${attempt} 次失敗，${delay}s 後重試（ClickHouse 可能因背景 merge 暫時忙碌）"
+              sleep "${delay}"
+              attempt=$((attempt + 1))
+              delay=$((delay * 3))
+            done
+          }
+          # toDateTime(...) 轉型必要：這四欄皆是 DateTime64(3)，ClickHouse TTL
+          # expression 只接受 Date/DateTime 結果型別，直接對 DateTime64 欄位加
+          # INTERVAL 會回 BAD_TTL_EXPRESSION（已用 staging 實測發現此限制）。
+          #
+          # SETTINGS mutations_sync = 0 必要：MODIFY TTL 對已有大量歷史資料的表
+          # 會觸發同步 mutation 重算每個既有 part 的 TTL，`blob_storage_file_log`
+          # 雖然看起來窄卻有 110 萬列、`observations` 有寬欄位（Array/Map），
+          # 同步等待該 mutation 在 6Gi memory limit 的 ClickHouse 上會 OOM
+          # （已用 staging 實測重現：MEMORY_LIMIT_EXCEEDED，見同一次驗證記錄）。
+          # mutations_sync=0 讓 ALTER 立即返回（只更新 metadata），實際重算交給
+          # 背景 mutation executor 依自己步調處理，OOM 不會拖垮這個 Job 本身。
+          # TABLE_COLUMNS（langfuse-retention-config）：table:時間欄位 逗號分隔，
+          # 單一來源，跟 cronjob-clickhouse-optimize-ttl.yaml 共用同一份清單。
+          IFS=',' read -ra PAIRS <<< "${TABLE_COLUMNS}"
+          for pair in "${PAIRS[@]}"; do
+            table="${pair%%:*}"
+            column="${pair#*:}"
+            stmt="ALTER TABLE default.${table} MODIFY TTL toDateTime(${column}) + INTERVAL ${RETENTION_DAYS} DAY DELETE SETTINGS mutations_sync = 0"
+            echo "→ ${stmt}"
+            run_with_retry "${stmt}"
+          done
+          echo "✓ TTL applied (${RETENTION_DAYS} days) to ${TABLE_COLUMNS}"
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 10Mi

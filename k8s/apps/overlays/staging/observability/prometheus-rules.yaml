@@ -1,0 +1,175 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chepb-staging-alerts
+  # ⚠ 這行 `namespace: monitoring` **不會生效**：overlays/staging/kustomization.yaml
+  # 頂層有 `namespace: chepb-staging` transformer，會把它覆寫掉，本資源實際落在
+  # chepb-staging（2026-09-10 實機確認）。這正是
+  # application-infrastructure-monitoring.yaml 開頭記載的同一個 transformer 陷阱。
+  # 目前仍能被 operator 收到，是因為 Prometheus CR 的 ruleNamespaceSelector 是 {}
+  # （全命名空間），ruleSelector 只看 release 標籤——所以落在哪個 namespace 都收得到。
+  # 保留這行只是表達意圖；真要讓它落在 monitoring，得比照 infrastructure-monitoring
+  # 另開一個不經過 transformer 的 Application，那是另一件事，不在本次範圍。
+  # Alerts are scoped to chepb-staging namespace via PromQL namespace= selector.
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+    env: staging
+spec:
+  groups:
+    - name: chepb-staging.pods
+      rules:
+        - alert: StagingPodCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="chepb-staging"}[15m]) > 3
+          for: 5m
+          labels:
+            severity: warning
+            env: staging
+          annotations:
+            summary: "STAGING Pod {{ $labels.pod }} crash looping"
+            description: "Staging pod {{ $labels.namespace }}/{{ $labels.pod }} has restarted {{ $value }} times in 15m."
+
+        # kube-state-metrics 對 initContainer 有獨立的 metric 家族，完全沒被上面
+        # StagingPodCrashLooping（只涵蓋一般 container）涵蓋——run-migrations／
+        # ingest-severity-amount-tiers 這兩個 chepb-backend initContainer
+        # 本來都有這個盲點。
+        #
+        # ⚠ 這段原本寫著「chepb-alerts.yaml 那份只接到 infrastructure/overlays/prod、
+        # 從未接到 staging-server，故在此另補一份，不是重複」。**那個前提已經不成立**：
+        # application-infrastructure-monitoring.yaml 這個獨立 Application 正是為了補該
+        # 缺口而建，chepb-alerts 現在部署到兩座叢集，staging-server 上那個 PrometheusRule
+        # 的 tracking-id 就指向它。從那時起本組三條規則就變成真正的重複——三十天歷史裡
+        # 兩邊 firing 時刻逐筆一致。2026-09-10 已把 chepb-alerts 的 chepb.pods 收斂成
+        # `namespace="chepb"`，chepb-staging 由本檔獨家負責。**不要**再以「那份沒接到
+        # staging」為由把 namespace 加回去。
+        #
+        # severity 維持 critical（不跟隨上方 StagingPodCrashLooping 的 warning）：
+        # initContainer 失敗代表 migration／seed 沒跑完，主容器根本不會啟動，且下方
+        # 判準修正後只在真實 init 故障時觸發，三十天內僅兩次、皆為真陽性。
+        #
+        # 2026-09-10：判準由「重啟次數」改為「這個 initContainer 自己處於
+        # CrashLoopBackOff」，理由與實測驗證見 chepb-alerts.yaml 的
+        # KubeInitContainerCrashLooping 註解（同一次改動、同一組歷史事件回歸）。
+        # 摘要：主容器 crash-loop 久了 pod sandbox 會被重建，四個 initContainer 一起
+        # 重跑、計數同步爬升，但它們每次都正常結束——舊判準會把主容器故障的回聲
+        # 誤報成 init 故障，2026-09-09 就發生過。
+        - alert: StagingInitContainerCrashLooping
+          expr: |
+            max_over_time(kube_pod_init_container_status_waiting_reason{namespace="chepb-staging", reason="CrashLoopBackOff"}[5m]) >= 1
+          for: 5m
+          labels:
+            severity: critical
+            env: staging
+          annotations:
+            summary: "STAGING initContainer {{ $labels.container }} in pod {{ $labels.pod }} crash looping"
+            description: "Staging pod {{ $labels.namespace }}/{{ $labels.pod }} initContainer {{ $labels.container }} 已進入 CrashLoopBackOff，主容器不會啟動。"
+
+        # 與 infrastructure/base/monitoring/rules/chepb-alerts.yaml 的 KubePodNotReady
+        # 同一個缺陷、同一個修法（理由與實測數字見該檔註解）：只排除 phase="Succeeded"
+        # 會讓已終止的一次性 Job Pod 永遠 firing，因為它停在 phase=Failed、ready=false，
+        # 而 Pod 物件會跟著沒有 ttlSecondsAfterFinished 的失敗 Job 存活數天到數週。
+        # 這條與那條原本涵蓋範圍重疊（這條 staging-only、那條 chepb+chepb-staging），
+        # 所以當時兩條一起修。2026-09-10 起那條已收斂成 `namespace="chepb"`，重疊解除，
+        # chepb-staging 由本條獨家負責——但兩邊的判準仍應保持一致，改一邊記得看另一邊。
+        - alert: StagingPodNotReady
+          expr: |
+            kube_pod_status_ready{namespace="chepb-staging", condition="false"} == 1
+              unless on(namespace, pod) kube_pod_status_phase{phase=~"Succeeded|Failed"} == 1
+          for: 15m
+          labels:
+            severity: warning
+            env: staging
+          annotations:
+            summary: "STAGING Pod {{ $labels.pod }} not ready"
+            description: "Staging pod {{ $labels.namespace }}/{{ $labels.pod }} has been not ready for 15m."
+
+    # ── Application observability (added 2026-06-02) ─────────────────────────
+
+    - name: chepb-staging.embedding
+      rules:
+        # Fires immediately when the embedding container is OOM-killed.
+        # Actionable: increase memory limit or investigate memory leak.
+        - alert: EmbeddingPodOOMKilled
+          expr: |
+            kube_pod_container_status_last_terminated_reason{
+              namespace=~"chepb|chepb-staging",
+              reason="OOMKilled",
+              container="embedding"
+            } == 1
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: "chepb-embedding OOMKilled ({{ $labels.namespace }})"
+            description: "Pod {{ $labels.namespace }}/{{ $labels.pod }} container embedding was OOM-killed. Increase memory limit or investigate leak."
+
+    - name: chepb-staging.quota
+      rules:
+        - alert: StagingQuotaMemoryHigh
+          expr: |
+            kube_resourcequota{namespace="chepb-staging", resourcequota="chepb-staging-quota", resource="requests.memory", type="used"}
+            /
+            kube_resourcequota{namespace="chepb-staging", resourcequota="chepb-staging-quota", resource="requests.memory", type="hard"}
+            > 0.85
+          for: 10m
+          labels:
+            severity: warning
+            env: staging
+          annotations:
+            summary: "STAGING memory quota > 85%"
+            description: "Staging namespace is using {{ $value | humanizePercentage }} of its memory quota."
+
+    # 對稱於 infrastructure/base/monitoring/rules/chepb-alerts.yaml 的 chepb.valkey
+    # 群組（該檔背景見同檔開頭註解），severity 降為 warning：staging 不持久化、重啟
+    # 即清空可接受，記憶體壓力比 prod 更早出現在 quota 而非 valkey 自己身上。
+    - name: chepb-staging.valkey
+      rules:
+        - alert: StagingValkeyDown
+          expr: |
+            redis_up{namespace="chepb-staging"} == 0
+          for: 2m
+          labels:
+            severity: warning
+            env: staging
+          annotations:
+            summary: "STAGING {{ $labels.job }} 無法連線"
+            description: "redis_exporter 對 {{ $labels.job }} 的 PING 已連續 2 分鐘失敗。"
+
+        # staging-valkey 現在跑 noeviction（同 prod 理由，見 chepb.valkey 群組），
+        # maxmemory 只有 128mb，打滿的門檻比例維持一致方便跨環境比較。
+        - alert: StagingValkeyStateMemoryHigh
+          expr: |
+            redis_memory_used_bytes{namespace="chepb-staging", job="staging-valkey"}
+              /
+            redis_memory_max_bytes{namespace="chepb-staging", job="staging-valkey"}
+              > 0.85
+          for: 10m
+          labels:
+            severity: warning
+            env: staging
+          annotations:
+            summary: "STAGING staging-valkey 記憶體使用率 > 85%（noeviction）"
+            description: "打滿後會直接拒絕寫入，不是悄悄淘汰掉一筆 session/SSO/限流資料。"
+
+        - alert: StagingValkeyStateUnexpectedEviction
+          expr: |
+            increase(redis_evicted_keys_total{namespace="chepb-staging", job="staging-valkey"}[10m]) > 0
+          for: 5m
+          labels:
+            severity: warning
+            env: staging
+          annotations:
+            summary: "STAGING staging-valkey（noeviction）出現非預期淘汰"
+            description: "maxmemory-policy 應為 noeviction，任何淘汰都代表設定已經漂移。"
+
+    # Node CPU pressure (NodeCPUPressureHigh/Critical) previously duplicated here
+    # (added 2026-08-06, back when infra/k8s/infrastructure/base/monitoring/rules/
+    # cluster-critical-alerts.yaml was only wired to the prod overlay). Removed
+    # 2026-08-25: the base rule now reaches staging-server too via the independent
+    # `infrastructure-monitoring` Application (see application-infrastructure-
+    # monitoring.yaml), so this copy was firing a second, near-identical alert for
+    # every real pressure event. Confirmed the embedding-gate-adaptive-concurrency
+    # PSI check doesn't depend on this alert object — it queries the raw
+    # node_pressure_cpu_waiting_seconds_total metric from Prometheus directly
+    # (backend/src/chepb/embedding/app.py _PSI_QUERY), not Alertmanager.

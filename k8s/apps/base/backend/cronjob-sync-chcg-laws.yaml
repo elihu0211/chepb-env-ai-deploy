@@ -1,0 +1,127 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-sync-chcg-laws
+spec:
+  # 彰化縣環境保護類（CategoryID=22）全收，其他類別依 rag-config.yaml chcg_scope 逐筆納入。與全國法規（週五 14:00）、函釋（週六 14:00）、
+  # 環境部行政規則（每日 15:00）錯開。41 筆量級，一小時內結束，不會疊上 15:00 那班。
+  # --time-budget-seconds 3000 低於 activeDeadlineSeconds 3600：用盡則優雅停止（exit 0），
+  # 後者只當 SIGKILL 安全網。取頁斷路器持續開路以退出碼 75 結束，
+  # podFailurePolicy 讓 Job 立即失敗、不在同一個壞窗裡重跑。
+  schedule: "0 12 * * 2"           # 週二 12:00 UTC（台北週二 20:00）
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 退出碼 75 ＝上游壞窗。podFailurePolicy 只支援 restartPolicy: Never。
+      podFailurePolicy:
+        rules:
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+        - action: FailJob
+          onExitCodes:
+            containerName: sync-chcg-laws
+            operator: In
+            values: [75]
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-sync-chcg-laws
+            postgres-access: "true"
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sync-chcg-laws
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+              - python
+              - -m
+              - chepb.cli.sync_chcg_laws
+              - --sync-scope
+              - /etc/chepb/rag-config.yaml
+              - --time-budget-seconds
+              - "3000"
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "500m"
+                memory: "512Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /etc/chepb/rag-config.yaml
+              name: rag-config
+              subPath: rag-config.yaml
+              readOnly: true
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 100Mi
+          - name: rag-config
+            configMap:
+              name: chepb-rag-config
+              items:
+              - key: rag-config.yaml
+                path: rag-config.yaml
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+              - key: law_category_mapping.yaml
+                path: law_category_mapping.yaml

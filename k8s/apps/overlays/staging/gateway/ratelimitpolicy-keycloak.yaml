@@ -1,0 +1,48 @@
+# 第 3 層：Keycloak 路由（OIDC 授權端點與登入頁 theme 資源）。對稱 overlays/prod/gateway/ratelimitpolicy-keycloak.yaml。
+#
+# 這層在 !913 當時**刻意留白**，理由是該路由 24h 內的流量全部是掃描器探測
+# （/admin/.env、/admin/phpinfo.php、/resources/.env），沒有合法登入流量可當
+# 基準，而登入是失敗代價最高的路徑（擋錯＝全員無法登入），不在沒有實測依據時
+# 填數字。本次補上是因為基準已經量到了。
+#
+# ── 閾值依據（2026-09-03 在 staging 實際觸發一次登入導向後量測 access log）────
+# 一次登入頁載入經過本路由的請求數 = **正好 3 筆**，且全部落在同一秒：
+#     GET /realms/chepb-staging/protocol/openid-connect/auth   （OIDC 授權端點）
+#     GET /resources/<build>/login/chepb-theme/css/chepb-login.css
+#     GET /resources/<build>/login/chepb-theme/js/chepb-login.js
+# chepb-theme 很精簡，只有一支 CSS、一支 JS，沒有字型或圖片外連。
+#
+# 重要：token refresh **不經過這條路由**。前端打的是 /api/v1/auth/refresh，
+# 由後端在叢集內直接對 Keycloak 換 token（實際觀察到的請求序列如此），所以本
+# 路由的流量只有「登入頁載入」與「送出帳密」兩種，天生就很低。
+#
+#   rate 5r/s、burst 50 → 60 秒預算 = 50 + 5×60 = 350 次
+#   ÷ 每人 3 次 ≈ 可容納約 100 人在同一分鐘內同時登入，遠高於本系統規模；
+#   使用者連續輸錯密碼重試也只是每次多 1～2 筆，落在 burst 內。
+#   攻擊者則被壓到 300 次/分，配合 Keycloak 既有的 bruteForceProtected
+#   （failureFactor 5 鎖帳號，見 apps/base/keycloak/chepb-realm-export.json）
+#   與 length(12) 複雜度政策，構成「per-IP 速率 + per-account 鎖定」的標準組合。
+#
+# 疊加語意、noDelay、rejectCode 429、logLevel warn 的理由見
+# infrastructure/overlays/staging/nginx-gateway-fabric/ratelimitpolicy-gateway.yaml，
+# 不重述。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: RateLimitPolicy
+metadata:
+  name: staging-keycloak-rate-limit
+  namespace: chepb-staging
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: chepb-staging-keycloak
+  rateLimit:
+    rejectCode: 429
+    logLevel: warn
+    local:
+      rules:
+        - key: "$binary_remote_addr"
+          rate: 5r/s
+          burst: 50
+          noDelay: true
+          zoneSize: 10m

@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chepb-keycloak
+spec:
+  template:
+    spec:
+      containers:
+        - name: keycloak
+          env:
+            # KC_HOSTNAME 由 chepb-cluster-config.external-url 提供（單一真相）。
+            # 用原生 configMapKeyRef 而非 kustomize replacements：replacements 的
+            # env.[name=KC_HOSTNAME] list selector 為 prefix 匹配（kustomize bug），
+            # 會連帶污染 KC_HOSTNAME_STRICT，導致 Keycloak 啟動失敗（2026-06-02 事故）。
+            - name: KC_HOSTNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: chepb-cluster-config
+                  key: external-url
+            # hostname:v2 provider（KC 25+ 預設，prod 現行 26.7.0 原生支援）。
+            # KC_HOSTNAME_STRICT=true 才會真正 enforce 用上面固定的 KC_HOSTNAME
+            # 當 issuer，不會依請求 Host 動態飄動；此前 false 曾造成瀏覽器（走外
+            # 部網域 ai.chepb.gov.tw）登入與 backend（走內部 chepb-keycloak:8180）
+            # refresh 兩條路徑各自拿到不同 issuer，backend refresh_token 因此被
+            # KC 判定 issuer mismatch 拒絕，是「很容易被強制登出」的根因
+            # （2026-08-12 診斷；staging 已同步驗證，見 fix/keycloak-hostname-v2-
+            # fixed-issuer MR!225）。
+            - name: KC_HOSTNAME_STRICT
+              value: "true"
+            # backend 對 KC 的 refresh/token exchange 呼叫繼續走叢集內部
+            # chepb-keycloak:8180（oidc.py 刻意不繞外部 ingress），此選項讓這類
+            # backchannel 請求動態解析內部 URL，同時 issuer 仍鎖定上面固定的
+            # KC_HOSTNAME，兩者不衝突（Keycloak hostname:v2 官方選項，非自製繞路）。
+            - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
+              value: "true"
+            # admin console 對外一律 404（見 gateway/httproute-keycloak.yaml），僅供
+            # internal-access-proxy 內網直連存取（見 handbook README）。
+            # ⚠ 已知限制：KC_HOSTNAME_STRICT=true 後，admin console 瀏覽器 UI 的
+            # session 檢查 iframe（check_session_iframe，Keycloak 寫死用上面的
+            # KC_HOSTNAME 組出來，不受這個 KC_HOSTNAME_ADMIN 影響）會因為存取路徑
+            # 跟正式網域不同源而卡在 3rd-party cookie 逾時——這是 Keycloak admin
+            # console 目前 upstream 尚未修的已知限制（未加 checkLoginIframe:false），
+            # 不是這裡少設定什麼。日常維運改用 kcadm.sh CLI（REST API 直連，已實測
+            # 不受影響），詳見 handbook README「Keycloak Admin console UI 已知限制」。
+            - name: KC_HOSTNAME_ADMIN
+              value: "http://localhost:8180"

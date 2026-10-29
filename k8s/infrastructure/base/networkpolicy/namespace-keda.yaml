@@ -1,0 +1,11 @@
+# keda namespace：由管理它網路策略的 infrastructure-networkpolicy Application 建立。
+# chepb-platform-controllers project 不允許建立 Namespace（clusterResourceWhitelist 沒有它），所以
+# application-keda.yaml 的 CreateNamespace=false；而 chepb-cluster-core project 允許，且 keda 的
+# NetworkPolicy 本來就在這個 Application 裡，namespace 與其策略同一處管理。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: keda
+  labels:
+    app.kubernetes.io/part-of: chepb
+    pod-security.kubernetes.io/enforce: baseline

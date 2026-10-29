@@ -1,0 +1,13 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: chepb-postgres-backup
+  namespace: chepb
+spec:
+  # CNPG 用 6-field cron（秒 分 時 日 月 週）。5-field "0 2 * * *" 會被解析為
+  # 秒=0 分=2 時=* → 每小時 HH:02 各備份一次（24×/日）。每日 02:00 須寫 6-field。
+  # 與 etcd-backup(02:30) 錯峰、避免 SeaweedFS I/O 競爭。
+  schedule: "0 0 2 * * *"
+  backupOwnerReference: self
+  cluster:
+    name: chepb-postgres

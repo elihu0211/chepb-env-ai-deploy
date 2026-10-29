@@ -1,0 +1,39 @@
+# staging 的 pgbouncer resources（CPU/memory）仍刻意比 prod 小一號（環境規模較小），且
+# 沒有 base 的 livenessProbe——這是重構前就存在的真實差異，不是巧合的重複內容，
+# 純重構階段原樣保留，不在這次一併補上 livenessProbe（那是另一個獨立的漂移問題）。
+#
+# default_pool_size/reserve_pool_size 已於 2026-07-21 追平 base/prod 的 20/5（原本是
+# 10/3）：staging 出現 PoolTimeout（couldn't get a connection after 30.00 sec），直接查
+# PgBouncer admin console（SHOW POOLS）證實 sv_active 已經超過 10、動用到 reserve pool，
+# 代表 10 這個值本身撐不住目前 staging 的真實負載，不是「還沒到極限」。Postgres 本身
+# max_connections=320、事發時總連線數僅 37，餘裕充足，調大這兩個值不會逼近 Postgres 容量
+# 上限。
+#
+# max_client_conn 原本在這裡壓成 200，但 staging 跟 prod 用同一份 HPA（maxReplicas 4），
+# 擴到第 3 個 pod（3 × 70 = 210）就會被 PgBouncer 拒絕連線；client 連線在 PgBouncer 端只佔
+# 幾 KB，壓低它省不到資源，已移除覆寫改繼承 base 的 400（算式見 base 檔案註解）。
+#
+# poolMode/max_prepared_statements 原本是這裡的 staging-only 實驗（驗證 transaction
+# pooling 相容性），驗證通過後已推進到 base/cnpg-core/pooler-rw.yaml（見該檔案
+# 2026-07-21 註解），staging 現在跟 prod 一樣從 base 繼承，這裡不再重複列出以免
+# 之後兩邊漂移。
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: chepb-postgres-pooler-rw
+spec:
+  pgbouncer:
+    parameters:
+      default_pool_size: "20"
+      reserve_pool_size: "5"
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+          resources:
+            requests:
+              cpu: 30m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi

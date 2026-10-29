@@ -1,0 +1,18 @@
+# 對稱 overlays/staging/gateway/proxysettingspolicy-api.yaml。SSE 逐字串流
+# （法規諮詢/環保 e 櫃檯問答）需要 buffering off + 長 read timeout，否則 nginx 預設
+# buffering 破壞串流、預設 60s read timeout 會在慢生成時切斷連線。prod 目前
+# 沒有對外曝露 ecounter，故只 target chepb-prod-api。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ProxySettingsPolicy
+metadata:
+  name: prod-api-proxy-settings
+  namespace: chepb
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: chepb-prod-api
+  buffering:
+    disable: true
+  timeout:
+    read: 1h

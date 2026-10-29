@@ -1,0 +1,157 @@
+# Kubernetes-native CronJob（原為 ArgoCD PostSync hook Job，2026-08-07 遷移）
+# 遷移原因與排程節奏同 overlays/prod/cronjob-prod-data-init.yaml，請一併同步修改。
+#
+# Step 1–3（reg.articles = 0 時才跑）：DR-aware 全量資料同步，三支互相獨立、不用 &&/set -e
+#   串接（任一失敗不阻擋其他兩支——各自的增量水位機制保證下次執行時，已成功
+#   的部分不會重工；同一類短路問題見 cronjob-sync-moj-laws.yaml 的修正記錄）：
+#     1. sync_moj_laws（法規與條文寫入 PostgreSQL，~90 min）
+#     2. sync_moenv_interpretations（函釋寫入 PostgreSQL，~30 min）
+#     3. sync_moenv_rules（行政規則寫入 PostgreSQL，~30 min）
+#   判空只呼叫 chepb.cli.legal_corpus_count，數 reg.articles。連不上資料庫印 SKIP，不觸發重灌。
+#
+# 科室知識庫的 dataset 由 API 啟動時佈建，不在這支法規初始同步裡。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: staging-data-init
+  namespace: chepb-staging
+spec:
+  schedule: "*/10 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 1  # 下一次排程（10 分鐘後）本來就會再檢查一次，不需要激進重試
+      activeDeadlineSeconds: 14400  # 4h：moj-laws ~90min + interpretations ~30min + moenv-rules ~30min + buffer
+      template:
+        metadata:
+          # 一次性批次 Job，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: staging-data-init
+            postgres-access: "true"
+            litellm-access: "true"
+            # sync_moj_laws 啟動時 init_cache()（cache Valkey）。
+            valkey-cache-access: "true"
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+            - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: init
+              image: backend
+              imagePullPolicy: IfNotPresent
+              command:
+                - sh
+                - -c
+                - |
+                  FAILED=0
+                  # 法規正文在 PostgreSQL。判空只呼叫 legal_corpus_count。
+                  # 印 0 才從來源重建；SKIP 或非 0 都略過，避免無法判斷時全量重灌。
+                  ARTICLE_COUNT=$(python -m chepb.cli.legal_corpus_count)
+                  echo "[staging-data-init] reg.articles=$ARTICLE_COUNT"
+                  if [ "$ARTICLE_COUNT" = "0" ]; then
+                    echo "[staging-data-init] 法規條文為空 → 從來源重建"
+                    # 三支彼此獨立，任一失敗不阻擋其他兩支繼續跑（各自的增量水位機制
+                    # 保證下次執行時，已成功的部分不會重工）。
+                    echo "[staging-data-init] Step 1/3: sync_moj_laws"
+                    python -m chepb.cli.sync_moj_laws \
+                      --sync-scope /etc/chepb/rag-config.yaml || FAILED=1
+                    echo "[staging-data-init] Step 2/3: sync_moenv_interpretations"
+                    python -m chepb.cli.sync_moenv_interpretations \
+                      --sync-scope /etc/chepb/moenv-config.yaml || FAILED=1
+                    echo "[staging-data-init] Step 3/3: sync_moenv_rules"
+                    python -m chepb.cli.sync_moenv_rules || FAILED=1
+                    echo "[staging-data-init] 完成"
+                  else
+                    echo "[staging-data-init] reg.articles=$ARTICLE_COUNT，已有資料，略過初始同步"
+                  fi
+                  exit $FAILED
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: LAW_CATEGORY_MAPPING_PATH
+                  value: /app/config/law_category_mapping.yaml
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: chepb-postgres-app
+                      key: uri
+                - name: TZ
+                  value: Asia/Taipei
+                - name: ENVIRONMENT
+                  value: staging
+                - name: JSON_LOGS
+                  value: "true"
+              envFrom:
+                - configMapRef:
+                    name: chepb-llm-config
+                - secretRef:
+                    name: chepb-app-secret
+                # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
+                - secretRef:
+                    name: litellm-api-key-secret
+                # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
+                - secretRef:
+                    name: chepb-infra-secret
+                    optional: true
+              resources:
+                requests:
+                  cpu: "500m"
+                  memory: "512Mi"
+                limits:
+                  memory: "1Gi"
+              volumeMounts:
+                - mountPath: /app/config/law_category_mapping.yaml
+                  name: law-category-mapping
+                  subPath: law_category_mapping.yaml
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /etc/chepb/rag-config.yaml
+                  name: rag-config
+                  subPath: rag-config.yaml
+                  readOnly: true
+                - mountPath: /etc/chepb/moenv-config.yaml
+                  name: moenv-config
+                  subPath: moenv-config.yaml
+                  readOnly: true
+          volumes:
+            - name: law-category-mapping
+              configMap:
+                name: chepb-law-category-mapping
+                items:
+                  - key: law_category_mapping.yaml
+                    path: law_category_mapping.yaml
+            - name: tmp
+              emptyDir:
+                sizeLimit: 200Mi
+            - name: rag-config
+              configMap:
+                name: chepb-rag-config
+                items:
+                  - key: rag-config.yaml
+                    path: rag-config.yaml
+            - name: moenv-config
+              configMap:
+                name: chepb-moenv-config
+                items:
+                  - key: moenv-config.yaml
+                    path: moenv-config.yaml

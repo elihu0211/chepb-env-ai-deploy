@@ -1,0 +1,17 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-backfill-penalty-case-locations
+spec:
+  # schedule 不 override，直接繼承 base（單一真相來源，永不與 prod 分歧）。
+  # base env 寫死 ENVIRONMENT=production（k8s env 優先於 envFrom）；staging 覆蓋回 staging，同
+  # patch-backfill-penalty-case-locations-cronjob.yaml。
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: backfill-penalty-case-locations
+              env:
+                - name: ENVIRONMENT
+                  value: staging

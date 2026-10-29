@@ -1,0 +1,404 @@
+{
+    "realm":  "$(env:KC_REALM_NAME)",
+    "displayName":  "$(env:KC_REALM_DISPLAY_NAME)",
+    "displayNameHtml":  "<div class=\"chepb-realm-display\"><span class=\"chepb-realm-mark\">彰</span><span>彰化縣環境保護局</span></div>",
+    "enabled":  true,
+    "sslRequired":  "external",
+    "registrationAllowed":  false,
+    "loginWithEmailAllowed":  false,
+    "rememberMe":  false,
+    "loginTheme":  "chepb-theme",
+    "internationalizationEnabled":  true,
+    "supportedLocales":  [
+                             "zh-TW",
+                             "en"
+                         ],
+    "defaultLocale":  "zh-TW",
+    "eventsListeners":  [
+        "ext-event-http",
+        "jboss-logging"
+    ],
+    "eventsEnabled":  true,
+    "eventsExpiration":  $(env:KC_EVENTS_EXPIRATION),
+    "adminEventsEnabled":  false,
+    "adminEventsDetailsEnabled":  false,
+    "ssoSessionIdleTimeout":  $(env:KC_SESSION_IDLE_TIMEOUT),
+    "ssoSessionMaxLifespan":  $(env:KC_SESSION_MAX_LIFESPAN),
+    "revokeRefreshToken":  true,
+    "accessTokenLifespan":  900,
+    "accessCodeLifespan":  60,
+    "accessCodeLifespanUserAction":  1800,
+    "bruteForceProtected":  true,
+    "permanentLockout":  false,
+    "failureFactor":  5,
+    "waitIncrementSeconds":  60,
+    "maxFailureWaitSeconds":  900,
+    "maxDeltaTimeSeconds":  600,
+    "minimumQuickLoginWaitSeconds":  60,
+    "quickLoginCheckMilliSeconds":  1000,
+    "passwordPolicy":  "length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername",
+    "browserSecurityHeaders":  {
+                                   "xFrameOptions":  "SAMEORIGIN",
+                                   "contentSecurityPolicy":  "frame-src \u0027self\u0027; object-src \u0027none\u0027",
+                                   "xContentTypeOptions":  "nosniff",
+                                   "xXSSProtection":  "1; mode=block",
+                                   "strictTransportSecurity":  "max-age=31536000; includeSubDomains"
+                               },
+    "roles":  {
+                  "realm":  [
+                                {
+                                    "name":  "staff",
+                                    "description":  "一般使用者"
+                                },
+                                {
+                                    "name":  "uploader",
+                                    "description":  "上傳者"
+                                },
+                                {
+                                    "name":  "supervisor",
+                                    "description":  "主管"
+                                },
+                                {
+                                    "name":  "system_admin",
+                                    "description":  "系統管理者"
+                                }
+                            ]
+              },
+    "requiredActions":  [
+                            {
+                                "alias":  "CONFIGURE_TOTP",
+                                "name":  "Configure OTP",
+                                "providerId":  "CONFIGURE_TOTP",
+                                "enabled":  true,
+                                "defaultAction":  true,
+                                "priority":  10,
+                                "config":  {  }
+                            },
+                            {
+                                "alias":  "UPDATE_PASSWORD",
+                                "name":  "Update Password",
+                                "providerId":  "UPDATE_PASSWORD",
+                                "enabled":  true,
+                                "defaultAction":  false,
+                                "priority":  20,
+                                "config":  {  }
+                            }
+                        ],
+    "clients":  [
+                    {
+                        "clientId":  "$(env:KC_CLIENT_ID)",
+                        "name":  "彰化縣環境保護局 AI 智慧諮詢平台（員工端 SPA）",
+                        "enabled":  true,
+                        "protocol":  "openid-connect",
+                        "publicClient":  true,
+                        "standardFlowEnabled":  true,
+                        "implicitFlowEnabled":  false,
+                        "directAccessGrantsEnabled":  false,
+                        "serviceAccountsEnabled":  false,
+                        "redirectUris":  $(env:KC_REDIRECT_URIS),
+                        "webOrigins":  [
+                                           "+"
+                                       ],
+                        "attributes":  {
+                                           "pkce.code.challenge.method":  "S256",
+                                           "post.logout.redirect.uris":  "$(env:KC_POST_LOGOUT_URIS)",
+                                           "backchannel.logout.url":  "http://chepb-backend-active:8000/api/v1/auth/backchannel-logout",
+                                           "backchannel.logout.session.required":  "true"
+                                       },
+                        "defaultClientScopes":  [
+                                                    "openid",
+                                                    "profile",
+                                                    "email",
+                                                    "basic"
+                                                ],
+                        "optionalClientScopes":  [
+                                                    "offline_access"
+                                                 ],
+                        "protocolMappers":  [
+                                                {
+                                                    "name":  "realm-roles",
+                                                    "protocol":  "openid-connect",
+                                                    "protocolMapper":  "oidc-usermodel-realm-role-mapper",
+                                                    "consentRequired":  false,
+                                                    "config":  {
+                                                                   "claim.name":  "roles",
+                                                                   "jsonType.label":  "String",
+                                                                   "id.token.claim":  "true",
+                                                                   "access.token.claim":  "true",
+                                                                   "userinfo.token.claim":  "true",
+                                                                   "multivalued":  "true"
+                                                               }
+                                                },
+                                                {
+                                                    "name":  "locale",
+                                                    "protocol":  "openid-connect",
+                                                    "protocolMapper":  "oidc-usermodel-attribute-mapper",
+                                                    "consentRequired":  false,
+                                                    "config":  {
+                                                                   "user.attribute":  "locale",
+                                                                   "claim.name":  "locale",
+                                                                   "jsonType.label":  "String",
+                                                                   "id.token.claim":  "true",
+                                                                   "access.token.claim":  "false",
+                                                                   "userinfo.token.claim":  "true"
+                                                               }
+                                                },
+                                                {
+                                                    "name":  "groups",
+                                                    "protocol":  "openid-connect",
+                                                    "protocolMapper":  "oidc-group-membership-mapper",
+                                                    "consentRequired":  false,
+                                                    "config":  {
+                                                                   "full.path":  "true",
+                                                                   "id.token.claim":  "true",
+                                                                   "access.token.claim":  "true",
+                                                                   "userinfo.token.claim":  "true",
+                                                                   "claim.name":  "groups",
+                                                                   "multivalued":  "false"
+                                                               }
+                                                },
+                                                {
+                                                    "name":  "chepb-role-claim-mapper",
+                                                    "protocol":  "openid-connect",
+                                                    "protocolMapper":  "oidc-usermodel-attribute-mapper",
+                                                    "consentRequired":  false,
+                                                    "config":  {
+                                                                   "userinfo.token.claim":  "false",
+                                                                   "user.attribute":  "chepb_role",
+                                                                   "id.token.claim":  "true",
+                                                                   "access.token.claim":  "false",
+                                                                   "claim.name":  "roles",
+                                                                   "multivalued":  "true",
+                                                                   "aggregate.attrs":  "true",
+                                                                   "jsonType.label":  "String"
+                                                               }
+                                                }
+                                            ]
+                    },
+                    {
+                        "clientId":  "$(env:KC_ADMIN_CLIENT_ID)",
+                        "name":  "彰化縣環境保護局後端 Admin API（Service Account）",
+                        "description":  "後端透過 Client Credentials 呼叫 Keycloak Admin REST API，用於使用者同步與管理",
+                        "enabled":  true,
+                        "protocol":  "openid-connect",
+                        "publicClient":  false,
+                        "serviceAccountsEnabled":  true,
+                        "clientAuthenticatorType":  "client-secret",
+                        "secret":  "$(env:KEYCLOAK_ADMIN_CLIENT_SECRET)",
+                        "standardFlowEnabled":  false,
+                        "implicitFlowEnabled":  false,
+                        "directAccessGrantsEnabled":  false
+                    },
+                    {
+                        "clientId":  "admin-cli",
+                        "enabled":  true,
+                        "protocol":  "openid-connect",
+                        "publicClient":  true,
+                        "standardFlowEnabled":  false,
+                        "implicitFlowEnabled":  false,
+                        "directAccessGrantsEnabled":  false,
+                        "serviceAccountsEnabled":  false
+                    }
+                ],
+    "users":  [
+                  {
+                      "username":  "$(env:KC_SERVICE_ACCOUNT_USER)",
+                      "enabled":  true,
+                      "serviceAccountClientId":  "$(env:KC_ADMIN_CLIENT_ID)",
+                      "clientRoles":  {
+                                          "realm-management":  [
+                                                                   "manage-users",
+                                                                   "view-users",
+                                                                   "view-realm"
+                                                               ]
+                                      }
+                  }
+              ],
+    "groups":  [],
+    "clientScopes":  [
+                         {
+                             "name":  "openid",
+                             "description":  "OpenID Connect built-in scope: openid",
+                             "protocol":  "openid-connect",
+                             "attributes":  {
+                                                "include.in.token.scope":  "true",
+                                                "display.on.consent.screen":  "false"
+                                            }
+                         },
+                         {
+                             "name":  "profile",
+                             "description":  "OpenID Connect built-in scope: profile",
+                             "protocol":  "openid-connect",
+                             "attributes":  {
+                                                "include.in.token.scope":  "true",
+                                                "display.on.consent.screen":  "true",
+                                                "consent.screen.text":  "${profileScopeConsentText}"
+                                            }
+                         },
+                         {
+                             "name":  "email",
+                             "description":  "OpenID Connect built-in scope: email",
+                             "protocol":  "openid-connect",
+                             "attributes":  {
+                                                "include.in.token.scope":  "true",
+                                                "display.on.consent.screen":  "true",
+                                                "consent.screen.text":  "${emailScopeConsentText}"
+                                            }
+                         },
+                         {
+                             "name":  "basic",
+                             "description":  "OpenID Connect scope for add all basic claims to the token (Keycloak 25+)",
+                             "protocol":  "openid-connect",
+                             "attributes":  {
+                                                "include.in.token.scope":  "false",
+                                                "display.on.consent.screen":  "false"
+                                            }
+                         }
+                     ],
+    "defaultDefaultClientScopes":  [
+                                       "basic"
+                                   ],
+    "attributes":  {
+                       "userProfileEnabled":  "true",
+                       "_providerConfig.ext-event-http.0":  "{\"targetUri\":\"http://chepb-backend-active:8000/api/v1/internal/kc-event\",\"sharedSecret\":\"$(env:KEYCLOAK_WEBHOOK_SECRET)\"}"
+                   },
+    "userProfile":  {
+                        "unmanagedAttributePolicy":  "ADMIN_EDIT",
+                        "attributes":  [
+                                           {
+                                               "name":  "username",
+                                               "displayName":  "${username}",
+                                               "validations":  {
+                                                                   "length":  { "min": 3, "max": 255 },
+                                                                   "username-prohibited-characters":  { },
+                                                                   "up-username-not-idn-homograph":  { }
+                                                               },
+                                               "permissions":  {
+                                                                   "view":  [ "admin", "user" ],
+                                                                   "edit":  [ "admin", "user" ]
+                                                               },
+                                               "multivalued":  false
+                                           },
+                                           {
+                                               "name":  "email",
+                                               "displayName":  "${email}",
+                                               "validations":  {
+                                                                   "email":  { },
+                                                                   "length":  { "max": 255 }
+                                                               },
+                                               "permissions":  {
+                                                                   "view":  [ "admin", "user" ],
+                                                                   "edit":  [ "admin", "user" ]
+                                                               },
+                                               "multivalued":  false
+                                           },
+                                           {
+                                               "name":  "firstName",
+                                               "displayName":  "${firstName}",
+                                               "validations":  {
+                                                                   "length":  { "max": 255 },
+                                                                   "person-name-prohibited-characters":  { }
+                                                               },
+                                               "permissions":  {
+                                                                   "view":  [ "admin", "user" ],
+                                                                   "edit":  [ "admin", "user" ]
+                                                               },
+                                               "multivalued":  false
+                                           },
+                                           {
+                                               "name":  "lastName",
+                                               "displayName":  "${lastName}",
+                                               "validations":  {
+                                                                   "length":  { "max": 255 },
+                                                                   "person-name-prohibited-characters":  { }
+                                                               },
+                                               "permissions":  {
+                                                                   "view":  [ "admin", "user" ],
+                                                                   "edit":  [ "admin", "user" ]
+                                                               },
+                                               "multivalued":  false
+                                           },
+                                           {
+                                               "name":  "chepb_role",
+                                               "displayName":  "彰化環保局角色",
+                                               "group":  "chepb",
+                                               "multivalued":  true,
+                                               "permissions":  {
+                                                                   "view":  [ "admin" ],
+                                                                   "edit":  [ "admin" ]
+                                                               },
+                                               "validations":  {
+                                                                   "length":  { "max": 64 }
+                                                               }
+                                           }
+                                       ],
+                        "groups":  [
+                                       {
+                                           "name":  "chepb",
+                                           "displayHeader":  "彰化環保局屬性",
+                                           "displayDescription":  "彰化縣環境保護局 AI 智慧諮詢平台特定使用者屬性"
+                                       }
+                                   ]
+                    },
+    "authenticatorConfig":  [],
+    "authenticationFlows":  [
+        {
+            "alias":  "chepb browser",
+            "description":  "彰化縣環保局員工端瀏覽器登入流程（強制 TOTP）",
+            "providerId":  "basic-flow",
+            "topLevel":  true,
+            "builtIn":  false,
+            "authenticationExecutions":  [
+                {
+                    "authenticator":  "auth-cookie",
+                    "authenticatorFlow":  false,
+                    "requirement":  "ALTERNATIVE",
+                    "priority":  10
+                },
+                {
+                    "requirement":  "ALTERNATIVE",
+                    "priority":  20,
+                    "flowAlias":  "chepb browser forms",
+                    "authenticatorFlow":  true
+                }
+            ]
+        },
+        {
+            "alias":  "chepb browser forms",
+            "description":  "帳號密碼 + 強制 TOTP",
+            "providerId":  "basic-flow",
+            "topLevel":  false,
+            "builtIn":  false,
+            "authenticationExecutions":  [
+                {
+                    "authenticator":  "auth-username-password-form",
+                    "authenticatorFlow":  false,
+                    "requirement":  "REQUIRED",
+                    "priority":  10
+                },
+                {
+                    "requirement":  "REQUIRED",
+                    "priority":  20,
+                    "flowAlias":  "chepb browser mfa",
+                    "authenticatorFlow":  true
+                }
+            ]
+        },
+        {
+            "alias":  "chepb browser mfa",
+            "description":  "MFA 子流程：強制所有使用者綁定並驗證 TOTP（未綁者登入時強制設定）",
+            "providerId":  "basic-flow",
+            "topLevel":  false,
+            "builtIn":  false,
+            "authenticationExecutions":  [
+                {
+                    "authenticator":  "auth-otp-form",
+                    "authenticatorFlow":  false,
+                    "requirement":  "REQUIRED",
+                    "priority":  20
+                }
+            ]
+        }
+    ],
+    "browserFlow":  "chepb browser"
+}

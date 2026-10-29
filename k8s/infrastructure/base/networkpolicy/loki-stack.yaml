@@ -1,0 +1,70 @@
+# ── loki-stack namespace NetworkPolicy ───────────────────────────────────────
+# Loki（port 3100）：Alloy（同 ns）push logs；Grafana（monitoring ns）查詢。
+# 設計原則：default-deny 入站，選擇性放行；Egress 全開（Loki 需 DNS + intra-ns）。
+---
+# 拒絕來自其他 namespace 的所有入站（intra-namespace 互通保留）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-external-ingress
+  namespace: loki-stack
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+---
+# Grafana（monitoring namespace）→ Loki gateway port 80 / direct port 3100
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-grafana-query
+  namespace: loki-stack
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 3100
+        - protocol: TCP
+          port: 80
+---
+# Prometheus（monitoring namespace）→ :3100/metrics、alloy :12345
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: loki-stack
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9095
+        - protocol: TCP
+          port: 12345
+        - protocol: TCP
+          port: 9150

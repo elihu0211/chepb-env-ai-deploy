@@ -1,0 +1,68 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Cluster-shared monitoring stack（kube-prometheus-stack / grafana-alloy /
+# otel-collector / shared dashboards / shared servicemonitors）由
+# 上游 infrastructure repo 統一管理。chepb-infrastructure 只 own chepb-specific
+# 部分。
+#
+# 移除（移交 platform tier）：
+#   dashboards/      → 共用 Grafana dashboard ConfigMap
+#   otel-collector/  → cluster-wide OTel collector
+#   servicemonitors/ → 多數 SM (argocd/nvidia/traefik) 是 cluster-wide
+#
+# ⚠ 上面這段是移植自 ionex-platform 的分層假設，對 argocd SM 已證實不成立：
+# 2026-09-04 實查兩座叢集的全部 Application，repoURL 只有本 repo 與上游 Helm
+# chart，沒有任何 platform-tier repo 在管它們。「移交」的對象不存在，argocd SM
+# 因此落進無人管的縫隙——staging 只剩一份 tracking-id 指向已不存在的
+# ionex-infrastructure 的孤兒物件，prod 從來就沒有。已收回本 repo，見
+# servicemonitor-argocd.yaml。其餘兩項（dashboards／otel-collector）未查證，
+# 敘述原樣保留。
+#
+# 保留（chepb-specific）：
+#   rules/           → chepb-alerts PrometheusRule
+resources:
+  - rules/
+  - resourcequota.yaml
+  # NetworkPolicy: default-deny ingress + minimum allow set.
+  # See openspec change align-with-k8s-gitops-mainstream §D.
+  - networkpolicy-default-deny-ingress.yaml
+  - networkpolicy-allow-same-namespace.yaml
+  - networkpolicy-allow-kubelet-and-apiserver.yaml
+  - networkpolicy-allow-keda-prometheus.yaml
+  # Loki ruler（loki-stack namespace）→ Alertmanager API:9093
+  - networkpolicy-allow-loki-ruler.yaml
+  # cert-manager controller metrics scrape — enables certificate expiry/renewal
+  # alerts (rules/nginx-gateway-alerts.yaml). cert-manager is chepb-owned, not a
+  # cluster-wide SM, so it stays here rather than the platform tier.
+  - servicemonitor-cert-manager.yaml
+  # chepb-valkey／chepb-valkey-cache（state／cache split）+ staging 對應兩者。
+  - servicemonitor-valkey.yaml
+  # CNPG Pooler（pgbouncer）metrics：cl_waiting／maxwait／sv_active，見該檔開頭註解。
+  - podmonitor-cnpg-pooler.yaml
+  # 2026-09-04：Argo CD 自身 metrics（argocd_app_info 等）。prod 從來沒有這份
+  # 物件，正式區的 Application health／sync 完全不進 Prometheus；staging 只有
+  # 一份 ionex 時代的孤兒。同 cert-manager 的理由收回本 repo，見該檔開頭註解。
+  - servicemonitor-argocd.yaml
+  # 2026-08-17：node 主 IP／cilium_host IP 反覆漂移的自適應修復（見
+  # project-host-ip-scrape-broken memory）——CronJob 把 cilium_host 現值同步
+  # 成 Node annotation，搭配 application-kube-prometheus-stack.yaml／
+  # servicemonitor-host-ip-fix.yaml 的 attachMetadata+relabel 使用。
+  - cronjob-cilium-host-ip-sync.yaml
+  - servicemonitor-host-ip-fix.yaml
+  # 2026-08-24：kubelet 原生 image GC 補強，見該檔案開頭註解（prod 節點磁碟
+  # 97% 事故根因是 dead container 釘住 image、kubelet 保守跳過清理）。
+  - cronjob-containerd-image-prune.yaml
+
+# Grafana 面板「Golden Eval 趨勢」：評測 Job 結束後設的 chepb_golden_eval_* gauge（只有 --persist 的正式一輪）。
+# label grafana_dashboard=1 由 Grafana sidecar 以 NAMESPACE=ALL 自動發現（同 cilium 的官方面板 ConfigMap）。
+# ⚠ kube-prometheus-stack 目前 grafana.enabled=false（2026-08-06 停用，見 application-kube-prometheus-stack.yaml），
+# 兩區都沒有 Grafana：這份 ConfigMap 在重新啟用 Grafana 之前是惰性的。指標本身照常進 Prometheus，PromQL 查得到。
+configMapGenerator:
+  - name: golden-eval-trend-dashboard
+    namespace: monitoring
+    files:
+      - golden-eval-trend.json=dashboards/dashboard-golden-eval-trend.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

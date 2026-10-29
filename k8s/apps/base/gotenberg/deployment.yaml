@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-gotenberg
+  labels:
+    app: chepb-gotenberg
+spec:
+  replicas: 1
+  # Surge-first rollout strategy 由 components/rollout-surge-first 統一注入（原本無宣告，
+  # 隱性吃 k8s 預設 25%/25% 湊巧等效；現改為顯式，跟其他服務同一份定義來源）。
+  selector:
+    matchLabels:
+      app: chepb-gotenberg
+  template:
+    metadata:
+      labels:
+        app: chepb-gotenberg
+    spec:
+      # preStop sleep 5s 讓 Service endpoint controller 先摘除這個 pod，再送 SIGTERM，
+      # 避免滾更時新連線在摘除競態窗口內打到即將關閉的 pod（同 chepb-backend 做法）。
+      # 40s = preStop 5s + --api-timeout 30s（單次轉檔上限）+ 5s 緩衝，讓進行中的轉檔收尾。
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gotenberg
+          image: gotenberg/gotenberg:8@sha256:67097317623a503ba2a6a7e9ae8db6929a1f7e1bbd88077bacf2d325fbdab923
+          args:
+            - gotenberg
+            # ponytail: restart LibreOffice every 5 converts to prevent memory leak
+            - --libreoffice-restart-after=5
+            - --api-timeout=30s
+            # 不設併發旗標：LibreOffice 因 lock 機制本就單實例序列化（併發恆=1，
+            # 故 Gotenberg 8 無 libreoffice-max-concurrency 旗標）。先前的
+            # --api-max-concurrency 在 v8 不存在 → unknown flag → CrashLoop。
+            # 本服務僅供 Office→PDF（走 LibreOffice），原生序列化即達省記憶體原意。
+          ports:
+            - containerPort: 3000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
+          volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /home/gotenberg
+              name: gotenberg-home
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            periodSeconds: 30
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: gotenberg-home
+          emptyDir:
+            sizeLimit: 128Mi

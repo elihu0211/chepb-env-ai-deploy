@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - chepb-app-secret.yaml
+  - chepb-infra-secret.yaml
+  - chepb-registry-secret.yaml
+  - cnpg-staging-keycloak-secret.yaml
+  - cnpg-staging-litellm-secret.yaml
+  - cnpg-staging-ragflow-secret.yaml
+  - chepb-ragflow-api-secret.yaml
+  - cnpg-staging-s3-secret.yaml
+  - cnpg-staging-superuser-secret.yaml
+  - staging-keycloak-secret.yaml
+  - staging-valkey-secret.yaml
+  - langfuse-backend-otlp.yaml
+  - litellm-master-key-secret.yaml
+  - litellm-salt-key-secret.yaml
+  - litellm-api-key-secret.yaml
+  - base-image-pin-reconciler-sealedsecret.yaml
+  - chepb-golden-eval-heldout-key.yaml

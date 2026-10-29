@@ -1,0 +1,93 @@
+# 對稱 overlays/staging/gateway/httproute-api.yaml。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chepb-prod-api
+  namespace: chepb
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+      namespace: nginx-gateway
+      sectionName: chepb-prod-websecure
+  rules:
+    # /api/v1/health 經公網一律 404：它未經認證即回傳 commit 版本雜湊、
+    # environment 名稱，以及 postgres/valkey/ragflow 的逐項狀態——等於把
+    # 內部技術棧與版本一次交給任何人（2026-09-03 送測前對正式區實測確認）。
+    # /api/v1/health/ready 同列：它回傳同一組依賴逐項狀態，只是就緒判定改成只看
+    # postgres/valkey，洩露面跟 /api/v1/health 一樣，不擋等於留了條旁路。
+    # k8s 探測不受影響：startup/liveness 打 /api/v1/health/live、readiness 打
+    # /api/v1/health/ready，三者都是 kubelet 直連 pod IP，不經過 Gateway。
+    # 也確認沒有 blackbox exporter 之類的外部監控依賴這個公開網址。
+    # /api/v1/health/live 保留公開（只回 {"status":"ok"}，無任何洩露），
+    # 仍可當對外存活訊號。type: Exact 才不會連帶擋掉 /live。
+    - matches:
+        - path:
+            type: Exact
+            value: /api/v1/health
+        - path:
+            type: Exact
+            value: /api/v1/health/ready
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: block-internal-404
+      backendRefs:
+        - name: chepb-backend-active
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8000
+    # 內部端點 /api/v1/internal/* 不對公網開放（KC SPI 走 in-cluster Service DNS）。
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/internal
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: block-internal-404
+      backendRefs:
+        - name: chepb-backend-active
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8000
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            # set 而非 add：後端 SecurityHeadersMiddleware 也設同一批標頭，用 add
+            # 會讓每個 API 回應都送出兩份（2026-09-03 對正式區實測：CSP／HSTS／
+            # X-Frame-Options 等 6 個標頭各重複一次）。弱點掃描器會把重複的安全
+            # 標頭列為命中項，且瀏覽器對重複 CSP 是取兩者交集——日後若只放寬其中
+            # 一側，實際生效的政策不動，會變成「改了卻沒效」的難查故障。
+            # set 讓 Gateway 成為唯一權威值，不論後端送什麼都覆寫成這一份；後端
+            # 那層保留，是給繞過 Gateway 的叢集內存取當防線。
+            set:
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: X-Frame-Options
+                value: DENY
+              - name: Content-Security-Policy
+                value: "default-src 'none'; frame-ancestors 'none'"
+              - name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - name: Referrer-Policy
+                value: strict-origin-when-cross-origin
+              - name: Permissions-Policy
+                value: "geolocation=(), microphone=(), camera=()"
+      backendRefs:
+        - name: chepb-backend-active
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8000

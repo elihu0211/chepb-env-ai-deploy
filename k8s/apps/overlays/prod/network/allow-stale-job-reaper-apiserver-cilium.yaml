@@ -1,0 +1,25 @@
+# stale-job-reaper pods → k8s API server（Cilium kube-apiserver entity + ClusterIP CIDR）。
+# 需要 in-cluster K8s API 存取來 list/delete jobs（見 apps/base/stale-job-reaper/cronjob.yaml）。
+# kubeProxyReplacement: false 時 Cilium ipcache 將 ClusterIP 10.43.0.1 標記為 world，
+# 需額外加 toCIDR 讓 pods 能連到 kubernetes.default.svc ClusterIP（同 allow-cnpg-apiserver-cilium.yaml 慣例）。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-stale-job-reaper-apiserver
+  namespace: chepb
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  endpointSelector:
+    matchLabels:
+      app: stale-job-reaper
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toCIDR:
+        - 10.43.0.1/32
+      toPorts:
+        - ports:
+          - port: "443"
+            protocol: TCP

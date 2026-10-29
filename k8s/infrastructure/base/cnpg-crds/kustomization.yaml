@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - crd-backups.yaml
+  - crd-clusterimagecatalogs.yaml
+  - crd-clusters.yaml
+  - crd-databases.yaml
+  - crd-failoverquorums.yaml
+  - crd-imagecatalogs.yaml
+  - crd-poolers.yaml
+  - crd-publications.yaml
+  - crd-scheduledbackups.yaml
+  - crd-subscriptions.yaml

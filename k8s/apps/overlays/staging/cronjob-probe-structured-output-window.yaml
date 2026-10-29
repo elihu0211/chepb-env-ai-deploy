@@ -1,0 +1,108 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-probe-structured-output-window
+spec:
+  # 這支量的不是「上游會不會壞」，是「壞了會持續多久」。
+  #
+  # 2026-09-10 07:58Z staging trace `2eca1d55`：generate 節點連續兩次真實 attempt（相隔
+  # 17 秒）都拿到上游罐頭回應，使用者在最後一次失敗後約 26 秒重問就一次成功。也就是失效
+  # 是一段有起訖的窗，而重試階梯（initial_interval=8、backoff=2）三次全部落在 27 秒的
+  # 真實跨度內。要決定「把間隔拉長」還是「把恢復移到請求之外」，缺的就是窗長。
+  #
+  # 只掛 staging：上游端點兩區共用（皆為 api.ithu.tw 的同一個模型群組），量一區就夠，
+  # 沒有理由對正式區多打一份流量。
+  schedule: "*/15 * * * *"
+  timeZone: Asia/Taipei
+  # Forbid + activeDeadlineSeconds < 排程間隔：上一輪還沒收尾就不開下一輪，避免探針自己
+  # 疊成併發流量、汙染它要量的東西。
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  # 不設 ttlSecondsAfterFinished：那會連 Pod 一起刪掉，而這支的產出**就是** Pod 的
+  # log（窗的起訖時間戳）。以 history limit 收斂即可——同
+  # cronjob-run-intent-classifier-eval.yaml 的既有取捨。手動一次性 Job 才需要 TTL 防止
+  # 映像被永久釘住。
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # 比 --duration(840) 多 60 秒，讓最後一發打得完；同時嚴格小於 15 分鐘排程間隔。
+      activeDeadlineSeconds: 900
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗：批次 class 是節點上最低的（見
+        # base/priorityclasses），被搶佔的機率本來就高，不能讓它吃掉 backoffLimit。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+      template:
+        metadata:
+          labels:
+            app: chepb-probe-structured-output-window
+            # 只打 LLM：不查 DB／RAGFlow。
+            litellm-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: probe-structured-output-window
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - python
+            - -m
+            - chepb.cli.probe_structured_output_window
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            # 沒有這個變數，structlog 走 Console 格式，Loki 的 `| json` 撈不到任何一行，
+            # 而這支的**全部價值**就是那些行的時間戳。見
+            # scripts/ci/check-cronjob-cli-logging.py 檔頭記載的 MR!1163 事故。
+            - name: JSON_LOGS
+              value: "true"
+            - name: TZ
+              value: Asia/Taipei
+            - name: OTEL_SERVICE_NAME
+              value: "chepb-probe-structured-output-window"
+            # 探針流量不該混進真實使用者流量的觀測資料。
+            - name: LANGSMITH_TRACING
+              value: "false"
+            - name: LANGCHAIN_TRACING_V2
+              value: "false"
+            envFrom:
+            # LLM 連線設定與 API key。缺這兩個會炸在建構 chat model。
+            - configMapRef:
+                name: chepb-llm-config
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: litellm-api-key-secret
+            resources:
+              # 純 LLM 呼叫，一次一發、無並行，比意圖評測那支還輕。
+              requests:
+                cpu: "20m"
+                memory: "192Mi"
+              limits:
+                cpu: "200m"
+                memory: "384Mi"
+            volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 64Mi

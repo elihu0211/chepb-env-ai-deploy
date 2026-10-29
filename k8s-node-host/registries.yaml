@@ -1,0 +1,21 @@
+# k3s 節點的 registry mirror：把上游 registry 導向既有的 pull-through cache
+# （infra/ci-runner-host/docker-compose.registry-mirrors.yml）。
+# 套用位置 /etc/rancher/k3s/registries.yaml，見同目錄 README。
+#
+# endpoint 只列 mirror，不重複列上游：containerd 在 mirror 回錯誤時會自動回退到
+# namespace 本身的上游位址，所以 mirror 掛掉不會變成新的單點故障。
+#
+# 埠號對應與 CI 那側共用同一組 cache，兩邊必須一致：
+#   5000 docker.io ／ 5001 registry.gitlab.com ／ 5002 ghcr.io ／ 5003 quay.io
+# 這裡刻意不含 5001——叢集拉專案自己的私有映像走 imagePullSecret，那條路徑正常
+# 運作中，改道 mirror 會連認證行為一起換掉，不在這次的範圍。
+mirrors:
+  docker.io:
+    endpoint:
+      - "http://100.95.80.123:5000"
+  ghcr.io:
+    endpoint:
+      - "http://100.95.80.123:5002"
+  quay.io:
+    endpoint:
+      - "http://100.95.80.123:5003"

@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-backend-active
+  labels:
+    app: chepb-backend-active
+spec:
+  type: ClusterIP
+  selector:
+    app: chepb-backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP

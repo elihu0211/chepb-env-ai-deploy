@@ -1,0 +1,32 @@
+# 用 ServiceMonitor 帶 /probe 參數，而不是 Probe CRD：Probe 的 prober.url 必須寫死 namespace
+# （Prometheus 在 monitoring ns，短名解析不到），兩區要各一份 patch；ServiceMonitor 直接掃
+# Service endpoint，namespace 由 overlay 帶入，也自帶 namespace／pod label。
+# 產生的指標：probe_success、probe_duration_seconds、probe_http_status_code、
+# probe_failed_due_to_regex 等，job="llm-upstream-probe"，instance 即目標 URL。
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: llm-upstream-probe
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: llm-upstream-probe
+  endpoints:
+    - port: http
+      path: /probe
+      params:
+        module: [llm_upstream_https]
+        target: ["https://api.ithu.tw/v1/models"]
+      # 60 秒一次、逾時 15 秒（探針內部逾時 10 秒）：對第三方端點每分鐘一個無金鑰 GET，量可忽略；
+      # 配合告警 for: 3m 即連續約 3 次失敗才響。
+      interval: 60s
+      scrapeTimeout: 15s
+      relabelings:
+        # 讓 instance 是目標而非 pod IP，告警／查詢才看得出探的是誰。
+        # action 明寫：prometheus-operator CRD 會補預設值 replace，省略則 git 與叢集內容永遠
+        # 差一個欄位，Argo CD 顯示 OutOfSync。
+        - action: replace
+          sourceLabels: [__param_target]
+          targetLabel: instance

@@ -1,0 +1,36 @@
+# 第 2 層：API 路由專屬限流（比 Gateway 層更嚴）。對稱 overlays/staging/gateway/ratelimitpolicy-api.yaml。
+#
+# 疊加語意：NGF 官方明載 route 層政策「cannot override or negate rules established
+# by a policy on the parent Gateway」——這裡跟 infrastructure/overlays/prod/
+# nginx-gateway-fabric/ratelimitpolicy-gateway.yaml 的 30r/s 是**同時生效**，實際
+# 上限取兩者較嚴者。存在的意義是讓單一來源不能把 Gateway 給的全部額度都花在
+# 後端最貴的路徑上（LLM 推論、SSE 串流、法規檢索都掛在 /api 底下）。
+#
+# ── 閾值依據（2026-09-03 實測 nginx access log，只計 /api/ 路徑；取樣窗口約
+#    16h，理由見 Gateway 層那份）────────────────────────────────────────────────
+# 真實使用者滾動視窗峰值：1s=32  2s=43  5s=72  10s=119（持續約 12 r/s）
+#   → rate 20r/s、burst 60 之下，10 秒預算 = 60 + 20×10 = 260，遠高於實測 119；
+#     1 秒瞬時 32 也落在 burst 60 內。合法流量不受影響。
+# SSE 端點不受額外影響：limit_req 計的是請求數不是連線時長，一條串流只算 1 次。
+#
+# noDelay / rejectCode / logLevel 的理由見 Gateway 層那份，不重述。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: RateLimitPolicy
+metadata:
+  name: prod-api-rate-limit
+  namespace: chepb
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: chepb-prod-api
+  rateLimit:
+    rejectCode: 429
+    logLevel: warn
+    local:
+      rules:
+        - key: "$binary_remote_addr"
+          rate: 20r/s
+          burst: 60
+          noDelay: true
+          zoneSize: 10m

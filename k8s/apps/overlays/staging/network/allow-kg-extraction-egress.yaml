@@ -1,0 +1,35 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-kg-extraction-egress
+  namespace: chepb-staging
+# chepb-kg-extraction CronJob reads and writes the legal ontology in PostgreSQL.
+# Must reach litellm-proxy and kube-dns.
+spec:
+  podSelector:
+    matchLabels:
+      kg-extraction: "true"
+  policyTypes:
+    - Egress
+  egress:
+    # litellm-proxy（同 ns，chepb 自有 LLM gateway）— LLM-driven CITES + Concept extraction
+    # Uses LLM_BASE_URL=http://litellm-proxy:4000；litellm 再連外部 LLM endpoint（iTHU gpt-oss-120b，
+    # 見 B06-LiteLLM-推論閘道）。舊的 vllm.shared-ai namespace 已於 !2864 移除，不存在。
+    # pods MUST NOT 直接連任何推論後端（一律經 litellm 路由）。
+    - ports:
+        - protocol: TCP
+          port: 4000
+      to:
+        - podSelector:
+            matchLabels:
+              app: litellm-proxy
+    # DNS
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system

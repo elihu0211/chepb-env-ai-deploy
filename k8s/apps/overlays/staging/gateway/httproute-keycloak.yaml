@@ -1,0 +1,110 @@
+# 對稱 overlays/prod/gateway/httproute-keycloak.yaml。KC service port 是 8080
+# （staging），非 prod 的 8180。安全標頭的完整理由寫在 prod 那一份，這裡只留
+# 差異點。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chepb-staging-keycloak
+  namespace: chepb-staging
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+      namespace: nginx-gateway
+      sectionName: chepb-staging-websecure
+  hostnames:
+    - chepb-staging.envkm.thu.edu.tw
+  rules:
+    # master realm 與 admin console 收回內部限定 — 對外一律 404，僅供
+    # `kubectl port-forward svc/chepb-keycloak 8280:8080`
+    # （見 infra/keycloak/bootstrap/README.md；原指的 docs repo handbook/ 已退役）。
+    # VPN 保護計畫綁定未來 TWCC 遷移（TWCC VFW），現階段以「內部限定」取代公開曝露。
+    #
+    # 與 prod 同樣沒掛下方的 ResponseHeaderModifier，理由見 prod 那一份。
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /realms/master
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: block-internal-404
+      backendRefs:
+        - name: chepb-keycloak
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8080
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /admin
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: block-internal-404
+      backendRefs:
+        - name: chepb-keycloak
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8080
+    # /realms、/resources、/js 合併成同一個 rule，理由與 prod 相同（三者
+    # backendRef 一致，matches 是 OR 語意，安全標頭只維護一份）。最長前綴優先，
+    # 不影響上面兩條 block 規則；ratelimitpolicy-keycloak.yaml 也 targetRef
+    # 整條 HTTPRoute 而非個別 rule。
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /realms
+        - path:
+            type: PathPrefix
+            value: /resources
+        - path:
+            type: PathPrefix
+            value: /js
+      filters:
+        # Keycloak 寫死不帶 HttpOnly 的兩個 cookie，理由見
+        # snippetsfilter-keycloak-cookie-httponly.yaml。
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: keycloak-cookie-httponly
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            # 完整理由見 prod 那一份。摘要：Keycloak 自己已送其中四個標頭，
+            # 用 set 讓 Gateway 成為對外唯一權威值而不產生重複；CSP 維持
+            # Keycloak 語意只補 frame-ancestors（加 default-src／script-src
+            # 會打壞自帶 inline script 的登入頁）；Referrer-Policy 保留
+            # Keycloak 較嚴的 no-referrer。
+            #
+            # 2026-09-05 對 staging 實測補充一點 prod 那側看不到的證據：
+            # Keycloak 的 JSON 錯誤回應（application/json 404）只送 HSTS／
+            # X-Content-Type-Options／X-Frame-Options／Referrer-Policy，
+            # 連 CSP 都沒有——browserSecurityHeaders 的 CSP 只套在 HTML 頁面。
+            # 這正是標頭必須加在 Gateway 這層而不是只靠 realm 設定的原因。
+            set:
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: X-Frame-Options
+                value: DENY
+              - name: Content-Security-Policy
+                value: "frame-src 'self'; frame-ancestors 'none'; object-src 'none'"
+              - name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - name: Referrer-Policy
+                value: no-referrer
+              - name: Permissions-Policy
+                value: "geolocation=(), microphone=(), camera=()"
+      backendRefs:
+        - name: chepb-keycloak
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8080

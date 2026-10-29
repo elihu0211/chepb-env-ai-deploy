@@ -1,0 +1,23 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: chepb-litellm
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: litellm-proxy
+  endpoints:
+  - port: http
+    path: /metrics
+    interval: 30s
+    # LiteLLM 官方行為：/metrics 跟其他所有端點一樣受 master_key 保護，未帶 Authorization
+    # header 一律 401（本 ServiceMonitor 建立以來從未帶認證，Prometheus target 因此一直是
+    # down/401，litellm_* 系列 metric 從未真正被 scrape 過，即使 litellm-config.yaml 已啟用
+    # callbacks: ["prometheus"]）。復用既有 litellm-master-key-secret（與 pod 自身 envFrom
+    # 同一份，兩邊 ns 各自有一份），非新增機密。
+    authorization:
+      credentials:
+        name: litellm-master-key-secret
+        key: LITELLM_MASTER_KEY

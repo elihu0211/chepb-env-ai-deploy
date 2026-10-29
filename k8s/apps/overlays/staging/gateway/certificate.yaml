@@ -1,0 +1,12 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: chepb-staging-tls
+  namespace: chepb-staging
+spec:
+  secretName: chepb-staging-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - chepb-staging.envkm.thu.edu.tw

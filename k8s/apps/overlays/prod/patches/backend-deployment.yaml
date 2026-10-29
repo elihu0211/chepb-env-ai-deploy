@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-backend
+spec:
+  template:
+    metadata:
+      annotations:
+        # pod template annotation。改這個值會讓 ArgoCD 滾動重啟；世代維持 2，
+        # 避免只為了改註解又多滾一次。
+        chepb.io/restart-generation: "2"
+    spec:
+      containers:
+        - name: backend
+          resources:
+            requests:
+              # 100m→500m（問答優先於解析）：2 replicas 共 1 核權重，多人同時上線時不被批次 worker 擠掉；
+              # 閒置時不占用（requests 只是權重與排程記帳），limits 沿用 base。
+              cpu: 500m
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://langfuse-web.langfuse-prod.svc.cluster.local:3000/api/public/otel"
+            - name: LANGFUSE_OTLP_AUTH_HEADER
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-backend-otlp
+                  key: LANGFUSE_OTLP_AUTH_HEADER
+            # K8s env-var interpolation: $(LANGFUSE_OTLP_AUTH_HEADER) must appear before this entry.
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              value: "Authorization=Basic $(LANGFUSE_OTLP_AUTH_HEADER),x-langfuse-ingestion-version=4"

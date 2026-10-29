@@ -1,0 +1,151 @@
+# data plane 憑證輪替後的自動重載（2026-09-02 事故的第二道缺口）
+#
+# 為什麼需要這支：NGF 的 data plane（cluster-gateway-nginx）在 mTLS 憑證輪替後**不會**
+# 重新載入，2026-09-02 逐項實測確認沒有現成機制可用——
+#   - Reloader 兩區皆已部署且開著 --auto-reload-all=true，但對 cluster-gateway-nginx
+#     完全不動作：對它掛載的 Secret 做真實變更後觀察 90 秒，pod template 上不會出現
+#     reloader.stakater.com/last-reloaded-from（同叢集的 nginx-gateway 控制面則有）。
+#     推測與該 Deployment 由 Gateway CR 擁有、被 NGF provisioner 持續 reconcile 有關。
+#   - NGF 官方文件只保證 agent TLS secret 會被複製傳播到 data plane namespace，
+#     未記載 agent 會在憑證更新後重載；當日實測手動改 Secret 後該 pod 亦未自行恢復。
+#   - Gateway.spec.infrastructure.annotations 實測可傳遞到 Deployment／pod template／
+#     Service，但既然 Reloader 不動作，掛靜態註解沒有效果。
+#
+# 後果（2026-09-02 事故）：憑證於 08-03 輪替，data plane 抱著舊憑證繼續跑，直到 09-02
+# 舊 CA 到期才握手失敗；設定推送就此中斷，控制面卻持續回報成功，前端重新部署後
+# gateway 仍指向已刪除的 pod IP，全叢集 502 約三小時。四條既有告警無一觸發
+# （pod 未 crash、replica 可用、Certificate 資源本身健康），偵測者是使用者。
+#
+# 判準刻意用「pod 啟動時間 vs 憑證生效時間」而非比對憑證內容：
+#   - 不需要 exec 進容器（免額外 RBAC、不受 distroless 影響）。
+#   - pod 早於憑證 notBefore 就啟動 ⇒ 它**不可能**持有這張憑證，是充分條件。
+#   - 反向不成立時（pod 較新）一定持有正確憑證，不會誤刪。
+# 刪 pod 而非 rollout restart：Deployment 由 NGF provisioner 持續 reconcile，對它的
+# pod template 改動可能被蓋回；刪 pod 不碰 Deployment，由 ReplicaSet 重建，NGF 不介入。
+# 單副本時 Deployment 會立即重建（實測恢復約 45 秒，期間 rolling 不中斷對外服務）。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ngf-dataplane-cert-reload
+  namespace: nginx-gateway
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ngf-dataplane-cert-reload
+  namespace: nginx-gateway
+rules:
+  # 讀憑證的 notBefore（只需要 metadata 與 data，範圍限本 namespace）
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+  # 比對 pod 啟動時間並在過期時刪除
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ngf-dataplane-cert-reload
+  namespace: nginx-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ngf-dataplane-cert-reload
+subjects:
+  - kind: ServiceAccount
+    name: ngf-dataplane-cert-reload
+    namespace: nginx-gateway
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ngf-dataplane-cert-reload
+  namespace: nginx-gateway
+spec:
+  # 每小時檢查。憑證輪替是低頻事件（leaf 90 天／未來 1 年），但輪替後到重載之間的
+  # 窗口越短越好——今天的事故正是這個窗口長達 30 天。每小時的成本是一個秒退的 pod。
+  schedule: "17 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  # GC 交給 history limit，不另設 ttlSecondsAfterFinished——兩者並用時 TTL controller
+  # 可能在下次排程前就刪掉已完成的 Job，讓 history limit 失真
+  # （scripts/ci/check-cronjob-lifecycle-safety.py 會擋）。「一次性 Job 必帶 ttl」那條
+  # 教訓（2026-08-28 磁碟耗盡）針對的是手動建立的 Job，CronJob 本來就有 history limit。
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app: ngf-dataplane-cert-reload
+        spec:
+          serviceAccountName: ngf-dataplane-cert-reload
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: reload
+              # 原本是 bitnami/kubectl:1.34.1，已被 Bitnami 從 Docker Hub 撤下
+              # （2026-09-04 以 registry API 實測 404，bitnamilegacy/kubectl 同樣 404），
+              # 本 CronJob 因此每小時 ImagePullBackOff → DeadlineExceeded，兩區皆然。
+              #
+              # 下方腳本需要 kubectl ＋ bash ＋ openssl ＋ **GNU** date 四樣齊備。四個
+              # 候選在 staging 的 nginx-gateway 實測結果（不是查文件推論）：
+              #   registry.k8s.io/kubectl:v1.34.1  distroless，無 /bin/sh
+              #   rancher/kubectl:v1.34.1          同樣 distroless（StartError:
+              #                                    stat /bin/sh: no such file）
+              #   alpine/k8s:1.34.1                有 bash 有 kubectl，但無 openssl，
+              #                                    且 busybox date 連 RFC3339 都不吃
+              #                                    (date: invalid date '...Z')
+              #   quay.io/openshift/origin-cli     四項全過 ← 採用
+              #
+              # 選 quay.io 而非自建映像：本專案 registry 是私有的（匿名 token 回 403），
+              # 而 nginx-gateway namespace 沒有 imagePullSecret，自建就得在兩個叢集各
+              # 佈一份 SealedSecret registry 憑證。quay.io 公開、本專案已在用
+              # （quay.io/buildah），且順帶讓這支 prod 關鍵作業不再依賴 Docker Hub
+              # ——Docker Hub 已是本專案第三次的失效點。
+              image: quay.io/openshift/origin-cli:4.20@sha256:a983a2865a8c82fad779eb362f45e31d8c55c3b8d0d41227f63cbafc1fbe42c6
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {memory: 64Mi}
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  NS=nginx-gateway
+                  SECRET=cluster-gateway-nginx-agent-tls
+                  SELECTOR=gateway.networking.k8s.io/gateway-name=cluster-gateway
+
+                  # 憑證生效時間（epoch）
+                  NB=$(kubectl -n "$NS" get secret "$SECRET" -o jsonpath='{.data.tls\.crt}' \
+                       | base64 -d | openssl x509 -noout -startdate | cut -d= -f2)
+                  NB_EPOCH=$(date -u -d "$NB" +%s)
+                  echo "憑證 notBefore=$NB (epoch $NB_EPOCH)"
+
+                  # 逐一比對 data plane pod
+                  kubectl -n "$NS" get pods -l "$SELECTOR" \
+                    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.creationTimestamp}{"\n"}{end}' \
+                  | while read -r POD CREATED; do
+                      [ -z "$POD" ] && continue
+                      C_EPOCH=$(date -u -d "$CREATED" +%s)
+                      if [ "$C_EPOCH" -lt "$NB_EPOCH" ]; then
+                        echo "重載 $POD：啟動於 $CREATED，早於憑證生效時間，不可能持有現行憑證"
+                        kubectl -n "$NS" delete pod "$POD" --wait=false
+                      else
+                        echo "略過 $POD：啟動於 $CREATED，已在憑證生效之後"
+                      fi
+                    done

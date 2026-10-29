@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: langfuse-quota
+  namespace: langfuse
+spec:
+  hard:
+    # 容量治理與 chepb／staging 同構：只追蹤 requests.memory（禁止 limits.memory hard）。
+    # limits>>requests 會逼出 +Gi 補丁鏈；單 pod OOM 靠 container limits。
+    # 實測 requests 合計 ~2.9Gi + 滾動餘裕 → hard 4Gi。2026-09-22 兩支變更疊加：
+    # 移除 ZooKeeper×3（256Mi／250m 各一）降到 ~2.1Gi／600m，langfuse-postgres 改
+    # Guaranteed（256Mi→512Mi、100m→500m）再加回約 0.75Gi/1 核，合計約 2.35Gi／1.6 核，
+    # 仍比疊加前的 2.9Gi 基準寬裕，hard 不變。
+    requests.memory: "4Gi"
+    requests.cpu: "4"
+    pods: "15"
+    persistentvolumeclaims: "10"

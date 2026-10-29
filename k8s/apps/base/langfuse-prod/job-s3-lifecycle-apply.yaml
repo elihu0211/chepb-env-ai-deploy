@@ -1,0 +1,103 @@
+# S3 bucket lifecycle policy 清除過期 media assets（避免 ClickHouse TTL 只清
+# blob_storage_file_log 索引、SeaweedFS 上的實體物件變孤兒）。已用 spike 驗證
+# staging SeaweedFS 完整支援 S3 PutBucketLifecycleConfiguration API，見
+# openspec/changes/langfuse-clickhouse-retention/tasks.md 任務 1 / design.md D4。
+# 冪等：put-bucket-lifecycle-configuration 每次都是全量覆蓋，重複套用同值安全。
+#
+# 2026-09-29：本 Job 只「登記規則」，不刪任何東西——SeaweedFS 4.x 的規則由 lifecycle worker
+# 執行，正式區的 SeaweedFS pod 只跑 `weed server`，所以規則登記成功但從未被執行（見
+# infrastructure/base/datastores/configmap-seaweedfs.yaml 的 lifecycle 迴圈）。天數改讀
+# S3_EVENTS_RETENTION_DAYS（原始事件桶）而不是 RETENTION_DAYS（ClickHouse trace TTL），
+# 兩者用途不同，見 configmap-retention.yaml。
+#
+# 2026-09-29 追記：SeaweedFS 重啟時舊版 entrypoint 的 `s3.bucket.create -name langfuse` 會把
+# bucket entry 覆寫成空（連 lifecycle 規則一起清掉），本 Job 只在 ArgoCD sync 時才會補回。
+# entrypoint 已改成 bucket 存在就不重建（infrastructure/base/datastores/configmap-seaweedfs.yaml）；
+# 改這份檔案的註解是為了讓 langfuse-prod-helm 在那次修正之後 sync 一次，把規則重新登記。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: langfuse-s3-lifecycle-apply
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 1800
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: langfuse-s3-lifecycle-apply
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: s3-lifecycle-apply
+        image: amazon/aws-cli:2.36.1@sha256:406ca32d31e640a56e8d52921b40528cc64bfa59ec9cb4ee1456db6746cb7292
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        envFrom:
+        - configMapRef:
+            name: langfuse-retention-config
+        env:
+        - name: HOME
+          value: /tmp
+        - name: AWS_DEFAULT_REGION
+          value: us-east-1
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          set -eu
+          cat > /tmp/lifecycle.json <<EOF
+          {
+            "Rules": [
+              {
+                "ID": "expire-events-${S3_EVENTS_RETENTION_DAYS}d",
+                "Filter": {"Prefix": "${S3_EVENTS_LIFECYCLE_PREFIX}"},
+                "Status": "Enabled",
+                "Expiration": {"Days": ${S3_EVENTS_RETENTION_DAYS}}
+              }
+            ]
+          }
+          EOF
+          aws s3api put-bucket-lifecycle-configuration \
+            --bucket langfuse \
+            --lifecycle-configuration file:///tmp/lifecycle.json \
+            --endpoint-url http://chepb-seaweedfs.chepb.svc.cluster.local:8333
+          echo "✓ S3 lifecycle policy applied: langfuse/${S3_EVENTS_LIFECYCLE_PREFIX}* expires after ${S3_EVENTS_RETENTION_DAYS} days"
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 10Mi

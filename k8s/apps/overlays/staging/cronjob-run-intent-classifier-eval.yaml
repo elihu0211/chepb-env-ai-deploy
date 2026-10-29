@@ -1,0 +1,146 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-run-intent-classifier-eval
+spec:
+  # 與 components/golden-eval/cronjob-run-golden-eval.yaml 不同，這支**真的排程**。那支刻意不自動觸發的兩個理由
+  # 在這裡都不成立：(1) 全量 golden eval 是 12 小時量級的長跑批次，撐不過 staging 密集的
+  # rolling deploy；本評測 94 題、單輪數分鐘。(2) 那支的題庫要靠 kubectl cp 送進 emptyDir
+  # （tests/ 不進生產映像），本質上需要人手；本評測的題庫已放在 src/chepb/cli/golden_sets/
+  # 隨映像出貨，容器自己讀得到。
+  #
+  # 為什麼需要排程：這支評測量的是意圖分類器對上游 LLM 的準確率，而上游模型／prompt 的
+  # 漂移不會有人主動通報，也不會在任何 MR 的 diff 裡出現——沒有定期執行就沒有人會發現。
+  # 要人記得跑的守門等於不存在。
+  schedule: "0 3 * * 1" # 每週一 03:00（台北），避開上班時段與 CI 尖峰
+  timeZone: Asia/Taipei
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  # 不設 ttlSecondsAfterFinished：那會連 Pod 一起刪掉，log 也跟著消失。週排程用 history
+  # limit 收斂即可（各留 3 次），既有界又保得住最近幾輪的報告 log。手動一次性 Job 才需要
+  # TTL 防止映像被永久釘住。
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # 單輪數分鐘，給 30 分鐘牆鐘上限綽綽有餘。與 golden eval 不同——那支刻意不設上限是
+      # 因為題數成長會撞牆，本評測題數與耗時都在同一量級內。
+      activeDeadlineSeconds: 1800
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗：批次 class 是節點上最低的（見
+        # base/priorityclasses），被搶佔的機率本來就高，不能讓它吃掉 backoffLimit。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+      template:
+        metadata:
+          labels:
+            app: chepb-run-intent-classifier-eval
+            # 只需要 LLM：分類器是純函式，不查 DB／RAGFlow。
+            # 2026-09-05 本機實測僅開 litellm port-forward 即可跑完 94 題全量。
+            litellm-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: run-intent-classifier-eval
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - sh
+            - -c
+            - |
+              # 刻意不用 set -e：門檻未達標時 CLI 回非零 exit code（那正是閘門的訊號），
+              # set -e 會讓腳本當場中止、報告永遠不會被 cat 進 log。restartPolicy: Never
+              # 的 Job 一結束 emptyDir 就被 kubelet 清空，kubectl cp 也拿不到檔案，等於
+              # 門檻一失敗就完全失去診斷資訊（同 cronjob-run-golden-eval.yaml 的教訓）。
+              python -m chepb.cli.run_intent_classifier_eval \
+                --output /tmp/intent-eval-report.json
+              RC=$?
+              echo "===INTENT_EVAL_REPORT_JSON_START==="
+              cat /tmp/intent-eval-report.json 2>/dev/null || echo '{"error":"report not produced"}'
+              echo "===INTENT_EVAL_REPORT_JSON_END==="
+              exit $RC
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            # 這支的 CLI 在 911082e5b 一併補上了 setup_logging，但少了 JSON_LOGS，
+            # structlog 就走 settings.json_logs 的預設 False、輸出彩色 Console 格式，
+            # Loki 的 `| json | level="error"` 撈不到——正是
+            # scripts/ci/check-cronjob-cli-logging.py 開頭那段 MR!1163 事故描述的狀態
+            # （該閘門只驗 CLI 有沒有呼叫 setup_logging，沒驗這個前提）。2026-09-06
+            # 普查 24 支跑 chepb.cli 的 CronJob，只有這支與 chepb-ragflow-doc-reconcile
+            # 缺這個變數。
+            - name: JSON_LOGS
+              value: "true"
+            - name: TZ
+              value: Asia/Taipei
+            # 刻意**不**注入 DATABASE_URL：本評測執行期不連 Postgres（2026-09-05 本機實測
+            # 僅開 litellm port-forward 即可跑完全量），而 settings.database_url 有預設值、
+            # 非必填。cronjob-run-golden-eval.yaml 之所以要它，是因為那支真的經 checkpointer／
+            # audit log 寫 DB，不是因為 settings 強制。留一個用不到的 postgresql:// 字面值會
+            # 讓 workload-connection-labels 閘門要求 postgres-access 標籤，等於為了過閘門而
+            # 授出一條永遠不會用到的 egress 路由。
+            - name: KEYCLOAK_ADMIN_CLIENT_ID
+              value: "chepb-staging-admin"
+            - name: ROLES_YAML_PATH
+              value: /app/config/roles.yaml
+            - name: OTEL_SERVICE_NAME
+              value: "chepb-run-intent-classifier-eval"
+            # 同 backend 主 container：評測查詢不該汙染真實使用者流量的觀測資料。
+            - name: LANGSMITH_TRACING
+              value: "false"
+            - name: LANGCHAIN_TRACING_V2
+              value: "false"
+            envFrom:
+            - configMapRef:
+                name: chepb-auth-config
+            # LLM 連線設定（LLM_BASE_URL／LLM_MODEL／LLM_STRUCTURED_MODEL／LLM_PROVIDER…）
+            # 與其 API key。缺這兩個，分類器建構 chat model 時會炸在
+            # `_init_chat_model_helper() missing 1 required positional argument: 'model'`。
+            - configMapRef:
+                name: chepb-llm-config
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: litellm-api-key-secret
+            resources:
+              # 純 LLM 呼叫，無檢索與生成管線，量級比照輕量 API job 而非 backend 主
+              # container（對照 cronjob-run-golden-eval.yaml 的 512Mi/2Gi）。
+              requests:
+                cpu: "50m"
+                memory: "256Mi"
+              limits:
+                memory: "512Mi"
+            volumeMounts:
+            - mountPath: /app/config/roles.yaml
+              name: rbac-roles
+              subPath: roles.yaml
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 64Mi
+          - name: rbac-roles
+            configMap:
+              name: chepb-rbac-roles
+              items:
+              - key: roles.yaml
+                path: roles.yaml

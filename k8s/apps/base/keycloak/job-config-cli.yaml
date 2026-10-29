@@ -1,0 +1,188 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chepb-keycloak-config-cli
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    # wave 2：晚於 seed Job（wave 1），確保 master 的 keycloak-config-cli service-account
+    # client 已就緒後本 Job 才以 client_credentials 認證（overlay 設 KEYCLOAK_GRANTTYPE）。
+    argocd.argoproj.io/sync-wave: "2"
+    ignore-check.kube-linter.io/no-read-only-root-fs: "keycloak-config-cli imports realm config via HTTP and may write to /tmp; readOnlyRootFilesystem is not set on this third-party image"
+    # BeforeHookCreation：下次 sync 前刪舊 Job，失敗可重試不留 ghost。
+    # HookSucceeded：成功後立刻刪除，避免 PostSync Job 成為 Argo orphan
+    # （OrphanedResourceWarning / requiresPruning）。同 staging-data-init。
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  activeDeadlineSeconds: 1200
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app: chepb-keycloak-config-cli
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      # Pod Security Standards: Baseline profile（此 Job 不需 SA token）
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      - name: wait-for-keycloak
+        image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        # 與 job-seed-config-cli-client.yaml 的 wait-for-keycloak 逐字一致，改一邊要改兩邊。
+        command:
+        - sh
+        - -c
+        - |
+          i=0
+          until wget -qO- http://chepb-keycloak:9000/health/started >/dev/null 2>&1; do
+            i=$((i+1))
+            if [ "$i" -ge 120 ]; then  # 120 × 5s = 10 min; activeDeadlineSeconds=1200
+              echo "ERROR: Keycloak not ready after 10 minutes"; exit 1
+            fi
+            echo "Waiting for Keycloak health/started (attempt $i/120)..."; sleep 5;
+          done
+          echo "Keycloak is ready"
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            cpu: 50m
+            memory: 32Mi
+      containers:
+      - name: keycloak-config-cli
+        # adorsys keycloak-config-cli tag = "{cli-version}-{keycloak-version}".
+        # Previous v6.4.1-26.0.7 不存在於 quay.io（v 前綴 + 該 version 組合無 tag）。
+        # Keycloak deployment 是 26.6.1，cli 最新支援 26.5.4（adorsys 釋出 lag）。
+        # Forward-compatible：cli 6.5.0 對 keycloak 26.6.x 可正常 import。
+        image: quay.io/adorsys/keycloak-config-cli:6.5.0-26.5.4@sha256:2d2a0663cf324379d9ffab896db8d00293cd0326151968b319cf166f6eec8fca
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        envFrom:
+          - configMapRef:
+              name: chepb-keycloak-realm-env
+        env:
+        - name: KEYCLOAK_URL
+          value: http://chepb-keycloak:8180
+        # KC #4：client_credentials 認證（master 的 keycloak-config-cli service-account，
+        # 由 seed Job 維護）→ 與 master human admin 是否開 TOTP 解耦（client_credentials 無 OTP 欄位）。
+        # 兩環境皆用；staging overlay 僅覆寫 KEYCLOAK_URL(:8080) 與 KEYCLOAK_CLIENTSECRET 的來源 secret。
+        - name: KEYCLOAK_LOGINREALM
+          value: master
+        - name: KEYCLOAK_GRANTTYPE
+          value: client_credentials
+        - name: KEYCLOAK_CLIENTID
+          value: keycloak-config-cli
+        - name: KEYCLOAK_CLIENTSECRET
+          valueFrom:
+            secretKeyRef:
+              name: chepb-infra-secret
+              key: KC_CONFIG_CLI_CLIENT_SECRET
+        # 2026-08-25：從舊式 IMPORT_PATH（單一目錄）改成 IMPORT_FILES_LOCATIONS
+        # （glob pattern），啟用 keycloak-config-cli 官方支援的多檔案合併匯入
+        # ——staging overlay 多掛一個檔案（見 patch-keycloak-job.yaml），只在該
+        # 環境額外匯入 DAST client；prod 的 /config/ 目錄仍只有一個檔案，行為
+        # 不變。IMPORT_REMOTE_STATE_ENABLED 預設即為 true（依官方文件），多檔案
+        # 合併需要它才安全（只更新各檔案宣告的資源，未宣告的不動），不額外覆寫。
+        - name: IMPORT_FILES_LOCATIONS
+          value: /config/*.json
+        - name: IMPORT_MANAGED_REALM
+          value: no-delete
+        # required-action 用 no-delete：realm JSON 的 requiredActions 只宣告 CONFIGURE_TOTP
+        # （設 defaultAction=true，強制全體新帳號含聯邦/first-broker-login 綁 TOTP）；
+        # 其餘 13 個內建 required action 未列出，no-delete 確保 config-cli 不把它們刪掉。
+        - name: IMPORT_MANAGED_REQUIRED_ACTION
+          value: no-delete
+        # 2026-08-25 事故：keycloak-config-cli 的「managed」追蹤是 per-realm、非
+        # per-file（IMPORT_FILES_LOCATIONS 多檔匯入時，同一個 realm 的每個
+        # entity 類型仍是單一 managed 集合）。import.managed.client 預設 full——
+        # 先匯入 chepb-realm-dast-client.json 建立 chepb-staging-dast-scanner
+        # client，緊接著匯入 chepb-realm-export.json 時，因為它的 clients 陣列
+        # 沒列出這個 client，config-cli 把它當成「已不在 desired state」直接砍掉
+        # ——整個 run（~19 秒）log 完全無錯誤、無 client CRUD 訊息，client 建立
+        # 又在同一次 run 內被刪除，靠 Keycloak Admin API 直接查詢
+        # chepb-staging realm 才抓到（DAST CI job 一直拿 invalid_client）。
+        # no-delete 讓 config-cli 只新增/更新各檔案宣告的 client，不因為某個檔案
+        # 沒提到就刪掉別的檔案剛建立的 client，跟 IMPORT_MANAGED_REQUIRED_ACTION
+        # 同一套理由。
+        - name: IMPORT_MANAGED_CLIENT
+          value: no-delete
+        # 2026-09-04：關掉 import checksum 快取，讓每次 sync 都真的對帳。
+        # config-cli 預設（import.cache.enabled=true）把整份匯入檔的 SHA-256 存進
+        # realm 屬性 de.adorsys.keycloak.config.import-checksum-default，下次跑時只比
+        # 「檔案 checksum 有沒有變」，不看 realm 實際長什麼樣——checksum 相同就整份
+        # 跳過。實測（staging 用 prod 的單檔設定重現）：手動刪掉一個檔案裡宣告的
+        # client 後，用同一份檔案再跑，log 只印
+        #   No need to update realm '...', import checksum same: '6370efd...'
+        # 7 秒成功結束，client 沒有被重建。也就是 realm 一旦帶外漂移，config-cli
+        # 不會自癒，會一路跳過到有人改動 realm 檔為止——PostSync hook 全程綠燈。
+        #
+        # 這個危害此前只發生在 prod：checksum 屬性的 key 由 import.cache.key 決定
+        # （預設 default，單一一把，非 per-file），staging 掛兩個檔會每輪互相覆蓋
+        # 對方的 checksum，快取永遠失效、每次都完整匯入；prod 只掛一個檔，快取真的
+        # 生效。等於同一套設定在兩區行為不同，staging 綠燈證明不了 prod。
+        #
+        # 不用 import.behaviors.checksum-with-cache-key=false（改成 per-file
+        # checksum）：那只是讓 staging 也開始跳過，把漂移不自癒的範圍擴大到兩區。
+        # 這是 GitOps reconciler，selfHeal 的前提就是每輪重新對帳，快取本身才是
+        # 不該有的東西。代價是 prod 的 run 由 ~7 秒回到 ~20 秒，與 staging 現況相同。
+        - name: IMPORT_CACHE_ENABLED
+          value: "false"
+        # 宣告式管理 chepb-admin client secret：realm import 以
+        # $(env:KEYCLOAK_ADMIN_CLIENT_SECRET) 從 SealedSecret 注入，使 KC 內 client
+        # secret 永遠對齊後端用的值，根除 out-of-band 漂移（client secret 無密碼政策）。
+        - name: IMPORT_VARSUBSTITUTION_ENABLED
+          value: "true"
+        - name: KEYCLOAK_ADMIN_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: chepb-app-secret
+              key: KEYCLOAK_ADMIN_CLIENT_SECRET
+        # DAST（api_security CI job）service account client secret，同一套宣告式管理模式。
+        # optional: true — DAST 掃描目前只對 staging 跑，prod 的 chepb-app-secret 不含此 key。
+        - name: KEYCLOAK_DAST_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: chepb-app-secret
+              key: KEYCLOAK_DAST_CLIENT_SECRET
+              optional: true
+        - name: KEYCLOAK_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: chepb-app-secret
+              key: KEYCLOAK_WEBHOOK_SECRET
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          # JVM startup/JIT bursts hit the 200m cap and the Job was CFS-throttled
+          # (2026-10-08: top throttled container at several node-PSI episodes), which
+          # also showed up as node PSI. Short-lived Job, so a higher cap costs nothing.
+          limits:
+            cpu: "1"
+            memory: 256Mi
+        volumeMounts:
+        - name: realm-config
+          mountPath: /config/
+          readOnly: true
+      volumes:
+      - name: realm-config
+        configMap:
+          name: chepb-keycloak-import
+          items:
+          - key: chepb-realm-export.json
+            path: chepb-realm-export.json

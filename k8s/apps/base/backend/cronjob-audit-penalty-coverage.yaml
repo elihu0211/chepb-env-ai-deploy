@@ -1,0 +1,87 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-audit-penalty-coverage
+spec:
+  # 罰則漏抓的自癒迴圈：條文原文解得出金額子句、卻被判成 penalty_status='empty' 且沒有
+  # 任何 PenaltyCriterion 時，清掉水位讓它自動回 backlog 重抽。純 regex 判斷，不呼叫 LLM。
+  #
+  # 為什麼需要排程而不是「發現問題再跑」：`empty` 是終態，不重跑就不會自我修復，而寫成
+  # `empty` 的兩條路徑其中一條（penalty_keywords 前置過濾不命中）**完全沒有 LLM 參與**
+  # ——關鍵字清單漏一個詞，該類條文就永久沒有裁罰資料，且沒有任何錯誤或低信心訊號可循。
+  # 這種缺口只有主動掃描才看得見。
+  #
+  # 排程時機：**週五 12:00 UTC**，刻意排在 chepb-sync-moj-laws（週五 14:00 UTC）之前
+  # 兩小時。本支重排出來的條文會被同一週的那次 sync 立刻消化，偵測到修復完成落在同一天；
+  # 排在 sync 之後則要等下一週（約 6.5 天）才會被處理。兩小時餘裕遠大於實測所需
+  # （逐法規文件快取命中後為分鐘級），且與 activeDeadlineSeconds 相容。
+  schedule: "0 12 * * 5"           # 週五 12:00 UTC（台北週五 20:00）
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 正文與水位都在 PostgreSQL，掃描是一次查詢加 regex。1800s 為保守上限。
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-audit-penalty-coverage
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: audit-penalty-coverage
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.audit_penalty_coverage"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - secretRef:
+                name: chepb-app-secret
+            resources:
+              # PostgreSQL 讀寫與 regex，無模型載入。
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "500m"
+                memory: "512Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 50Mi

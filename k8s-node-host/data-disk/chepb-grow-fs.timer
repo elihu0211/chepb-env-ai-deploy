@@ -1,0 +1,10 @@
+[Unit]
+Description=定期檢查區塊裝置是否被擴大（udev 事件的保底）
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

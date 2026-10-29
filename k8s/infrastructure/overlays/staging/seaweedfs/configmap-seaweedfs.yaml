@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: staging-seaweedfs-config
+  namespace: chepb-staging
+# StatefulSet staging-seaweedfs mount 此 ConfigMap 僅含 /entrypoint.sh。
+# S3 identities 已遷移至 SealedSecret staging-seaweedfs-s3-identities，
+# key = seaweedfs_s3_config（官方標準）；StatefulSet 掛載於 /etc/seaweedfs-s3/。
+# entrypoint.sh 直接以 -s3.config=/etc/seaweedfs-s3/seaweedfs_s3_config 啟動，
+# 不再需要 envsubst 動態渲染，消除 ConfigMap 含明文 credential 模板的技術債。
+data:
+  entrypoint.sh: |
+    #!/bin/sh
+    # Persist volume server data on PVC (mounted at /data) rather than emptyDir /tmp.
+    # Without -dir, weed defaults to /tmp; pod eviction (e.g. ephemeral-storage)
+    # wipes volume data and leaves filer metadata pointing at non-existent volumes.
+    mkdir -p /data/volumes
+    weed server \
+      -dir=/data/volumes \
+      -master.port=9333 \
+      -volume.port=8080 \
+      -volume.max=100 \
+      -filer \
+      -s3 \
+      -s3.port=8333 \
+      -s3.config=/etc/seaweedfs-s3/seaweedfs_s3_config &
+    WEED_PID=$!
+
+    trap "kill -TERM $WEED_PID; wait $WEED_PID; exit" TERM INT
+
+    echo "Waiting for SeaweedFS master..."
+    until wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null 2>&1; do
+      sleep 1
+    done
+
+    # Idempotent bucket creation — weed shell 若 bucket 已存在則 no-op
+    CHEPB_BUCKET="${S3_BUCKET:-chepb-docs}"
+    echo "Creating S3 bucket: $CHEPB_BUCKET"
+    echo "s3.bucket.create -name $CHEPB_BUCKET" | weed shell -master 127.0.0.1:9333
+
+    echo "Creating S3 bucket: langfuse"
+    echo "s3.bucket.create -name langfuse" | weed shell -master 127.0.0.1:9333
+
+    # etcd-backup CronJob（infra/k8s/infrastructure/base/etcd-backup/cronjob.yaml）target；
+    # staging-server 唯一 SeaweedFS 現在是本實例，桶須在此自動建立，不能只手動建一次。
+    echo "Creating S3 bucket: chepb-etcd-backups"
+    echo "s3.bucket.create -name chepb-etcd-backups" | weed shell -master 127.0.0.1:9333
+
+    # CNPG staging ScheduledBackup destinationPath（cnpg/cluster.yaml barmanObjectStore）；
+    # 原本不在此冪等清單，桶靠某次手動/外部操作建立，PVC 若重建會漏建、備份靜默失敗。
+    echo "Creating S3 bucket: chepb-staging-pg-backups"
+    echo "s3.bucket.create -name chepb-staging-pg-backups" | weed shell -master 127.0.0.1:9333
+
+    wait $WEED_PID

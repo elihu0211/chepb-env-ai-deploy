@@ -1,0 +1,85 @@
+# Severity amount tier seed data for reg.severity_amount_tiers.
+#
+# Source: 中華民國環境保護法規 + chepb FALLBACK_PENALTY_TABLE (2025-Q4 baseline).
+# Used by: chepb.cli.ingest_severity_amount_tiers
+severity_amount_tiers:
+  - criterion_id: pc-water-minor-001
+    pollution_type: water
+    severity: minor
+    amount_min: 60000
+    amount_max: 200000
+    source_article: 水污染防治法第 40 條
+    rationale: 違反放流水標準,輕微情節(BOD/COD 略超標)
+    is_active: true
+  - criterion_id: pc-water-moderate-001
+    pollution_type: water
+    severity: moderate
+    amount_min: 200000
+    amount_max: 600000
+    source_article: 水污染防治法第 40 條
+    rationale: 違反放流水標準,中度情節(超標 >2 倍或重金屬類)
+    is_active: true
+  - criterion_id: pc-water-major-001
+    pollution_type: water
+    severity: major
+    amount_min: 600000
+    amount_max: 2000000
+    source_article: 水污染防治法第 40 條
+    rationale: 違反放流水標準,重大情節(超標 >5 倍或致流域污染)
+    is_active: true
+  - criterion_id: pc-air-minor-001
+    pollution_type: air
+    severity: minor
+    amount_min: 100000
+    amount_max: 500000
+    source_article: 空氣污染防制法第 67 條
+    rationale: 公私場所空氣污染物排放略超標
+    is_active: true
+  - criterion_id: pc-air-moderate-001
+    pollution_type: air
+    severity: moderate
+    amount_min: 500000
+    amount_max: 1500000
+    source_article: 空氣污染防制法第 67 條
+    rationale: 中度違規(防制設施未正常運轉、繞流排放等)
+    is_active: true
+  - criterion_id: pc-air-major-001
+    pollution_type: air
+    severity: major
+    amount_min: 100000
+    amount_max: 20000000
+    source_article: 空氣污染防制法第 62 條(工商廠、場)
+    rationale: 工商廠場違反排放標準/監測記錄申報/防制設施操作等規定,達第96條所定情節重大(如繞流排放、大量排放影響空品)者從重處罰,依裁罰準則(O0020038)公式計算後仍受本條法定罰鍰上下限拘束
+    is_active: true
+  - criterion_id: pc-air-severe-001
+    pollution_type: air
+    severity: severe
+    amount_min: 100000
+    amount_max: 20000000
+    source_article: 空氣污染防制法第 59 條
+    rationale: 未採取緊急應變措施/未通報主管機關/未執行緊急應變計畫,達第96條所定情節重大(如大量排放嚴重影響空品、有害物質危害公眾健康之虞)者,得併處停工/停業/廢止操作許可或勒令歇業;與 major 法定金額上下限相同(本法罰鍰上限均為2000萬元),差異在此情形另加乘非金錢制裁,非罰鍰數額本身
+    is_active: true
+  - criterion_id: pc-waste-minor-001
+    pollution_type: waste
+    severity: minor
+    amount_min: 60000
+    amount_max: 300000
+    source_article: 廢棄物清理法第 52 條
+    rationale: 事業廢棄物貯存/清除/處理方法不符規定
+    is_active: true
+  - criterion_id: pc-noise-minor-001
+    pollution_type: noise
+    severity: minor
+    amount_min: 3000
+    amount_max: 30000
+    source_article: 噪音管制法第 24 條
+    rationale: 工廠/營業場所噪音超標,輕微情節
+    is_active: true
+  - criterion_id: pc-noise-moderate-001
+    pollution_type: noise
+    severity: moderate
+    amount_min: 30000
+    amount_max: 150000
+    source_article: 噪音管制法第 24 條
+    rationale: 屢次告誡仍未改善或夜間擾民
+    is_active: true

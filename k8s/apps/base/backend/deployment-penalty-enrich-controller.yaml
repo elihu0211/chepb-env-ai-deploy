@@ -1,0 +1,129 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-penalty-enrich-controller
+  labels:
+    app: chepb-penalty-enrich-controller
+  annotations:
+    # 常駐 Control Plane：取代 sync_moenv_penalty_cases.py --enrich/--enrich-only 掛在
+    # CronJob 8h activeDeadlineSeconds 上的批次執行方式（moenv-penalty-enrich-controller，
+    # 同 chepb-penalty-embed-controller 的既有架構精神）。
+    ignore-check.kube-linter.io/no-read-only-root-fs: "Shares backend image; app writes runtime caches under /tmp"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chepb-penalty-enrich-controller
+  template:
+    metadata:
+      labels:
+        app: chepb-penalty-enrich-controller
+        postgres-access: "true"
+        litellm-access: "true"
+    spec:
+      serviceAccountName: chepb-backend
+      automountServiceAccountToken: false
+      # 必須 > CONTROLLER_DRAIN_TIMEOUT_S + 取消後收尾（session rollback、client／Redis 關閉、
+      # advisory unlock、engine dispose）。兩者一起改；語意見 chepb.platform.graceful_shutdown。
+      terminationGracePeriodSeconds: 40
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: backend
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - chepb.cli.run_penalty_enrich_controller
+          env:
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
+            - name: PENALTY_ENRICH_CONTROLLER_INTERVAL_S
+              value: "10"
+            - name: PENALTY_ENRICH_CONTROLLER_BATCH_LIMIT
+              value: "100"
+            # 見 run_penalty_enrich_controller.py 模組 docstring「re-enrich 模式」段落——
+            # SHALL NOT 改成 "true" 提交進 GitOps 樹；只在需要一次性重抽全表（extraction
+            # 版本推進後）時，用 kubectl set env / patch 臨時覆寫，backlog 清空後改回。
+            - name: PENALTY_ENRICH_CONTROLLER_RE_ENRICH
+              value: "false"
+            - name: CONTROLLER_DRAIN_TIMEOUT_S
+              value: "20"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: JSON_LOGS
+              value: "true"
+            - name: TZ
+              value: Asia/Taipei
+            - name: METRICS_PORT
+              value: "9100"
+          envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
+            # 刻意不 envFrom chepb-app-secret 本身——上一輪 hotfix 移除了自己
+            # env: 列表裡的 ENVIRONMENT: production，但這個共用機密內部本來就帶了
+            # 同名 ENVIRONMENT=production 鍵（chepb-backend 等元件所需），envFrom
+            # 照樣把它注入回來，讓上一輪修復看似生效卻在 staging/prod 兩邊持續
+            # CrashLoopBackOff（IDP_ISSUER_URL／KEYCLOAK_ADMIN_CLIENT_SECRET
+            # 同一組驗證）。這個 controller 只需要 litellm-api-key-secret 的
+            # LLM_API_KEY，不需要 chepb-app-secret 裡其餘任何欄位（IDP／Keycloak／
+            # MOENV_API_KEY／CORS_ORIGINS 等皆與本元件無關），比照
+            # chepb-penalty-embed-controller 完全不 envFrom 這個 secret 的既有模式。
+            - secretRef:
+                name: litellm-api-key-secret
+          ports:
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            # 比照 chepb-penalty-embed-controller 已實測修正值（768Mi/256Mi）起跳——同一顆
+            # backend image、同樣的依賴載入成本，此元件另外常駐 CaseFeatureExtractor（LLM
+            # client）非 embedding client，記憶體輪廓應相近；缺乏此元件自己的 Prometheus
+            # 歷史資料前，沿用同一組已驗證數字比重新用保守猜測值（曾在 embed controller
+            # 撞見 OOMKilled）更安全，之後可依實際觀測收斂。
+            requests:
+              cpu: "50m"
+              memory: "256Mi"
+            limits:
+              memory: "768Mi"
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 50Mi

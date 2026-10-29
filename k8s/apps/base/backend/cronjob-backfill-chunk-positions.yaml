@@ -1,0 +1,107 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-backfill-chunk-positions
+spec:
+  # 每日離峰時段對歷史知識庫 chunk 自動補齊幾何坐標與頁碼（subtractive-architecture-pruning）。
+  # 冪等執行：已具備 positions 的 chunk 自動略過，新入庫或存量缺少坐標者逐批就地補正。
+  # 每日 19:30 UTC（台北時間凌晨 03:30），錯開其他深夜維運排程，避免資源競爭。
+  schedule: "30 19 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app: chepb-backfill-chunk-positions
+            ragflow-access: "true"
+            valkey-cache-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: backfill-chunk-positions
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.backfill_chunk_positions", "--apply"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            - name: RAGFLOW_BASE_URL
+              value: http://chepb-ragflow
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            - name: PYTHONUNBUFFERED
+              value: '1'
+            envFrom:
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: chepb-ragflow-api-secret
+                optional: true
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "512Mi"
+              limits:
+                memory: "1024Mi"
+            volumeMounts:
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /var/lib/chepb/document-mirror
+              name: document-mirror
+            - mountPath: /etc/chepb/rag-config.yaml
+              name: rag-config
+              subPath: rag-config.yaml
+              readOnly: true
+          volumes:
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+                - key: law_category_mapping.yaml
+                  path: law_category_mapping.yaml
+          - name: tmp
+            emptyDir:
+              sizeLimit: 512Mi
+          - name: document-mirror
+            persistentVolumeClaim:
+              claimName: chepb-document-mirror
+          - name: rag-config
+            configMap:
+              name: chepb-rag-config
+              items:
+              - key: rag-config.yaml
+                path: rag-config.yaml

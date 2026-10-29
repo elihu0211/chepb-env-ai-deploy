@@ -1,0 +1,43 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-seaweedfs-ingress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      app: staging-seaweedfs
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              seaweedfs-access: "true"
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: chepb-postgres
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: langfuse
+      ports:
+        - protocol: TCP
+          port: 8333
+        - protocol: TCP
+          port: 9333
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: langfuse
+      ports:
+        - protocol: TCP
+          port: 8333
+    # etcd-backup CronJob（獨立 namespace，非 chepb-staging）；只需 S3 gateway，
+    # 不需 9333 master port（無 weed shell admin 操作）。
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: etcd-backup
+      ports:
+        - protocol: TCP
+          port: 8333

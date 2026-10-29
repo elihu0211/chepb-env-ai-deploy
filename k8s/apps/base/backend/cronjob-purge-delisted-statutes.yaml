@@ -1,0 +1,100 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-purge-delisted-statutes
+spec:
+  # 一次性、手動觸發：把官網已下架、不會再被同步的遷移殘留規範整份移出 reg.*
+  # （範圍與保護見 chepb.cli.purge_delisted_statutes 的 docstring；pcode 在下面明列，沒有預設清單）。
+  # dry-run：照真實順序執行全部 DELETE 取得列數後 rollback，不改任何資料。
+  # suspend: true 的 CronJob 而非裸 Job：比照 chepb-sync-moenv-penalty-reenrich-backfill，pod template
+  # 不可變，裸 Job 會被 ArgoCD 在部署時重建。用完之後把 chepb-purge-delisted-statutes 兩個檔案從 base 移除。
+  #
+  # 先跑 dry-run、讀 JSON 報告（deleted 是各表列數），確認後才跑 -apply：
+  #   kubectl create job --from=cronjob/chepb-purge-delisted-statutes \
+  #     purge-delisted-statutes-$(date +%s) -n chepb-staging
+  #   kubectl logs -n chepb-staging job/<上面的名稱>
+  schedule: "0 3 1 1 *" # 僅供語法合法，實際靠 suspend: true 保證不會自動觸發
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 3600
+      # 刪除是冪等的，但失敗多半是資料問題，重試無益；不重試，讓訊號直接出來。
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      # 批次 class 在節點上最低，被搶佔不該吃掉重試額度（quota-headroom 守門要求第一條是這個）。
+      podFailurePolicy:
+        rules:
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+      template:
+        metadata:
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-purge-delisted-statutes
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: purge-delisted-statutes
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - python
+            - -m
+            - chepb.cli.purge_delisted_statutes
+            - --pcode
+            - GL004804
+            - --pcode
+            - GL005432
+            - --pcode
+            - GL004810
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - secretRef:
+                name: chepb-app-secret
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "300m"
+                memory: "512Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 50Mi

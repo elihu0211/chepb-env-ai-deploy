@@ -1,0 +1,13 @@
+# 對稱 overlays/staging/gateway/clientsettingspolicy-api.yaml。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ClientSettingsPolicy
+metadata:
+  name: prod-api-client-settings
+  namespace: chepb
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: chepb-prod-api
+  body:
+    maxSize: 512m

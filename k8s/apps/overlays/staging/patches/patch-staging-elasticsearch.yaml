@@ -1,0 +1,24 @@
+# Staging ES heap 修正：base 預設 -Xms2g/-Xmx2g + limit=3Gi → OS page cache 只剩 1Gi，
+# 違反 ES 官方「container limit ≥ heap × 2」規則，高負載時頻繁 disk I/O 並有 OOM 風險。
+# 降為 1G heap（prod patch 已驗證足夠 laws-only / chunk_method=laws 輕量索引），
+# 3Gi limit 可提供 ~2Gi OS page cache，符合官方 2×heap 最低要求。
+# request 同步降至 1536Mi 對齊 prod，釋放 staging quota 剩餘空間。
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chepb-elasticsearch
+spec:
+  template:
+    spec:
+      containers:
+        - name: elasticsearch
+          env:
+            - name: ES_JAVA_OPTS
+              value: "-Xms1g -Xmx1g"
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1536Mi
+            limits:
+              cpu: "2"
+              memory: 3Gi

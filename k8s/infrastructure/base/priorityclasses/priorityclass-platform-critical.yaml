@@ -1,0 +1,19 @@
+# Sole owner of cluster-scoped PriorityClass/platform-critical（Argo app
+# platform-priorityclasses，sync-wave -15）。必須早於所有引用它的 Application
+# 同步——最早的消費者（cert-manager/sealed-secrets）本身就在 wave -10。勿在別處
+# 重複宣告，否則 SharedResourceWarning / OutOfSync（cluster-scoped PriorityClass
+# 多處宣告時的既有教訓，2026-07-25）。
+#
+# 背景（2026-08-07）：TWCC 正式區單節點 CPU requests 常態 98%，一次 chepb-apps-prod
+# 滾動部署疊加批次 Job 就把 argocd/nginx-gateway/cnpg-operator/vpa 等平台維運元件一起
+# 擠出排程（這些元件全部落在 priority 0，比 chepb-prod=100 還低）。這裡拉出一個高於
+# chepb-prod 的層級，讓「平台自己能不能正常運作」贏過「業務 Pod 能不能立刻排上去」。
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: platform-critical
+  annotations:
+    argocd.argoproj.io/sync-wave: "-15"
+value: 1000
+globalDefault: false
+description: "Cluster platform controllers whose loss degrades the whole platform (ingress, GitOps, secrets, cert renewal, DB operator, autoscaler) — outrank chepb-prod (100) so business rollout scheduling pressure never starves them."

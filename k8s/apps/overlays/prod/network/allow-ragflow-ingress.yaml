@@ -1,0 +1,58 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ragflow-ingress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-ragflow
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              ragflow-access: "true"
+      ports:
+        - protocol: TCP
+          port: 80
+    # kube-system 的 internal-access-proxy（內網直連，見
+    # infra/k8s/argocd-clusters/twcc/internal-access-proxy/）。
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app: internal-access-proxy
+      ports:
+        - protocol: TCP
+          port: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-elasticsearch-ingress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-elasticsearch
+  policyTypes:
+    - Ingress
+  ingress:
+    # 2026-09-09：改用 elasticsearch-access capability label，補完 25e3f928a
+    # 「NP identity allowlist → capability label」那次重構唯一漏掉的服務。原本用
+    # app: chepb-ragflow 把關，理由是「ES 的來源是 chepb-ragflow 本身、不是 ragflow
+    # 的呼叫方，所以不該挪用 ragflow-access」——那個判斷仍然成立，錯的只是結論停在
+    # 「那就用 app label」，而不是「那就給 ES 自己的 capability」。用 app label 的副作用
+    # 是任何借 app: chepb-ragflow 取得 ES 的工作負載，會連帶吃到 allow-ragflow-egress
+    # 裡整包 litellm／embedding／對外 443,80，即使它只需要 ES。
+    - from:
+        - podSelector:
+            matchLabels:
+              elasticsearch-access: "true"
+      ports:
+        - protocol: TCP
+          port: 9200

@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# system-upgrade-controller v0.19.2 (rancher/system-upgrade-controller)
+# Upgrade version: update system-upgrade-controller.yaml + crd.yaml + Plan.targetVersion
+#
+# 只被 overlays/prod/kustomization.yaml 引用，staging 沒有對稱路徑或獨立 Application——
+# 跟 namespace/network/rbac 那類「prod-only 且有明確中文註解說明」的模式不同，這裡原本兩邊
+# kustomization.yaml 都沒有隻字片語解釋。2026-08-14 稽核（commit 9caecd775 同一次改動裡加的）
+# 追不到書面理由；可能動機是 staging-server 同時扛 CI runner/BuildKit（見 handbook
+# B06-Capacity-CI-Resilience，節點 CPU≈81%/Mem≈73%），SUC 觸發的 k3s 版本升級會讓單節點叢集
+# 滾動重啟（~30s 停機），可能打斷正在跑的 CI job——但這只是推論，repo 裡沒有任何文件坐實，
+# 需要人確認後把這段替換成真正的理由，或決定要不要讓 staging 也接上。
+resources:
+  - crd.yaml
+  - system-upgrade-controller.yaml
+  # plan-k3s-server.yaml 已移除：v1.35.5 升級完成（2026-06-01）。
+  # 下次升級時取消此行注釋並更新 plan-k3s-server.yaml 的 spec.version。

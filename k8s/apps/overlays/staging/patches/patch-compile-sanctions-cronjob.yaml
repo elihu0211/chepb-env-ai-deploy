@@ -1,0 +1,31 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-compile-sanctions
+spec:
+  # 自動排程已併入 chepb-legal-ontology-pipeline；覆蓋率地板改由該 Job 的
+  # CRON_TASK_ARGS_COMPILE_SANCTIONS 注入。本 Job 維持暫停。
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: compile-sanctions
+              # staging：JSON 標記 + 內容覆蓋率地板（低於門檻 exit 2 → Job Failed 可追）
+              command:
+                - sh
+                - -c
+                - |
+                  python -m chepb.cli.compile_sanctions \
+                    --apply \
+                    --json-output /tmp/compile-sanctions.json \
+                    --min-content-coverage 0.85
+                  RC=$?
+                  echo "===COMPILE_SANCTIONS_JSON_START==="
+                  cat /tmp/compile-sanctions.json 2>/dev/null || echo '{"error":"report not produced"}'
+                  echo "===COMPILE_SANCTIONS_JSON_END==="
+                  exit $RC
+              env:
+                - name: ENVIRONMENT
+                  value: staging

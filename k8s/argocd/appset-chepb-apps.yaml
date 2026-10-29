@@ -1,0 +1,113 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: chepb-apps
+  namespace: argocd
+spec:
+  # Protect managed-by annotation from being overwritten on sync (ArgoCD v2.8+).
+  # Replaces deprecated preservedFields.annotations (removed in v2.6+).
+  ignoreApplicationDifferences:
+    - jsonPointers:
+        - /metadata/annotations/argocd.argoproj.io~1managed-by
+  goTemplate: true
+  generators:
+    - list:
+        elements:
+          - env: prod
+            namespace: chepb
+            path: infra/k8s/apps/overlays/prod
+            server: https://kubernetes.default.svc
+          - env: staging
+            namespace: chepb-staging
+            path: infra/k8s/apps/overlays/staging
+            server: https://kubernetes.default.svc
+  # RollingSync: 僅在「同一 ArgoCD 叢集內同時有 staging+prod Application」時有意義
+  # （歷史 staging-server 共機）。TWCC 正式區已刪 staging elements → 無跨叢集 canary。
+  # 跨環境 promote 唯一 gate：GitLab update-infra-prod（manual），它移動 deploy/prod tag。見 handbook A05。
+  strategy:
+    type: RollingSync
+    rollingSync:
+      steps:
+        - matchExpressions:
+            - key: env
+              operator: In
+              values: [staging]
+        - matchExpressions:
+            - key: env
+              operator: In
+              values: [prod]
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      name: "chepb-apps-{{.env}}"
+      namespace: argocd
+      labels:
+        env: "{{.env}}"
+    spec:
+      project: chepb
+      source:
+        repoURL: https://gitlab.com/thuaisse-lab/chepb-1150011621.git
+        # 追 CI 發布的環境部署指標 tag，不追 main：deploy/<env> 指向「pipeline 來源 commit 的
+        # manifest＋同一條 pipeline 建出的映像 tag」，兩者原子上線（見 scripts/ci/publish-env-tag.sh）。
+        # 追 main 會讓 MR 合併當下 manifest 先生效、映像晚到（2026-09-15 兩區 KeyError
+        # CrashLoop），prod 的 manifest 改動也會繞過 update-infra-prod 閘門。
+        # 指標是 tag 而不是分支：分支 push 會在推送者身上出現 GitLab 的「建立合併請求」橫幅，
+        # tag 不會，CI 才能直接用 CI_JOB_TOKEN 推而不必維護令牌；Argo CD 官方支援 tag 追蹤
+        # （把 tag 重新指向另一個 commit 即 redeploy）。用完整 ref 名稱，避免與同名分支混淆
+        # （Argo CD tracking strategies 建議）。
+        # 緊急修 manifest：照常走 MR；不要直接動 deploy/* tag，下一次發布會把它移走。
+        targetRevision: "refs/tags/deploy/{{.env}}"
+        path: "{{.path}}"
+      destination:
+        server: "{{.server}}"
+        namespace: "{{.namespace}}"
+      revisionHistoryLimit: 10
+      ignoreDifferences:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+          jsonPointers:
+            - /metadata/annotations/argocd.argoproj.io~1tracking-id
+        # k3s controller (manager="k3s", op=Update) injects an initContainer
+        # without a "name" field into dry-run Apply responses, violating SSA
+        # associative-list rules and causing ComparisonError.
+        # managedFieldsManagers strips k3s-owned fields from the dry-run
+        # response before ArgoCD parses them, allowing ServerSideDiff to work.
+        - group: apps
+          kind: Deployment
+          managedFieldsManagers:
+            - k3s
+        - group: apps
+          kind: StatefulSet
+          managedFieldsManagers:
+            - k3s
+        - group: batch
+          kind: CronJob
+          managedFieldsManagers:
+            - k3s
+      syncPolicy:
+        automated:
+          selfHeal: true
+          prune: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+          # ⚠ 勿加 Force=true：它是 conflict 時 delete/recreate 的 destructive client-side
+          #   選項，若 app overlay 之後納入大型 CRD 會走破壞性路徑。ServerSideApply 已能
+          #   取得 field ownership（涵蓋原本想用 Force 解決的 kubectl drift），故毋須 Force。
+          #   對齊 appset-chepb-infrastructure.yaml 與 application-cert-manager.yaml（SSA 無 Force）。
+          - ServerSideDiff=true
+          - PruneLast=true
+          - ApplyOutOfSyncOnly=true
+        retry:
+          limit: 5
+          # sync 失敗進入 retry 時，重新解析 targetRevision（deploy/<env> tag）再重試，
+          # 不然會一直重試舊 commit。2026-10-14 staging 的壞映像 CrashLoop，
+          # 修復版 tag 已發布，但 sync 卡在舊 revision。注意它只管「失敗後的 retry」；
+          # backend 的 progressDeadlineSeconds 是 3600，壞版 rollout 要滿這段時間才會判失敗，
+          # 在那之前的 Running operation 仍須手動 `argocd app terminate-op`。
+          refresh: true
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m

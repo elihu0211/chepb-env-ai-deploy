@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# cert-manager controller 由 argocd/application-cert-manager.yaml 管理（兩站
+# 各自 apply，見 A05-TWCC-Production-Cutover「🔵 共用」表）。本目錄管 chepb
+# 自家用、staging-server 專屬的 ClusterIssuer（prod 對稱定義另有 letsencrypt-staging
+# 測試 issuer + chepb-tls Certificate，見 overlays/prod/cert-manager/）。
+resources:
+  - cluster-issuer.yaml

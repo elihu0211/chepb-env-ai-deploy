@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# golden eval（chepb.cli.run_golden_eval）的一次性 Job 範本，staging／prod 共用。
+# CronJob 在本 component 為 suspend、永不排程（prod 維持如此），只供 scripts/ops/run-golden-eval.sh 以
+# `kubectl create job --from=cronjob/chepb-run-golden-eval` 取 spec；staging 由 overlay 的 patch 啟用 nightly。
+#
+# Job 要跟 chepb-backend 用同一套設定跑，所以它的 env／envFrom／volumes／volumeMounts／pod
+# 標籤不在這裡寫，而是由引用本 component 的 overlay 以 replacements 從 chepb-backend 複製。
+# replacements 必須寫在 overlay：component 的轉換在 overlay 自己的 patches 之前執行，放在
+# 這裡會漏掉 overlay 對後端 env 的 patch（prod 的 Langfuse 端點、staging 的 Keycloak client）。
+# 兩區的 replacements 區塊相同；scripts/ci/check-golden-eval-derives-from-backend.py 驗證
+# render 結果確實與 chepb-backend 一致。
+resources:
+  - cronjob-run-golden-eval.yaml
+  - service-run-golden-eval.yaml
+  - servicemonitor-run-golden-eval.yaml
+  - golden-eval-overrides.yaml

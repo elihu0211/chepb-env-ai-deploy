@@ -1,0 +1,137 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: staging-valkey
+  namespace: chepb-staging
+spec:
+  replicas: 1
+  # Recreate：單副本 cache，RollingUpdate 會短暫讓兩個 pod 同時掛同一個 emptyDir
+  # (不共享 PVC，emptyDir per-pod，不衝突)；但為了語意清晰，Recreate 更正確。
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: staging-valkey
+  template:
+    metadata:
+      labels:
+        app: staging-valkey
+        environment: staging
+    spec:
+      # CIS 5.1.6 — 純 datastore，不需要 k8s API 存取
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      # staging 環境讓位 prod：由 staging overlay kustomization.yaml 的 patch 統一注入
+      # priorityClassName: chepb-staging（不硬編碼在這裡，讓 kustomize patch 管）
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: valkey
+        image: valkey/valkey:9.1.0@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        command:
+        - valkey-server
+        - --requirepass
+        - $(VALKEY_PASSWORD)
+        # ── 完全無持久化 ────────────────────────────────────────────────────
+        # staging 不持久化：重啟即清空可接受，AOF 曾損壞造成事故。
+        - --appendonly
+        - 'no'           # 關閉 AOF（事故根因）
+        - --save
+        - ''             # 關閉 RDB 定期存檔（空字串 = 清除所有 save 觸發條件）
+        - --maxmemory
+        - 128mb
+        # noeviction 同 prod：可淘汰的快取已搬去 chepb-valkey-cache（allkeys-lru，見
+        # ../valkey-cache/），這裡只剩不可淘汰的 state。維持 volatile-lru 的舊理由
+        # （「所有 key 都有 TTL」）從來就不成立——RAGFlow（db1）的佇列與系統 key 沒有
+        # TTL，2026-09 因此累計淘汰 28,254 個 key。maxmemory 從 200mb 降到 128mb：
+        # 實測用量僅 5.8MB，騰出的配額給新增的 valkey-cache 與兩份 exporter。
+        - --maxmemory-policy
+        - noeviction
+        ports:
+        - containerPort: 6379
+          protocol: TCP
+        env:
+        - name: VALKEY_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: staging-valkey-secret
+        - name: REDISCLI_AUTH
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: staging-valkey-secret
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sleep", "3"]
+        # 探針與不設 CPU limit 的理由同 prod infrastructure/base/datastores/
+        # statefulset-valkey.yaml 同一段註解（staging 這顆 limit 100m 時 18% 的 CFS 週期
+        # 被節流，slowlog 裡 AUTH 穩定約 90ms＝一整個被凍住的 CFS 週期）。
+        livenessProbe:
+          tcpSocket:
+            port: 6379
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        readinessProbe:
+          exec:
+            command: ["valkey-cli", "-e", "ping"]
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 25m
+            memory: 64Mi
+        volumeMounts:
+        - mountPath: /data
+          name: valkey-data
+      - name: redis-exporter
+        image: oliver006/redis_exporter:v1.79.0@sha256:67e175f144212fe5796b3134dae1f3db33782b57dc53f7c6f5d938f8f70d9754
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        env:
+        - name: REDIS_ADDR
+          value: redis://localhost:6379
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: staging-valkey-secret
+        ports:
+        - name: metrics
+          containerPort: 9121
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 10m
+            memory: 8Mi
+          limits:
+            memory: 64Mi
+      volumes:
+      # emptyDir：cache 不需要持久化，pod 重啟 session 重建（KC SSO 會重新 login）。
+      # 消除 PVC lifecycle 與 AOF/RDB 損壞的結構性風險。
+      - name: valkey-data
+        emptyDir:
+          sizeLimit: 1Gi

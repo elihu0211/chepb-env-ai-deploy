@@ -1,0 +1,56 @@
+# backend 以「重請求閘門飽和度」擴縮（KEDA），取代原本看 CPU 的 hpa-backend。
+#
+# 為什麼不能看 CPU：問答是在等 LLM 的串流，CPU 幾乎不動（prod 約 3m）。重請求閘門先排滿、請求逾時被拒，
+# CPU 不升高，HPA 永遠不會加 Pod——多人同時上線時第 N+1 題起排隊，且不會自己變好。2026-10-09 staging k6 實測：
+# 每 2 秒進 1 題 → 19% 被拒、閘門等待 p95 16.5 秒，同時後端 CPU 僅 0.13 核。
+#
+# 訊號：每 Pod 平均「在途重請求＋排隊中重請求」。兩個 gauge 早就存在（platform/metrics.py，livesum＝全 worker 加總）。
+# job="chepb-backend-active" 排除同樣輸出 chepb_heavy_requests_in_flight 的各個 controller。
+#
+# 閾值＝每 Pod 閘門容量 × 目標使用率，由實際設定推導，不手寫：
+#   容量 ＝ Dockerfile 的 granian --workers（2）× settings.heavy_request_max_concurrency（4）＝ 8
+#   目標使用率 0.5 → threshold "4"：一半滿就開始加，留給一題 20–40 秒的串流時間讓新 Pod 起來。
+# 三個數字任一個改了，threshold 要跟著改——tests/unit/platform/test_backend_autoscaling_threshold.py 會擋。
+#
+# 縮容慢：串流一題可達數十秒、優雅關閉最長 340 秒，縮容穩定窗 300 秒，避免來回抖動；
+# 擴容不設穩定窗（飽和代表使用者正在被拒），一次最多翻倍。
+# minReplicaCount 2 的理由同原 HPA（真實冗餘），replicas 基準值見 components/backend-ha。
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: backend
+spec:
+  scaleTargetRef:
+    name: chepb-backend
+  minReplicaCount: 2
+  maxReplicaCount: 6
+  pollingInterval: 15
+  cooldownPeriod: 300
+  # Prometheus 查詢連續失敗時固定在 3 個副本，不縮回 min（查詢故障不該放大成容量崩）。
+  fallback:
+    failureThreshold: 3
+    replicas: 3
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - type: Percent
+              value: 100
+              periodSeconds: 30
+        scaleDown:
+          stabilizationWindowSeconds: 300
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 60
+  triggers:
+    - type: prometheus
+      metricType: AverageValue
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        query: >-
+          (sum(chepb_heavy_requests_in_flight{job="chepb-backend-active"}) or vector(0))
+          + (sum(chepb_gate_waiting{job="chepb-backend-active",gate="heavy"}) or vector(0))
+        threshold: "4"

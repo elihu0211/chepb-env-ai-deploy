@@ -1,0 +1,14 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-audit-penalty-coverage
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: audit-penalty-coverage
+              env:
+                - name: ENVIRONMENT
+                  value: staging

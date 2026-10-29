@@ -1,0 +1,225 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-ragflow-datasync
+  labels:
+    app: chepb-ragflow
+    ragflow-role: datasync
+  annotations:
+    ignore-check.kube-linter.io/no-read-only-root-fs: "RAGFlow upstream image writes runtime state (conf, logs, tmp); readOnlyRootFilesystem is not feasible without upstream support"
+    ignore-check.kube-linter.io/run-as-non-root: "RAGFlow upstream image runs as root; non-root migration requires upstream changes"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chepb-ragflow
+      ragflow-role: datasync
+  template:
+    metadata:
+      # wait-for-postgres initContainer 的 readiness 探測用 nc -z chepb-postgres-rw
+      # 直連（純 TCP 可達性檢查，非實際查詢流量）。明確 opt-out
+      # check-postgres-pooler-bypass.py。
+      annotations:
+        chepb.dev/postgres-direct-access: "true"
+      labels:
+        app: chepb-ragflow
+        ragflow-role: datasync
+        embedding-access: "true"
+        postgres-access: "true"
+        valkey-access: "true"
+        seaweedfs-access: "true"
+        litellm-access: "true"
+        elasticsearch-access: "true"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        fsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z chepb-postgres-rw 5432; do
+                echo "waiting for postgres..."
+                sleep 3
+              done
+              echo "postgres ready"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+        # 資料庫前置條件（db-preconditions.sql，見其檔頭）：三個工作負載啟動時都會跑 RAGFlow 的
+        # migrate_db，所以每個 pod 啟動前都要成立，不是只在 ArgoCD 同步時跑一次（PreSync Job 做不到）。
+        # 映像、secret 與連線方式同 ragflow-web 的 sync-ragflow-token（CNPG 映像，與 backend 發版脫鉤）。
+        - name: ensure-db-preconditions
+          image: ghcr.io/cloudnative-pg/postgresql:18-bookworm@sha256:2a8ab71d3b3acddda5abeba2b97d84888fb0dfb1bc0eeb501ce3bade9b418c36
+          imagePullPolicy: IfNotPresent
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=10
+              psql --host=chepb-postgres-pooler-rw --port=5432 \
+                   --username="$POSTGRES_USER" --dbname=ragflow \
+                   --no-psqlrc --set=ON_ERROR_STOP=1 \
+                   --file=/sql/db-preconditions.sql
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            # readOnlyRootFilesystem 下 psql 需要一個可寫的 HOME。
+            - name: HOME
+              value: /tmp
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: username
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - mountPath: /tmp
+              name: db-preconditions-tmp
+            - mountPath: /sql
+              name: ragflow-db-preconditions
+              readOnly: true
+        - name: wait-for-elasticsearch
+          image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z chepb-elasticsearch 9200; do
+                echo "waiting for elasticsearch..."
+                sleep 5
+              done
+              echo "elasticsearch ready"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+      containers:
+        - name: ragflow
+          image: infiniflow/ragflow:v0.27.3@sha256:4ab74ec388e2d897419e01518a516e9386e5ff812587a1025e6f6a407b2ad067
+          imagePullPolicy: IfNotPresent
+          # datasync-only singleton（ragflow-parse-resilience-rootcure）。
+          # 與 task_executor 分離後，executor 才可 replicas≥2；此 Deployment 必須 replicas=1 + Recreate。
+          # --disable-taskexecutor：不跑 OCR／解析 consumer；--disable-webserver：不跑 HTTP。
+          args:
+            - --disable-webserver
+            - --disable-taskexecutor
+          securityContext:
+            allowPrivilegeEscalation: false
+            # datasync-only：不啟 nginx；drop ALL capabilities。
+            capabilities:
+              drop: [ALL]
+          envFrom:
+            - configMapRef:
+                name: ragflow-env
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: username
+            - name: POSTGRES_DBNAME
+              value: "ragflow"
+            - name: MINIO_USER
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-infra-secret
+                  key: S3_ACCESS_KEY
+            - name: MINIO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-infra-secret
+                  key: S3_SECRET_KEY
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: staging-valkey-secret
+                  key: VALKEY_PASSWORD
+          resources:
+            requests:
+              cpu: 100m
+              # datasync 輕量（歷史與 executor 同 pod 時 ~750KB RSS）；給 1Gi 保底 + 初始化餘裕。
+              # PriorityClass 用環境一般 class（overlay blanket），勿套 *-bulk。
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          # datasync 不聽 HTTP；以 sync_data 進程存活為準（entrypoint 啟 datasync 迴圈）。
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pgrep -f sync_data > /dev/null
+            failureThreshold: 18
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pgrep -f sync_data > /dev/null
+            periodSeconds: 60
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: ragflow-conf
+              mountPath: /ragflow/conf/service_conf.yaml.template
+              subPath: service_conf.yaml.template
+            - name: ragflow-qa-parser
+              mountPath: /ragflow/rag/app/qa.py
+              subPath: qa.py
+      volumes:
+        - name: ragflow-db-preconditions
+          configMap:
+            name: ragflow-db-preconditions
+        - name: db-preconditions-tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: ragflow-conf
+          configMap:
+            name: ragflow-service-conf
+            items:
+              - key: service_conf.yaml.template
+                path: service_conf.yaml.template
+        - name: ragflow-qa-parser
+          configMap:
+            name: ragflow-qa-parser
+            items:
+              - key: qa.py
+                path: qa.py

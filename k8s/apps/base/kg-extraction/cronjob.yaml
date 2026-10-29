@@ -1,0 +1,235 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-kg-extraction
+spec:
+  # KG 抽取：cites → concept → interpretation → penalty-span 四相順序執行。
+  # 各相各自有水位（cites_synced / concept_synced / kg_synced / penalty_span_watermark），
+  # idempotent，可隨時中斷恢復。
+  # circuit-open（provider 故障）→ exit 75（EXIT_UPSTREAM_UNAVAILABLE）→ 下方
+  # podFailurePolicy 判定 FailJob，**不重試**。
+  #
+  # 2026-09-06 訂正：此前是「exit 1 → k8s backoffLimit exponential backoff；第 6 次
+  # 等待 ~320s 超過 LiteLLM 300s cooldown，LLM 後端恢復後自動繼續」。那個推理只對
+  # cooldown 成立，而 cooldown 早在 extraction_circuit_breaker 內部就被 process 內的
+  # sleep 吸收（最多 *_max_cooldown_waits 次、單次上限約 310 秒）——能被 320 秒解決的
+  # 情況根本走不到 CLI 的退出碼判斷。真正走到那裡的是小時級的上游壞窗。
+  #
+  # 09-05 18:00 實測（staging 與 prod 同時中招，兩區 lastSuccessfulTime 都停在兩天前）：
+  # 上游對 structured output 持續回空，cites 的斷路器在開跑 60 秒內就 circuit_open，
+  # 整個四相容器被 k8s 重跑 11 次、全部落在同一個壞窗、全部失敗，最終仍以
+  # BackoffLimitExceeded 告終；重試沒救回任何東西，只把一次上游不可用放大成 11 次
+  # 全量重跑（同一批 126 筆 penalty-span 連續 11 輪全滅）。同一天有人得手動開一支
+  # cites-drain-loop Job 才排得掉積壓——那支用的是「零產出就指數退避到 10 分鐘上限、
+  # 在同一個 process 內等過壞窗」，正是 k8s backoffLimit 給不了的等待尺度。
+  #
+  # 未處理的項目由各相自己的水位在下次排程接續；失敗訊號照樣經 CronJobFailed 告警。
+  # 退出碼語意見 backend/src/chepb/cli/_exit_codes.py。
+  #
+  # 2026-08-20 新增時間預算斷路（--time-budget-seconds，見
+  # extraction_circuit_breaker.py 模組 docstring）：cites／concept 兩相各自在下方
+  # 設定的時間預算內優雅停止並 exit 0（非失敗，不觸發 backoffLimit 重試），未處理
+  # 條文由 watermark 機制下次排程自動接續。activeDeadlineSeconds 因此從「唯一的
+  # 執行時長保護、被觸發即代表整輪被外部硬砍」降級為單純的最終安全網（正常情況下
+  # 不該被碰到——四相各自的時間預算加總必須嚴格小於它，見下方 jobTemplate 的
+  # 預算配置與 2026-09-05 訂正）。這是刻意選擇不長期
+  # 調大 activeDeadlineSeconds 本身：全量回填這種一次性尖峰工作量交由時間預算
+  # 分批、跨數次排程自然收斂，而非靠拉長單次執行視窗硬吃。
+  #
+  # 2026-09-01 改每日（原 "0 18 * * 0" 每週日）：上面「未處理條文由下次排程自動接續」的
+  # 設計，在每週一次的節奏下等於最長要等 7 天。法規同步已於 2026-09-01 改成每天（見
+  # cronjob-sync-moenv-rules.yaml），抽取卻仍是每週，中間的落差就是 KG 對語料的滯後——
+  # 2026-09-01 正式區還原 40 部法規後，kg-audit 的 H1 backlog 1,037 條就是這個落差本身，
+  # 而它要到 6 天後的下一輪才會被消化。抽取是 watermark 驅動（只處理 backlog），沒有積壓時
+  # 一輪幾乎不花成本，因此提高頻率的代價很小，換到的是「同步完隔天 KG 就跟上」。
+  # 15:00 同步、18:00 抽取，保留 3 小時讓當日同步先落地。
+  schedule: "0 18 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  # Allow up to 1 hour of control-plane downtime before silently skipping a run.
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 10
+      # exit 75 = EXIT_UPSTREAM_UNAVAILABLE（上游小時級壞窗）→ 立刻判定 Job 失敗，
+      # 不消耗 backoffLimit。其餘非零退出碼維持原本的 backoffLimit 重試語意——那些
+      # 是「重試有機會成功」或「原因未知、需要讓重試把訊號逼出來」的失敗。
+      # podFailurePolicy 只支援 restartPolicy: Never（OnFailure 會被 API server 以
+      # `only "Never" is supported when podFailurePolicy is specified` 拒絕），
+      # 下方 restartPolicy 因此一併改掉。
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗：批次 class 是節點上最低的（見
+        # base/priorityclasses），被搶佔的機率本來就高，不能讓它吃掉 backoffLimit。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+        - action: FailJob
+          onExitCodes:
+            operator: In
+            values: [75]
+      # 第四相 penalty-span（函釋裁罰金額段落標註）掛在既有 CronJob 而非新開一支：
+      # 這支本來就是「多相順序、各相自有水位、可中斷恢復」的形狀，加一相可直接複用
+      # NetworkPolicy labels（litellm 與 PostgreSQL）、secret 組合與斷路器；
+      # 新開排程反而多一個跟本 job 搶 LiteLLM 產能的來源（同類事故：kg-extraction 與
+      # synonym-term-generation 同時觸發搶推論 gate）。時間預算 1h：全量回填約 678 篇
+      # （95% 區間 533–849，2026-08-26 對 staging n=400 實測），日常增量遠小於此；
+      # formatter 或 prompt 改版會讓全部 4517 篇一次進 backlog，靠時間預算跨數次排程
+      # 收斂，不拉長 activeDeadlineSeconds 硬吃。
+      # ── 四相時間預算配置（總和必須 < activeDeadlineSeconds）─────────────────
+      #   cites               7200s  (2h)
+      #   concept            14400s  (4h)
+      #   interpretation      3600s  (1h)
+      #   penalty-span        2700s  (45m)
+      #   ────────────────────────────
+      #   合計               27900s  (7h45m)，對 28800s 留 900s (15m) 餘裕
+      #
+      # 2026-09-05 訂正：此前是 7200 + 18000 + (interpretation 無預算) + 3600 = 28800，
+      # 恰好等於 activeDeadlineSeconds，餘裕 0 秒——而上方註解卻寫著「三相各自的時間
+      # 預算加總本就控制在其之內」。那句話在 2026-08-20 只有三相時是對的（2h + 5h = 7h
+      # < 8h，剩 1h 給無預算的 interpretation）；後來掛上第四相 penalty-span（1h）就把
+      # 那 1h 用光了，註解沒跟著改，於是「最終安全網」實際上被無界的 interpretation 相
+      # 架空：只要 cites 與 concept 雙雙用滿預算，interpretation 一慢就會撞
+      # activeDeadlineSeconds，而 activeDeadlineSeconds 涵蓋的是整個 Job（含
+      # backoffLimit 的每一次重試）而非單次嘗試，實際比帳面更緊。
+      #
+      # 修法是把每一相都納入預算並留下餘裕，不是調大 activeDeadlineSeconds——後者正是
+      # 上方註解明確拒絕的方向。interpretation 相的 --time-budget-seconds 為此新增
+      # （見 run_interpretation_kg_extraction.py 同日 docstring）。餘裕 900s 涵蓋四次
+      # python 行程啟動（含 transformers import，2026-09-03 正式區實測四相合計約 120s）、
+      # 收尾的 reconcile_interpretation_references，以及 pod 排程本身的開銷。
+      #
+      # 各相預算依據：
+      #   cites          2h    2026-08-20 起未變。
+      #   concept        4h    2026-08-20 staging 全量回填實測 concurrency=5 下約 37 條/
+      #                        分鐘，20,918 條全量約需 9.4h——遠超單次排程視窗，正是分批
+      #                        收斂設計要處理的情境；日常增量 backlog 遠小於此數，由 5h
+      #                        調為 4h30m 對增量無實質影響（全量回填多分攤約 0.2 個夜晚）。
+      #                        2026-10-20 再讓 30m 給 interpretation（同理，只多分攤）。
+      #   interpretation 1h    無 LLM，但逐則重抓詳細頁。抽取器版本一變全部 4519 則重進
+      #                        backlog：2026-10-18 staging 30m 只做完 3550 則（約 2 則/秒），
+      #                        剩 969 則 interprets_status 留空到下一輪。1h 讓全量一夜收完。
+      #   penalty-span   45m   全量回填約 678 篇（95% 區間 533–849，2026-08-26 staging
+      #                        n=400 實測），由 1h 調為 45m 等於全量多分攤一個夜晚；日常
+      #                        增量（每輪數十篇）遠低於此。
+      activeDeadlineSeconds: 28800
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-kg-extraction
+            litellm-access: "true"
+            embedding-access: "true"
+            postgres-access: "true"
+            internet-egress: "true"
+            kg-extraction: "true"
+            valkey-cache-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          # Never（不是 OnFailure）：podFailurePolicy 的硬性前提。副作用是每次失敗
+          # 各自留下一個 Pod 而非在同一個 Pod 內重啟容器，失敗現場因此查得到——
+          # 09-05 那次全部 11 輪都擠在同一個 Pod 裡，只能靠 Loki 回溯。
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: kg-extraction
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - sh
+            - -c
+            - |
+              # 各相退出碼要分開累計：75（上游壞窗）與 1（其他失敗）語意不同，
+              # 直接 `|| failed=1` 會把 75 壓成 1，podFailurePolicy 就永遠比對不到。
+              # 兩者並存時回 1——「重試有機會成功」的失敗優先，不要因為同一輪剛好
+              # also 撞到壞窗就放棄整個 Job 的重試機會。
+              failed=0
+              upstream=0
+              phase() {
+                "$@" && return 0
+                rc=$?
+                if [ "$rc" -eq 75 ]; then upstream=1; else failed=1; fi
+                return 0
+              }
+              phase python -m chepb.cli.run_cites_extraction --batch-size 10 --time-budget-seconds 7200
+              phase python -m chepb.cli.run_concept_extraction --batch-size 10 --time-budget-seconds 14400
+              phase python -m chepb.cli.run_interpretation_kg_extraction --batch-size 50 --concurrency 5 --time-budget-seconds 3600
+              phase python -m chepb.cli.run_interpretation_penalty_span --batch-size 20 --concurrency 5 --time-budget-seconds 2700
+              if [ "$failed" -eq 1 ]; then exit 1; fi
+              if [ "$upstream" -eq 1 ]; then exit 75; fi
+              exit 0
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            - secretRef:
+                name: chepb-app-secret
+            # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
+            - secretRef:
+                name: litellm-api-key-secret
+            resources:
+              requests:
+                cpu: "200m"
+                memory: "512Mi"
+              limits:
+                cpu: "500m"
+                memory: "1Gi"
+            volumeMounts:
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /etc/chepb/rag-config.yaml
+              name: rag-config
+              subPath: rag-config.yaml
+              readOnly: true
+          volumes:
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+                - key: law_category_mapping.yaml
+                  path: law_category_mapping.yaml
+          - name: tmp
+            emptyDir:
+              sizeLimit: 100Mi
+          - name: rag-config
+            configMap:
+              name: chepb-rag-config
+              items:
+              - key: rag-config.yaml
+                path: rag-config.yaml

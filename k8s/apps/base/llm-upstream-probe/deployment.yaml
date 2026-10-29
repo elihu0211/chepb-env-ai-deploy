@@ -1,0 +1,88 @@
+# 上游 LLM（api.ithu.tw）可達性的主動探針。
+#
+# 2026-10-22 事故（12:42–14:57 UTC+8）：prod 對外 IP 的封包被上游靜默丟棄約兩小時，
+# 所有走 LLM 的諮詢都降級，卻沒有任何告警——prod 流量太小，所有「比率／速率＋最小樣本數」
+# 規則都等不到樣本；LiteLLM 自己的 health check（max_tokens=16）也一直是綠的。
+# 這支探針不依賴使用者流量：每分鐘從叢集內、與 litellm-proxy 相同的出口（單節點，同一個
+# NAT 出口 IP）打一次上游，`LLMUpstreamUnreachable` 看 probe_success。
+#
+# 為什麼用 blackbox-exporter（Deployment）而不是 CronJob 吐 metric：CronJob 的指標壽命只有
+# 一個 Pod，Prometheus 掃不到；要 pushgateway 或自刻 exporter 都是多一個要維護的元件。
+# blackbox-exporter 是 Prometheus 官方探針，單一 Go binary，無狀態。
+#
+# 出口 NetworkPolicy 與 litellm-proxy 是分開的（allow-llm-upstream-probe-egress）：只開 443
+# 往公網，與 allow-litellm-egress 同一套 RFC1918／CGNAT carve-out；不給這個 pod 任何內部服務。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-upstream-probe
+  labels:
+    app: llm-upstream-probe
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: llm-upstream-probe
+  template:
+    metadata:
+      labels:
+        app: llm-upstream-probe
+    spec:
+      serviceAccountName: llm-upstream-probe
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: blackbox-exporter
+          image: docker.io/prom/blackbox-exporter:v0.29.1@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config.file=/etc/blackbox/blackbox.yml
+          ports:
+            - name: http
+              containerPort: 9115
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # 正式區單節點 CPU requests 接近滿載，request 壓到最小（同 chepb-basemap）。
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/blackbox
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            failureThreshold: 20
+            periodSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+      volumes:
+        - name: config
+          configMap:
+            name: llm-upstream-probe-config

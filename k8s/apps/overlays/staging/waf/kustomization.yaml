@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# WAF：Apache + ModSecurity v2 + OWASP CRS（僅 staging），DetectionOnly 起手。
+# 詳見 security/README.md〈WAF（ModSecurity + Apache + OWASP CRS，僅 staging）〉。
+# REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf：CRS 規則排除（configure-time，非 runtime 例外）
+# ——掛載至官方 owasp/modsecurity-crs 映像文件記載的 exclusion 掛載點
+# `/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`
+# （見 deployment.yaml volumeMounts，該路徑由官方文件明確保留給使用者掛載）。
+#
+# 排除對象：/api/v1/citizen-qa/agui（LLM 公民問答，backend/src/chepb/contexts/
+# citizen_portal/presentation/api/v1/qa_router.py 已確認實際掛載路徑就是
+# /api/v1/citizen-qa/agui）——自由格式自然語言輸入，942xxx(SQLi)/941xxx(XSS) 的
+# libinjection 偵測對多語言／中文文字與常見詞（如「alter」）已知高誤判率（CRS
+# 官方 false-positive tuning 文件記載的典型場景）。
+#
+# 保留 930xxx(LFI)／931xxx(RFI)／932xxx(RCE)／933xxx(PHP injection)／
+# 934xxx(Node.js injection)——這幾組命中條件是具體 shell metacharacter／路徑
+# 跳脫／`<?php` 標籤，正常對話文字不會誤觸，仍是有意義的威脅訊號。
+#
+# Keycloak 路徑不需要對應的排除規則：`chepb-staging-keycloak` 這份 HTTPRoute
+# 根本不經過 WAF（只有 /api 指向 chepb-waf，見 ../gateway/httproute-api.yaml
+# 與 security/README.md 的涵蓋範圍表）。日後若把 Keycloak 也納進來，這裡才需要
+# 觀察 DetectionOnly log 命中哪幾條 rule ID，用 SecRuleRemoveById 精準拔掉。
+#
+# id 選 10001：CRS 官方 ID Reservations 文件（coreruleset.org「About Rules」）
+# 明載 1-99999 保留給「local, internal use」（本規則屬此類，比照官方範例的
+# 1000/1010 選號風格）；9000000-9999999 官方保留給 CRS 專案自己發布的
+# exclusion package/plugin，不適合我方站台專屬規則佔用這個區段。
+#
+# 名稱帶內容 hash，理由見 ../../../base/backend/kustomization.yaml 開頭。
+configMapGenerator:
+  - name: chepb-waf-modsecurity-tuning
+    files:
+      - REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+resources:
+  - deployment.yaml
+  - service.yaml

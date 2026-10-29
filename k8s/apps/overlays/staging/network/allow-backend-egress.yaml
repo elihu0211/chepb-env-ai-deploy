@@ -1,0 +1,92 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-egress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-backend
+  policyTypes:
+    - Egress
+  egress:
+    # Intra-namespace: postgres, keycloak, valkey (6379), seaweedfs (8333)
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: chepb-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    # chepb-embedding: tenant-local inference (intra-namespace) — retrieval-hybrid-rerank.
+    # Serves BOTH /embed (bge-m3) and /rerank (bge-reranker-base) on the same
+    # host:port, so this one selector covers embedding + rerank traffic. Replaces the shared-ai
+    # TEI embedding dependency below.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-embedding
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - podSelector:
+            matchLabels:
+              app: staging-valkey
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app: staging-seaweedfs
+      ports:
+        - protocol: TCP
+          port: 8333
+    # litellm-proxy（同 ns，chepb 自有 LLM gateway）— litellm 路由至 iThu gpt-oss-120b
+    - to:
+        - podSelector:
+            matchLabels:
+              app: litellm-proxy
+      ports:
+        - protocol: TCP
+          port: 4000
+    # chepb-gotenberg: LibreOffice conversion service — Office → PDF preview
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-gotenberg
+      ports:
+        - protocol: TCP
+          port: 3000
+    # chepb-ragflow: RAGFlow server API (:80) — retrieval + knowledge upload
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-ragflow
+      ports:
+        - protocol: TCP
+          port: 80
+    # Internet egress (LLM endpoints, external OIDC, registry) with RFC1918
+    # carve-out to prevent lateral movement to other K8s namespaces.
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              - "10.0.0.0/8"
+              - "172.16.0.0/12"
+              - "192.168.0.0/16"
+              - "169.254.0.0/16"
+              - "100.64.0.0/10"
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80

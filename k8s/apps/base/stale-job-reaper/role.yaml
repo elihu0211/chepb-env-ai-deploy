@@ -1,0 +1,33 @@
+# 最小權限：限定在部署所在的 namespace（此 Role 由 apps/base 隨 overlay 展開，
+# namespace 由各 overlay 的 kustomization 頂層 `namespace:` 注入，不寫死）。
+#
+# jobs：reaper 的主業，清手動一次性 Job（cascade 刪除連帶清 Pod，靠
+# ownerReference GC，不需要 pods 的 delete 權限）。
+#
+# configmaps list/delete：第二段回收手工建立、失去 owner 之後永久滯留並被 ArgoCD
+# 算成孤兒的 ConfigMap（判準見 cronjob.yaml 的 2026-09-08 段落）。只要 list 不要
+# get，判準全部由一次 list 的內容決定。刻意不給 secrets 的任何權限——實際發生的
+# 洩漏全是 ConfigMap，多一支 secrets delete 的爆炸半徑不划算。
+#
+# pods/cronjobs/deployments/statefulsets/daemonsets 的 list：組出「還活著的東西
+# 引用到哪些 ConfigMap」這個保留集合。只讀，沒有任何寫入權限。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stale-job-reaper
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["list"]

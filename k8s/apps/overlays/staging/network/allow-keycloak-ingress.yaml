@@ -1,0 +1,43 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-ingress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-keycloak
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-gateway
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - nginx-gateway
+                  - cluster-gateway-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - podSelector:
+            matchLabels:
+              app: chepb-backend
+      ports:
+        - protocol: TCP
+          port: 8080
+    # 8080 + 9000: keycloak-config-cli 需同時訪問 management API (health) 與主服務 (import)
+    - from:
+        - podSelector:
+            matchLabels:
+              app: chepb-keycloak-config-cli
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 9000

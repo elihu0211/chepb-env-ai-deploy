@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chepb
+  labels:
+    kubernetes.io/metadata.name: chepb
+    gateway-access: cluster-gateway
+    # Pod Security Admission (K8s v1.25 GA)
+    # Reference: https://kubernetes.io/docs/concepts/security/pod-security-admission/
+    # Phase 2 (2026-04-23): audit + warn = restricted（非阻斷觀察期）
+    # Phase 5 (計畫): enforce = baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.34
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.34
+spec:
+  finalizers:
+  - kubernetes

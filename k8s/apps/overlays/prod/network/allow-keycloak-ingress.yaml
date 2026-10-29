@@ -1,0 +1,57 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-ingress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-keycloak
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-gateway
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - nginx-gateway
+                  - cluster-gateway-nginx
+      ports:
+        - protocol: TCP
+          port: 8180
+    - from:
+        - podSelector:
+            matchLabels:
+              app: chepb-backend
+      ports:
+        - protocol: TCP
+          port: 8180
+    # config-cli Job: 8180 (realm import) + 9000 (health check)
+    - from:
+        - podSelector:
+            matchLabels:
+              app: chepb-keycloak-config-cli
+      ports:
+        - protocol: TCP
+          port: 8180
+        - protocol: TCP
+          port: 9000
+    # kube-system 的 internal-access-proxy（內網直連，見
+    # infra/k8s/argocd-clusters/twcc/internal-access-proxy/）。只在內網
+    # hostPort 曝露，跟能 SSH 進主機的人本來就能 kubectl port-forward 到的
+    # 範圍相同，不是重開 2026-08-03 收回的公開 Gateway 路由。
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app: internal-access-proxy
+      ports:
+        - protocol: TCP
+          port: 8180

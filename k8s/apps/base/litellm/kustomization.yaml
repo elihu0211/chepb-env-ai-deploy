@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# chepb-owned LLM gateway（litellm-proxy）。chepb workload → litellm-proxy:4000（同 ns）
+# → gpt-oss-120b（iThu，外部 HTTPS）。
+#
+# store_model_in_db 啟用後，primary/backup 兩個角色的實際供應商設定（model/api_base/
+# api_key/能力標記）改由系統設定頁面透過 backend → LiteLLM Admin API 秒級更新，存在
+# 獨立的 litellm Postgres database，不再靠改這份 config.yaml + rolling restart 生效。
+#
+# 全新環境（DB 全空）不再靠 git 種子 Job 預先建立 5 個角色群組——2026-07-06 實測證實
+# 那個做法（job-seed-litellm-models.yaml，已刪除）靠 os.environ/VAR 佔位字串塞 api_key，
+# 但 LiteLLM 的 Admin API（POST /model/new，DB-backed model 路徑）不會展開這種佔位字串
+# （只有 config.yaml 載入路徑才會），導致 staging 整批 401。改由 admin 直接在「系統設定」
+# 頁面填入 primary/backup 表單並儲存——backend（llm_provider_service.update_provider）
+# 判斷群組不存在就自動走 POST /model/new（帶明文金鑰，不是佔位字串）建立，同一份表單
+# 完成初次設定與後續變更，不需要另外的 bootstrap 步驟。
+#
+# configMapGenerator：內容 hash 自動加進 ConfigMap 名稱 suffix，Deployment volume ref 由
+# kustomize 自動更新為 litellm-config-<hash>。這份 config.yaml 現在只剩 router／健康檢查／
+# telemetry 等結構性靜態設定，改動時仍會觸發 rolling restart（ConfigMap 名稱改變 → pod
+# template hash 改變 → Deployment 視為更新）。不需要 Reloader 等額外 operator。
+#
+# litellm-ipv4：sitecustomize.py（強制 getaddrinfo=AF_INET）。獨立 ConfigMap，不要
+# 塞進 litellm-config——那個 volume 掛在 /etc/litellm，LiteLLM 只該在那裡看到
+# config.yaml。hash suffix 同樣由 kustomize 回寫 Deployment 的 volume 名稱。
+configMapGenerator:
+  - name: litellm-config
+    files:
+      - config.yaml=litellm-config.yaml
+  - name: litellm-ipv4
+    files:
+      - sitecustomize.py
+
+resources:
+  - deployment.yaml
+  - service.yaml
+  - servicemonitor.yaml

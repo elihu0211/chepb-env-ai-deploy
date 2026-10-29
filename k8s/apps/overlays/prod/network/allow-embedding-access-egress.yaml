@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-embedding-access-egress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      embedding-access: "true"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-embedding
+      ports:
+        - protocol: TCP
+          port: 8000

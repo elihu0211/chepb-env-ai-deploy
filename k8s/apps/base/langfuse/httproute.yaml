@@ -1,0 +1,41 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: langfuse-staging
+  namespace: langfuse
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+      namespace: nginx-gateway
+      sectionName: langfuse-staging-websecure
+  hostnames:
+    - llm-obs.chepb-staging.envkm.thu.edu.tw
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            add:
+              - name: X-Frame-Options
+                value: DENY
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - name: Referrer-Policy
+                value: strict-origin-when-cross-origin
+      backendRefs:
+        - name: langfuse-web
+          group: ""
+          kind: Service
+          weight: 1
+          port: 3000
+# NOTE: no HTTP→HTTPS redirect HTTPRoute — a per-hostname port-80 listener
+# would conflict with cert-manager's acme-http01 wildcard listener during
+# HTTP-01 challenge issuance.  Port 80 traffic falls through to acme-http01;
+# operators use the HTTPS URL directly.

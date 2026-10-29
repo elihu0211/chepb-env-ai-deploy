@@ -1,0 +1,39 @@
+# Apache 反向代理目標：同命名空間的 chepb-backend pod，port 8000（明文 HTTP，
+# TLS 已在 cluster-gateway 終止，見 ../waf/deployment.yaml 的 BACKEND）。
+# pod label 取自 chepb-backend-active Service 的 selector（`app: chepb-backend`，
+# 見 apps/base/backend/service-active.yaml），與 allow-backend-ingress.yaml 新增
+# 的 chepb-waf 來源規則對稱。
+#
+# ＋ DNS：egress 到 kube-system 的 53（同本目錄既有 allow-dns.yaml 的獨立
+# per-pod-selector 慣例，這裡在 chepb-waf 自己的 egress policy 內重複宣告，
+# 因為 allow-dns.yaml 的 podSelector 是 `{}`（全 namespace），理論上已涵蓋
+# chepb-waf——這裡仍額外寫一次是為了讓這份檔案本身完整可讀，不必跳去
+# allow-dns.yaml 才看得懂 Apache 的完整 egress 允許清單）。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-waf-egress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-waf
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-backend
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

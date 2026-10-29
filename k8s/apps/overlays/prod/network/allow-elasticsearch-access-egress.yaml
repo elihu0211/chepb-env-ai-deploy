@@ -1,0 +1,29 @@
+# 改動這個檔或任何 capability label 授權時，必須拆成兩支 MR（expand / contract）：
+#   1. expand   —— 加上 label 與新政策，**保留**原本那條授權。
+#   2. contract —— 等 rollout 完成、所有 pod 都帶著 label 之後，才刪掉舊授權。
+# 理由是生效時間不對等：NetworkPolicy 一被套用就立刻對執行中的 pod 生效，但 pod
+# template 的 label 要等 rollout 產生新 pod 才會出現。兩件事寫在同一支 MR，中間就有
+# 一段「舊授權沒了、新 label 還沒到」的空窗，那段時間流量被靜默丟棄，只表現成逾時。
+# k8s 官方明定 NetworkPolicy 是相加的，同一 pod 適用多條政策時允許範圍取聯集，順序不
+# 影響結果——所以共存期間新舊兩條同時存在完全安全，這正是兩階段可行的依據。
+# 前科：2026-09-09 commit 3955073b0 把兩階段壓成一次，RAGFlow 在空窗內連不到
+# Elasticsearch，gunicorn 卡死、liveness 把所有副本輪流殺掉、測試區整站不可用。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-elasticsearch-access-egress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      elasticsearch-access: "true"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-elasticsearch
+      ports:
+        - protocol: TCP
+          port: 9200

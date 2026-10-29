@@ -1,0 +1,156 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-synonym-term-generation
+spec:
+  # synonym-term-generation-pipeline（2026-08-14）：自動 SynonymTerm/SYNONYM_OF 生成
+  # 後盾，讀 Concept 圖與行政函釋。
+  #
+  # 每週一次 →（每日一次）→ 每小時一次（2026-08-28 同日兩次調整，理由累積如下）。
+  # 這個排程要跟 CLI 的軟性時間預算（settings.synonym_time_budget_s）合起來看，
+  # 兩者是同一個機制的兩半：
+  #
+  #   單輪跑到 backlog 清空為止（見 synonym_term_generation.generate_synonym_terms）。
+  #   跑不完就在批次邊界優雅停止，水位（synonym_gen_status／synonym_src_status）已寫，
+  #   下一個整點自動再起一輪從斷點續跑。backlog 清空後每輪幾秒內結束。
+  #
+  # 1. 單輪失敗不能等下一次排程。TWCC prod 的 2026-08-24 該輪整輪失敗——litellm 的 key
+  #    驗證要查它自己的 Postgres，那個 DB 當時還在復原（"the database system is not
+  #    yet accepting connections / Consistent recovery state has not been yet reached"），
+  #    litellm 把 DB 不可用回成 401，於是 backend 這側看到的是 AuthenticationError。
+  #    _llm_retry 的 3 次嘗試（約 3 秒）與 job backoffLimit=3（橫跨 07:00～07:21）
+  #    都落在這個分鐘級事件的視窗內，全部落空。這類「基礎設施剛好在排程時刻沒就緒」
+  #    是分鐘到小時級的暫時狀況，下一輪就會過——不需要把 LLM 層退避拉長硬扛（那會撞
+  #    activeDeadlineSeconds，也治不了 DB 掛超過半小時的情形）。每週一次的代價是整整
+  #    等一週，每小時一次則是等一小時。
+  # 2. backlog 前進太慢。2026-08-28 staging 實測：Concept 29,047 個，有 SynonymTerm
+  #    覆蓋的只有 811 個（2.8%），另有 4,522 則函釋待抽。期間使用者用實務用語查不到
+  #    條文的缺口一直開著（例：稽查最常用的「露天燃燒」四字在全部法規語料出現 0 次，
+  #    得靠同義詞展開才連得上空污法「從事燃燒…粒狀污染物」）。
+  #    函釋軌的同義詞寫在 reg.skos_synonym_terms。測試區與正式區各寫自己的資料庫，
+  #    兩區都要讓這支 job 跑完 backlog。
+  # 3. 為什麼不是「單次 job 跑到底」：第一輪要跑數小時，押在單一 pod 上等於把整輪成敗
+  #    綁在「這個 pod 這幾小時不能出事」——被驅逐、節點重開、activeDeadlineSeconds
+  #    誤估都會讓進度停在那裡等到下一次排程。拆成每小時一輪之後，單次 job 的上限不再
+  #    是整體進度的瓶頸。
+  #
+  # concurrencyPolicy: Forbid（下方）是這個排程能成立的前提：前一輪還在跑時，這個整點
+  # 直接跳過，不會疊加成多個 pod 同時打同一個 LLM 與 chepb-embedding。
+  #
+  # kg-extraction（週日 18:00 UTC 起、最長 8h）與 chepb-kg-audit（週一 06:00 UTC）期間
+  # 會與本工作重疊——原本挑 07:00 UTC 就是為了避開它們，改成每小時後無法再靠時刻避讓。
+  # embedding 推論 gate 的既有背壓處理（probe_embed_batch_saturated + 退避）會自動讓路，
+  # 重疊只是變慢，不影響正確性；水位機制讓「被拖慢的那一輪」照樣在斷點續跑。
+  schedule: "0 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # backoffLimit: 0——重試由「下一個整點」負責，不由 Job 自己負責。
+      # backoffLimit > 0 時失敗會在同一個 Job 內立刻再起一個 pod，而新 pod 會重新拿到
+      # 一整份 settings.synonym_time_budget_s（55 分鐘）軟預算，activeDeadlineSeconds
+      # 卻是 **Job 層級的累計**——兩者相加必然撞穿 3900s。2026-08-28 staging 實測即是
+      # 如此：第一個 pod 用滿 55 分鐘軟預算正常結束（但因 RAGFlow 全文下載逾時而
+      # infra_failed → exit 1），第二個 pod 接著起、跑到第 10 分鐘撞 activeDeadlineSeconds
+      # 被 SIGKILL，整個 Job 標 Failed，concurrencyPolicy: Forbid 再讓下一個整點跳過，
+      # 排程節奏退化成「跑 65 分鐘被砍 → 空一輪 → 再被砍」。
+      # 這支有完整水位續傳（synonym_gen_status／synonym_src_status），重試對它沒有
+      # 額外價值：等下一個整點跟立刻重試拿到的是同一件事，只差 60 分鐘，而上面第 1 點
+      # 當初把週排程改成每小時，本來就是為了讓「等下一輪」的代價從一週降到一小時。
+      backoffLimit: 0
+      # 單輪只掃 batch_size(預設200) 個候選 Concept，LLM 呼叫本身已有 item 級重試
+      # （llm_retry_with_backoff，3 次指數退避）；2026-08-23 起 embedding 呼叫也有
+      # 自己的退避重試（_embed_with_retry，對 saturated/unreachable 最長約 150s，見
+      # synonym_term_generation.py），這裡的上限只防連線層級的整體卡死。
+      # 3900（65 分鐘）＞ settings.synonym_time_budget_s（55 分鐘軟預算）＞ 排程間隔（60 分鐘）
+      # 的關係是刻意的：軟預算讓 CLI 在批次邊界自己停（水位已寫、下一個整點續跑），硬上限
+      # 只兜底真正卡死的情形，而軟預算小於排程間隔確保上一輪一定先結束、下一輪才起
+      # （concurrencyPolicy: Forbid 是第二道保險，不是唯一一道）。
+      # 原本 1800（30 分鐘）是「一輪只跑一批 200 個」時代的值。
+      activeDeadlineSeconds: 3900
+      template:
+        metadata:
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-synonym-term-generation
+            litellm-access: "true"
+            embedding-access: "true"
+            postgres-access: "true"
+            # 候選、水位、同義詞都在 PostgreSQL。這支排程不連 RAGFlow 或 Valkey。
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: synonym-term-generation
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - python
+            - -m
+            - chepb.cli.generate_synonym_terms
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            - secretRef:
+                name: chepb-app-secret
+            # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
+            - secretRef:
+                name: litellm-api-key-secret
+            # 2026-08-15 staging 首次手動觸發實測：512Mi limit 4 次嘗試全數 OOMKilled（kube-
+            # state-metrics 確認），backoffLimit 打滿直接 Failed。原本比照 chepb-kg-audit
+            # 起步（256Mi/512Mi）判斷錯誤——kg-audit 只做輕量查詢，這支跟 kg-extraction
+            # 一樣載入完整 LLM/embedding client stack（langchain_core/langchain_openai/httpx），
+            # 基底記憶體開銷更接近 kg-extraction（512Mi/1Gi），不是資料量小就代表記憶體需求小。
+            #
+            # 2026-08-24 prod 首次真正跑到全流程實測：1Gi limit 仍 OOMKilled（exit 137，
+            # kubectl describe 確認 lastState.terminated.reason=OOMKilled）。此前這支從未
+            # 在 prod 真正跑超過幾秒——_drop_foreign_pref_labels 缺 Concept.prefLabel_zh
+            # supporting index 導致每次一啟動就先逾時
+            # 提前掛掉，從未真正進到後面的批次生成/embedding gating 階段，1Gi 是否夠用
+            # 從未被 prod 實際資料量驗證過（staging 當初測的候選量遠小於 prod）。索引補上
+            # 後（synonym_term_generation.py 該函式的呼叫點）才第一次讓 prod 跑到後段，
+            # 也才第一次暴露這個容量不足。先倍增到 1Gi/2Gi 觀察，不足再依 golden 週跑實測調整。
+            resources:
+              requests:
+                cpu: "200m"
+                memory: "1Gi"
+              limits:
+                cpu: "500m"
+                memory: "2Gi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 50Mi

@@ -1,0 +1,214 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chepb-keycloak
+  annotations:
+    ignore-check.kube-linter.io/no-read-only-root-fs: "Keycloak init container (theme-init) copies files to an emptyDir mount; readOnlyRootFilesystem cannot be set on this third-party init container"
+spec:
+  serviceName: chepb-keycloak-headless
+  replicas: 1
+  revisionHistoryLimit: 3
+  podManagementPolicy: OrderedReady
+  # NOTE: do NOT add rollingUpdate.maxUnavailable here. It is the alpha
+  # MaxUnavailableStatefulSet feature, NOT enabled on this k3s cluster, so the
+  # API server silently strips the field on apply — leaving ArgoCD permanently
+  # OutOfSync while never taking effect. A crash-looping single-replica
+  # StatefulSet that blocks its own rollout is recovered with
+  # `kubectl rollout restart statefulset/chepb-keycloak`, not this field.
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app: chepb-keycloak
+  template:
+    metadata:
+      # Keycloak 自己的獨立 keycloak 資料庫，KC_DB_URL/初始化 initContainer 皆直連
+      # chepb-postgres-rw，未納入這次 pooler 遷移範圍（低流量管理服務）。明確 opt-out
+      # check-postgres-pooler-bypass.py。
+      annotations:
+        chepb.dev/postgres-direct-access: "true"
+      labels:
+        app: chepb-keycloak
+        postgres-access: "true"
+        seaweedfs-access: "true"
+    spec:
+      serviceAccountName: chepb-keycloak
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      - name: theme-init
+        image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        command:
+        - sh
+        - -c
+        - |
+          set -eu
+          mkdir -p /theme/login/messages /theme/login/resources/css /theme/login/resources/js
+          # 依副檔名複製，新增主題檔只需要列進 components/keycloak-theme/kustomization.yaml
+          # （check-keycloak-theme-sync.py 驗它與 files/ 目錄一致），不必再同步第二份清單。
+          cp /cm-theme/*.ftl /cm-theme/theme.properties /theme/login/
+          cp /cm-theme/messages_*.properties /theme/login/messages/
+          cp /cm-theme/*.css /theme/login/resources/css/
+          cp /cm-theme/*.js /theme/login/resources/js/
+          # themeVersion 是資源網址的快取戳記（template.ftl 的 ?v=）。Keycloak 對主題資源的 max-age 是
+          # 30 天（--spi-theme-static-max-age），戳記不換使用者就會拿到舊 CSS 配新版面。
+          # 由實際供應的 css／js 內容推導：內容不變網址不變、改了就換，不靠人記得遞增。
+          V=$(cat /theme/login/resources/css/*.css /theme/login/resources/js/*.js | sha256sum | cut -c1-12)
+          printf '\nthemeVersion=%s\n' "$V" >> /theme/login/theme.properties
+        resources:
+          limits:
+            cpu: 100m
+            memory: 64Mi
+          requests:
+            cpu: 50m
+            memory: 32Mi
+        volumeMounts:
+        - mountPath: /cm-theme
+          name: chepb-theme-cm
+          readOnly: true
+        - mountPath: /theme
+          name: chepb-theme
+      containers:
+      - name: keycloak
+        # Custom image: KC + keycloak-events baked in（版本見 Dockerfile） via kc.sh build.
+        # Source: infra/k8s/apps/base/keycloak/Dockerfile (build-kc CI job).
+        # Digest pin: update after each build-kc CI push (read from job log or
+        # `kubectl get pod -n chepb -l app=chepb-keycloak -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'`).
+        image: kc
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        args:
+        - start
+        - --optimized
+        - --http-enabled=true
+        - --proxy-headers=xforwarded
+        - --health-enabled=true
+        - --metrics-enabled=true
+        - --cache=local
+        - --spi-theme-cache-themes=true
+        - --spi-theme-static-max-age=2592000
+        ports:
+        - containerPort: 8180
+          protocol: TCP
+        - containerPort: 9000
+          protocol: TCP
+        env:
+        - name: KC_DB
+          value: postgres
+        - name: KC_DB_URL
+          value: jdbc:postgresql://chepb-postgres-rw.chepb.svc.cluster.local:5432/keycloak
+        - name: KC_DB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              key: KC_DB_USERNAME
+              name: chepb-infra-secret
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: KC_DB_PASSWORD
+              name: chepb-infra-secret
+        # Postgres keycloak role 的 rolconnlimit 是 10（見 pg_roles）；Keycloak
+        # 自己的 db-pool-max-size 官方預設 100，遠超這個上限，登入尖峰時 Agroal
+        # 會嘗試撐大連線池被 Postgres 拒絕（2026-07-16 稽核）。留 2 條給 admin/psql。
+        - name: KC_DB_POOL_MAX_SIZE
+          value: '8'
+        - name: KC_HTTP_PORT
+          value: '8180'
+        - name: KC_BOOTSTRAP_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              key: KC_ADMIN
+              name: chepb-infra-secret
+        - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: KC_ADMIN_PASSWORD
+              name: chepb-infra-secret
+        - name: KC_PROXY_HEADERS
+          value: xforwarded
+        - name: KC_HOSTNAME_STRICT
+          value: "false"
+        - name: TZ
+          value: Asia/Taipei
+        - name: KC_TOKEN_ISSUER_VALIDATION_LEEWAY
+          value: '5'
+        - name: KC_TOKEN_EXP_LEEWAY
+          value: '5'
+        - name: KC_TOKEN_NOT_BEFORE_LEEWAY
+          value: '5'
+        - name: KC_PROXY_TRUSTED_ADDRESSES
+          value: '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
+        startupProbe:
+          httpGet:
+            path: /health/started
+            port: 9000
+          failureThreshold: 30
+          periodSeconds: 5
+          timeoutSeconds: 2
+        livenessProbe:
+          httpGet:
+            path: /health/live
+            port: 9000
+          periodSeconds: 15
+          failureThreshold: 5
+          timeoutSeconds: 1
+        readinessProbe:
+          httpGet:
+            path: /health/ready
+            port: 9000
+          periodSeconds: 10
+          failureThreshold: 10
+          timeoutSeconds: 1
+        resources:
+          limits:
+            cpu: 500m
+            memory: 1Gi
+          requests:
+            cpu: 200m
+            memory: 512Mi
+        volumeMounts:
+        - mountPath: /opt/keycloak/data
+          name: kc-data
+        - mountPath: /tmp
+          name: kc-tmp
+        - mountPath: /opt/keycloak/data/import
+          name: kc-import
+          readOnly: true
+        - mountPath: /opt/keycloak/themes/chepb-theme
+          name: chepb-theme
+          readOnly: true
+      volumes:
+      - name: kc-import
+        configMap:
+          name: chepb-keycloak-import
+      - name: kc-data
+        emptyDir:
+          sizeLimit: 512Mi
+      - name: kc-tmp
+        emptyDir:
+          sizeLimit: 256Mi
+      - name: chepb-theme-cm
+        configMap:
+          name: chepb-keycloak-theme
+      - name: chepb-theme
+        emptyDir:
+          sizeLimit: 50Mi

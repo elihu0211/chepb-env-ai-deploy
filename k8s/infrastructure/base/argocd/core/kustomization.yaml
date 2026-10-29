@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment-argocd-applicationset-controller.yaml
+  - deployment-argocd-notifications-controller.yaml
+  - deployment-argocd-redis.yaml
+  - deployment-argocd-repo-server.yaml
+  - deployment-argocd-server.yaml
+  - statefulset-argocd-application-controller.yaml
+  - serviceaccount-argocd-application-controller.yaml
+  - serviceaccount-argocd-applicationset-controller.yaml
+  - serviceaccount-argocd-notifications-controller.yaml
+  - serviceaccount-argocd-redis.yaml
+  - serviceaccount-argocd-repo-server.yaml
+  - serviceaccount-argocd-server.yaml

@@ -1,0 +1,23 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-classify-concept-facets
+spec:
+  # staging 亦自動排程：兩區的概念集合是各自獨立長出來的（2026-09-08 實測正式區有
+  # 「噴砂」「修車作業」而無「露天燃燒垃圾」「燃燒管制標準」，測試區相反），分面必須
+  # 兩區各標各的，不能在一區算完複製過去。
+  #
+  # 而諮詢診斷慣常在 staging 對真實資料進行：staging 若不標分面，之後開啟「擴展只走
+  # 指稱類分面」的消費端時，兩區行為會不同，診斷結論會被導向錯誤方向。
+  #
+  # schedule 不 override，直接繼承 base（單一真相來源，永不與 prod 分歧）。
+  suspend: false
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: classify-concept-facets
+              env:
+                - name: ENVIRONMENT
+                  value: staging

@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# NetworkPolicies owned by chepb-infrastructure-prod.
+#
+# Rules that overlap with chepb-apps-prod (apps/overlays/prod/network/) have been
+# removed here to avoid ArgoCD tracking-id conflicts. The apps overlay holds the
+# canonical, up-to-date versions of those rules.
+#
+# Remaining here: infrastructure-specific rules that apps overlay does not define.
+resources:
+  # allow-kg-extraction-egress: kept here intentionally — chepb-apps-prod does NOT
+  # define it (removed from apps overlay to avoid SharedResourceWarning; see
+  # apps/overlays/prod/network/kustomization.yaml). Sole owner of this rule in prod.
+  - allow-kg-extraction-egress.yaml
+  # allow-cronjob-egress + allow-sync-moj-laws-internet-egress removed 2026-06-01:
+  # fully redundant with chepb-apps-prod's allow-jobs-egress (account-lifecycle /
+  # sync-moj-laws / sync-moenv, incl. internet egress) and
+  # allow-timeout-refresh-egress. They predated those apps-layer policies (36d/26d
+  # vs 17d/3d) and were never cleaned up. Staging has no infra-base network layer
+  # yet runs fine — proving the apps overlay already grants a superset. Removal
+  # enforces this file's own rule: "Remaining here: rules apps overlay does not define."

@@ -1,0 +1,111 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-sync-moenv-rules
+spec:
+  # 獨立排程，不再用 && 串在 chepb-sync-moj-laws 裡執行（原本任一筆 sync_moj_laws 錯誤
+  # 就會讓 sync_moenv_rules 整週被短路跳過，且監控無法區分是哪一支失敗）。
+  # 2026-08-31 錯峰調優：移離清晨 05:00~07:00，避免與晨間尖峰重疊引發 NodeCPUPressure。
+  #
+  # 每日：官網目錄變動比週排程密。正文寫進 PostgreSQL，不再做文件庫存在性對帳。
+  # 15:00 UTC 而非 14:00：與週五 14:00 的全國法規同步錯開一小時。
+  schedule: "0 15 * * *"           # 每日 15:00 UTC（台北 23:00），錯開 sync-moj-laws（週五 14:00）
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。對齊 kg-extraction。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 2h ceiling：同函釋同步，官網爬蟲加上 PostgreSQL 寫入。
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-sync-moenv-rules
+            embedding-access: "true"
+            postgres-access: "true"
+            litellm-access: "true"
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sync-moenv-rules
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.sync_moenv_rules"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            # 跟 chepb-backend 一致引用同一個 regulations flags ConfigMap：sync 與 API 讀到的
+            # REGULATIONS_* 設定才不會分岔（env 只掛在 Deployment 時，CronJob pod 會靜默吃 config.py 預設值）。
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            resources:
+              # 無本地模型載入：官網爬蟲，正文寫進 PostgreSQL。
+              # 2026-08-28 staging 實測：全量重抓 875 部（_EXTRACTOR_VERSION 7→10 觸發）在
+              # 512Mi 上限下連續 OOMKilled 兩次（07:53:15、07:55:04，節點 kernel memcg 記錄
+              # anon-rss 505MiB + file-rss 239MiB），耗盡 backoffLimit 導致整個 Job 失敗——與
+              # sync-moenv-interpretations 2026-08-06 的事故同一款（見該檔案 resources 註解）。
+              # 當時只調了那一支，這支的註解寫著「同 sync-moenv-interpretations」卻沒跟著調值。
+              # 數值對齊該姊妹 job，不另立一套。
+              requests:
+                cpu: "100m"
+                memory: "512Mi"
+              limits:
+                cpu: "500m"
+                memory: "1536Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 100Mi
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+              - key: law_category_mapping.yaml
+                path: law_category_mapping.yaml

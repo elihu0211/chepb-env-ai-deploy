@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-ragflow-worker-headless
+  labels:
+    app: chepb-ragflow
+    ragflow-role: worker
+spec:
+  # StatefulSet API 要求的 governing service（見 statefulset.yaml 的 serviceName 說明）
+  # ——task_executor 跑 --disable-webserver，不監聽任何埠，沒有人會真的連進來；這裡純粹
+  # 滿足 StatefulSet 需要一個 headless Service 才能建立 pod DNS 身分的 API 要求，不是
+  # 給任何 caller 使用的服務入口。port 只是形式上的必填欄位，不對應任何真實 listener。
+  clusterIP: None
+  selector:
+    app: chepb-ragflow
+    ragflow-role: worker
+  ports:
+    - name: placeholder
+      port: 80
+      targetPort: 80
+      protocol: TCP

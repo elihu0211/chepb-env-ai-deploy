@@ -1,0 +1,296 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: chepb-postgres
+  namespace: chepb
+spec:
+  instances: 1
+  priorityClassName: chepb-prod
+  # 2026-09-22 PG 18rc1 → 18.6（staging 先驗證，本次同步 base／prod，MR !2289）。
+  # 舊式 `18-bookworm` tag 上游已停產、至今仍指向 18rc1（上游 README：舊式 tag
+  # 「aren't being generated anymore」），Renovate 追 tag 字串永遠看不到新版，改釘
+  # 新式 tag＋digest：`18.6-system-bookworm` 的 digest 與不可變的
+  # `18.6-202609210816-system-bookworm` 相同（skopeo 核對，staging 已用同一 digest
+  # 跑過並驗證 WAL 歸檔正常）。
+  # 選 system 變體：backup.barmanObjectStore（CNPG 內建 barman）需要映像內的
+  # barman-cloud 執行檔，standard／minimal 不含，換過去 WAL 歸檔就斷。system 已被
+  # 上游標為棄用、隨內建 barman 一起退場：CNPG 1.30.0（2026-06-29）已移除內建
+  # barman，目前 operator 1.29.x 的 EOL 是 2026-09-29——升 operator 前必須先遷到
+  # Barman Cloud plugin，屆時本映像一併改 standard。
+  # https://cloudnative-pg.io/docs/devel/supported_releases
+  # rc1／18.0／18.6 catversion 同為 202506291，換映像重啟即可，不需 pg_upgrade；
+  # 18.1–18.6 release notes 要求的手動步驟（ltree／btree_gist reindex、pgcrypto、
+  # 非內建 logical decoding plugin）本庫皆未使用（staging 已查證 GIN reltuples 正常）。
+  # 勿改 minimal-bookworm：minimal 不含 en_US.utf8 locale，現有 DB 啟動即 FATAL。
+  #
+  # 2026-09-30 加入 PostGIS（陳情地點解析與空間比對）：映像由 postgresql 換成同組織的
+  # postgis 映像。它以 postgresql:18.6-system-bookworm 為底再多裝 postgresql-18-postgis-3
+  # 3.6.4 與 pgrouting；pgvector、pgaudit、pg-failover-slots 與 barman-cloud 皆保留
+  # （映像歷史核對，PG_VERSION／EXTENSIONS 建置參數與 system 變體相同），所以上面 system
+  # 變體的選擇理由原封不動成立。PG 仍是 18.6，換映像重啟即可，不需 pg_upgrade。
+  # 浮動 tag `18.6-3.6.4-system-bookworm` 的 digest 與不可變的
+  # `18.6-3.6.4-202609281652-system-bookworm` 相同。
+  # ⚠ 這個映像是 9/28 重建的，比 9/21 的 postgresql 映像新一批：barman-cloud 由 3.19.1
+  # 變成 3.20.0（其餘建置參數不變）。這是本次換映像唯一會動到 WAL 歸檔工具的地方，
+  # staging 上線後先確認歸檔正常（Cluster ContinuousArchiving 條件與 archive 成功計數），
+  # 再 promote 到 prod。
+  # 換映像只讓 .so 可用，DB 內要有 PostGIS 還需要 database-app.yaml 的 extensions 宣告
+  # （CNPG operator 以 superuser 執行 CREATE EXTENSION，app 角色沒有這個權限）。
+  # PostGIS 升版不是換映像就完成：DB 內已安裝的 extension 版本不會自動跟上，
+  # 要另跑 ALTER EXTENSION postgis UPDATE（可用 Database.spec.extensions[].version 管理）。
+  # https://github.com/cloudnative-pg/postgis-containers
+  imageName: ghcr.io/cloudnative-pg/postgis:18.6-3.6.4-system-bookworm@sha256:229c3a4991ccb3ce1322a2f9f552feb2f58624df8dba2eed50a33dc0c597a3af
+
+  affinity:
+    podAntiAffinityType: preferred
+
+  enablePDB: true
+  enableSuperuserAccess: false
+  failoverDelay: 0
+  logLevel: info
+  maxSyncReplicas: 0
+  minSyncReplicas: 0
+  postgresGID: 26
+  postgresUID: 26
+  primaryUpdateMethod: restart
+  primaryUpdateStrategy: unsupervised
+  smartShutdownTimeout: 180
+  startDelay: 3600
+  stopDelay: 1800
+  switchoverDelay: 3600
+
+  postgresql:
+    # pgvector 重新導入（裁罰案例相似度語意訊號）。上一輪導入已整套撤除，真正原因是
+    # vector_score 在 call chain 從未被接上（caller 一律傳 {}），不是語意檢索本身被
+    # 評估後證實沒有價值——見 commit 03d8261dc。這次重新導入時，佈線正確性靠
+    # PenaltyCaseRow.semantic_score: float | None（非 0.0 default）+ ScoringWeights
+    # 總和不變量斷言，防止同一種「死代碼跑數月不被發現」重演，不是重複同一個錯誤。
+    # 2026-09-22：system（與 standard）變體本身就帶 PGDG 的 postgresql-18-pgvector
+    # （digest SBOM 為 0.8.6，與先前掛的 extension image 同版）。CNPG 把 extension
+    # image 的路徑「附加」在 $system／$libdir 之後，映像內建那份會先被找到——繼續
+    # 掛 extension image 只會是被遮蔽、改了也不生效的死設定，故移除，pgvector 只
+    # 剩映像內建這一個來源（staging 已驗證查詢與 idx_scan 正常）。
+    # https://cloudnative-pg.io/docs/devel/imagevolume_extensions
+    # （這裡是 base，直接改值就整條刪除，不像 staging 的 patch 是用 null 表示「移除
+    # 這個 key」——若寫成 `extensions: null`，key 仍會存在於渲染結果、值為 null，
+    # CNPG CRD schema 要求 array 或整個 key 不存在，null 會被 kubeconform／
+    # apply --dry-run=server 拒絕。）
+    parameters:
+      archive_mode: "on"
+      archive_timeout: 5min
+      checkpoint_completion_target: "0.9"
+      dynamic_shared_memory_type: posix
+      # 2026-10-21：1536MB→8GB。資源改為動態配置（見下方 resources），不再有 2Gi
+      # 上限；頁快取可長到庫總量（約 4GB）以上，規劃器依此評估索引掃描對循序掃描的
+      # 成本。此值只是規劃器提示、不配置記憶體。
+      effective_cache_size: 8GB
+      effective_io_concurrency: "200"
+      full_page_writes: "on"
+      # 2026-07-21 連線洩漏根治：0（停用）代表殭屍交易永遠不會被資料庫端強制回收。
+      # client 端在交易中途放棄（逾時、請求被取消、行程被殺）而沒送 COMMIT/ROLLBACK 時，
+      # Postgres 端那個 session 會停在 idle in transaction，永久佔住一條真實連線——
+      # transaction pooling 也救不了，交易沒結束 PgBouncer 就不能把連線收回。一次 DAST
+      # 掃描的併發洪峰（2026-07-21 觀測到單一來源兩小時內近萬次請求）足以連續製造多個
+      # 這種 session，蠶食 connectionLimit 到真實使用者的 consult SSE 拿不到連線。
+      # 30s 是不論 client／pooler 哪一層出包都保證回收的防線；刻意比 app 角色的
+      # statement_timeout（15s，見 backend/alembic/env.py）寬鬆，不誤殺合法的多語句交易。
+      # 副作用：交易開著時去等外部呼叫超過 30s 的程式會被切斷——那是程式該修的形狀
+      # （見 backend/src/chepb/platform/session_guard.py），不是調大這個值的理由。
+      idle_in_transaction_session_timeout: 30s
+      # 2026-10-14：關閉 JIT。本 instance 是 OLTP／檢索負載，短查詢偶爾被估成本超過
+      # jit_above_cost 而啟動 LLVM 編譯，編譯耗時反而大於查詢本身。放在 server 端是因為
+      # asyncpg 的 jit startup 參數會被 PgBouncer 拒收（backend 起不來）；app 角色另有
+      # ALTER ROLE 預設值（backend/alembic/env.py）當第二層。jit 為 reload 即生效，不重啟。
+      jit: "off"
+      log_destination: csvlog
+      log_directory: /controller/log
+      log_filename: postgres
+      log_rotation_age: "0"
+      log_rotation_size: "0"
+      log_truncate_on_rotation: "false"
+      logging_collector: "on"
+      maintenance_work_mem: 256MB
+      # 320 = app role connectionLimit(220，見下方 managed.roles 註解) + keycloak(10)
+      # + ragflow(50) + litellm(20) = 300，留 20 給 CNPG 自身監控連線與人工 psql 操作
+      # （2026-07-15 連接池稽核；原 200 未涵蓋 app role 實際 worst-case，見同區塊註解）。
+      # max_connections 屬 postmaster-context 參數，CNPG 套用時會滾動重啟本 instance
+      # （單機無 replica，重啟期間會有短暫連線中斷）。
+      max_connections: "320"
+      max_parallel_workers: "32"
+      max_replication_slots: "32"
+      max_worker_processes: "32"
+      random_page_cost: "1.1"
+      # 維持 512MB：CNPG admission webhook 要求 spec.resources.requests.memory 不低於
+      # shared_buffers（2026-10-21 設 2GB 配 512Mi request 被拒，Argo 同步失敗、資料庫沒動）。
+      # 既然 request 刻意不預留，shared_buffers 就不能比 request 大；熱資料由沒有上限的
+      # 作業系統頁快取吸收，不靠 shared_buffers。
+      shared_buffers: 512MB
+      shared_memory_type: mmap
+      shared_preload_libraries: ""
+      ssl_max_protocol_version: TLSv1.3
+      ssl_min_protocol_version: TLSv1.3
+      wal_buffers: 16MB
+      wal_keep_size: 512MB
+      wal_level: logical
+      wal_log_hints: "on"
+      wal_receiver_timeout: 5s
+      wal_sender_timeout: 5s
+      work_mem: 16MB
+      # ── 可觀測性（2026-09-22，staging 先驗證）：原本全關，看不到是哪條查詢在吃
+      # temp／做全表掃描 ──
+      # 設任一 pg_stat_statements.* 參數，CNPG 就自動加進 shared_preload_libraries
+      # 並在所有可連線資料庫 CREATE EXTENSION（上面 shared_preload_libraries: ""
+      # 屬 operator 固定參數，使用者值被忽略，不會蓋掉這個自動加入）。
+      # https://cloudnative-pg.io/docs/devel/postgresql_conf
+      # max 10000：同一 instance 有 app／ragflow／keycloak／litellm 四個應用的語句；
+      # track top：只記 client 送進來的頂層語句，正好對應「哪個呼叫方」。
+      pg_stat_statements.max: "10000"
+      pg_stat_statements.track: top
+      # pg_test_timing staging 實測 12ns／loop（tsc），遠低於官方 100ns 門檻，計時
+      # 開銷可忽略。https://www.postgresql.org/docs/18/pgtesttiming.html
+      track_io_timing: "on"
+      # 10MB 以上的暫存檔才記；prod 暫存檔量極少（staging 才有 ragflow 那批），
+      # 不會洗版。
+      log_temp_files: 10MB
+      # 1s：backend app 角色 statement_timeout 15s，1s 以上已屬異常慢。
+      log_min_duration_statement: 1s
+    syncReplicaElectionConstraint:
+      enabled: false
+
+  probes:
+    liveness:
+      isolationCheck:
+        connectionTimeout: 1000
+        enabled: true
+        requestTimeout: 1000
+
+  replicationSlots:
+    highAvailability:
+      enabled: true
+      slotPrefix: _cnpg_
+    synchronizeReplicas:
+      enabled: true
+    updateInterval: 30
+
+  bootstrap:
+    initdb:
+      database: app
+      encoding: UTF8
+      localeCType: C
+      localeCollate: C
+      owner: app
+
+  superuserSecret:
+    name: cnpg-superuser-secret
+
+  managed:
+    roles:
+      # connectionLimit=220（2026-07-15 連接池稽核，原 100 被當時三個獨立連線池的
+      # worst-case 加總超出 80%）：backend 對本 role 開兩個各自獨立的連線池——
+      # 主 SQLAlchemy engine（platform/db/engine.py，pool_size=10+max_overflow=10=20/pod）
+      # + LangGraph checkpointer（shared/infrastructure/postgres/checkpointer.py，
+      # checkpoint_pool_max_size=15/pod）= 35/pod。HPA chepb-backend maxReplicas=4 → 140。
+      # （2026-09-05：audit session background 自建的第三個 engine（10/pod）已移除，
+      # worst-case 從 180 降為 140。220 不跟著調小——留給並行 CronJob（沿用主 engine，
+      # 一次疊加最壞 +20）與人工 psql 操作的餘裕，調小只會把餘裕吃掉、沒有收益。）
+      - name: app
+        ensure: present
+        login: true
+        inherit: true
+        connectionLimit: 220
+        passwordSecret:
+          name: chepb-postgres-app
+      # ⚠ cnpg-keycloak-secret is a CNPG provisioning secret only — it creates/owns this DB
+      # role. Keycloak's own pod does NOT read it; KC_DB_USERNAME/KC_DB_PASSWORD come from
+      # chepb-infra-secret (see apps/base/keycloak/statefulset.yaml). Unlike the app/ragflow/
+      # litellm roles below (where the app reads the same CNPG-provisioning secret directly),
+      # keycloak is the one exception with two separately-sealed secrets — rotate both if the
+      # DB password ever changes.
+      - name: keycloak
+        ensure: present
+        login: true
+        inherit: true
+        connectionLimit: 10
+        passwordSecret:
+          name: cnpg-keycloak-secret
+      # RAGFlow metadata DB owner（法規檢索平台）。database 由獨立 Database CRD
+      # （database-ragflow.yaml）建立——CNPG 宣告式 database 是 kind: Database，
+      # 非 cluster.spec.managed.databases（後者非合法欄位，會讓整個 Cluster 被拒）。
+      - name: ragflow
+        ensure: present
+        login: true
+        inherit: true
+        connectionLimit: 50
+        passwordSecret:
+          name: cnpg-ragflow-secret
+      # LiteLLM store_model_in_db owner（系統設定頁面自助管理 primary/backup 供應商）。
+      # database 由獨立 Database CRD（database-litellm.yaml）建立，同 ragflow 慣例。
+      # 2026-09-22：20→25（staging 先行同步）。litellm 經 chepb-postgres Service 走
+      # PgBouncer（transaction pooling），同一 (db, user) 的伺服器端連線最多可開到
+      # pooler-rw.yaml 的 default_pool_size(20)＋reserve_pool_size(5)=25，角色上限
+      # 20 會讓第 21 條被 Postgres 以 too many connections for role 拒絕。Pooler CRD
+      # 沒有 per-database pool_size，max_user_connections 又是全域值（會連 app 一起
+      # 壓到 20），所以對齊點放在角色上限。keycloak／ragflow 直連 -rw，不受此上限。
+      - name: litellm
+        ensure: present
+        login: true
+        inherit: true
+        connectionLimit: 25
+        passwordSecret:
+          name: cnpg-litellm-secret
+
+  storage:
+    size: 20Gi
+    storageClass: chepb-ssd
+    resizeInUseVolumes: true
+
+  # 2026-10-21 正式區資源改為動態配置、不預留：只保留名義 request，不設 CPU limit，
+  # 記憶體 limit 只當失控上限。
+  # 為何不再用 2CPU／2Gi 的 Guaranteed（2026-09-22 的設定）：實測 cgroup
+  # memory.events max 累計 24,604 次、頁快取反覆被回收再讀回（workingset_refault_file
+  # 7480 萬頁）、CPU 被節流累計約 1.9 小時，而節點 14.8 核只用 7%、59GB 用 55%——
+  # 資料庫是被自己的上限勒住，不是機器不夠。庫約 4GB、penalty_cases 就佔 2.6GB，
+  # 熱資料遠超 2Gi 頁快取。
+  # · CPU：不設 limit。CPU 可壓縮，limit 只會造成 CFS 節流（namespace 的 LimitRange
+  #   也刻意不注入 CPU limit，見 base/namespace/limitrange.yaml）；request 取名義值，
+  #   配額與排程不再為它鎖住 2 核。
+  # · 記憶體：request 取名義值，不預留；limit 必須明寫——LimitRange 會對沒有 limit 的
+  #   容器注入 512Mi，留空等於把資料庫壓回 512Mi。32Gi 約為節點可用的一半、遠高於
+  #   觀測工作集（3.15GiB），頁快取可隨負載自然長大，只在 work_mem×連線數失控時才
+  #   會觸頂。
+  # ⚠ 取捨：脫離 Guaranteed 後成為 Burstable，request 又極小，節點記憶體吃緊時
+  #   OOM 分數與驅逐順序都排在 Guaranteed 之前（CNPG 官方建議 Guaranteed；
+  #   https://cloudnative-pg.io/docs/devel/resource_management）。這是使用者明確
+  #   選擇「完全動態、不保留」的代價。
+  # staging 在自己的 patch 另有 resources，不受此影響。
+  resources:
+    limits:
+      memory: 32Gi
+    requests:
+      cpu: 100m
+      memory: 512Mi
+
+  monitoring:
+    enablePodMonitor: true
+    disableDefaultQueries: false
+    customQueriesConfigMap:
+      - name: cnpg-default-monitoring
+        key: queries
+
+  backup:
+    barmanObjectStore:
+      destinationPath: s3://chepb-pg-backups/
+      endpointURL: http://chepb-seaweedfs.chepb.svc.cluster.local:8333
+      s3Credentials:
+        accessKeyId:
+          name: cnpg-s3-secret
+          key: ACCESS_KEY_ID
+        secretAccessKey:
+          name: cnpg-s3-secret
+          key: SECRET_ACCESS_KEY
+      wal:
+        compression: gzip
+      data:
+        compression: gzip
+    retentionPolicy: "7d"
+    target: prefer-standby

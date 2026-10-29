@@ -1,0 +1,78 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# ragflow-env 是 envFrom 注入（非 volume mount），ConfigMap 內容改變不會讓已在跑的
+# pod 熱重讀（kubelet 只同步 volume 掛載的 ConfigMap，不會重啟 process）。
+# 用 configMapGenerator：內容 hash 自動加進名稱 suffix，ragflow-web/worker 兩個
+# Deployment 的 envFrom 參照由 kustomize 自動更新為 ragflow-env-<hash>，名稱一變
+# → pod template hash 變 → 觸發真正的 rollout。同 litellm-config 慣例，不需要
+# Reloader 等額外 operator。
+# ragflow-service-conf、ragflow-qa-parser 同樣帶 hash：kubelet 雖會同步 volume 內容，但
+# entrypoint 只在開機時渲染 service_conf.yaml、qa.py 只在 process 啟動時 import，檔案換了
+# 行程也不會重讀，必須 rollout 才生效。
+#
+# service_conf.yaml.template：鏡像官方 conf/service_conf.yaml.template（v0.25.6）結構，僅做必要差異：
+#   1. mysql 區塊移除、postgres 區塊啟用（官方預留的 DB 切換；另設 DB_TYPE=postgres env）
+#   2. 外接 host 預設改為 chepb 既有服務（PG alias / SeaweedFS S3 / ES / Valkey / chepb-embedding）
+# embedding 直連 chepb-embedding（與 backend /embed、/rerank 同慣例），不經 litellm：litellm 對
+# embedding 無路由/failover 價值（單一 provider、dummy key），只多一跳並把「LLM chat 閘道」與
+# 「向量 embedding」兩個正交關注點綁死。litellm 回歸純 LLM(chat) 閘道；RAGFlow chat 仍走 litellm。
+# 注意：既有 tenant 的 embedding endpoint 持久化在 RAGFlow 自有 PostgreSQL（tenant_llm），此預設
+# 僅影響「新建 tenant」；切換既有 tenant 須改 tenant_llm.api_base（或 RAGFlow UI 模型 base_url）。
+# 用 RAGFlow 原生 ${VAR:-default} 語法，由 image entrypoint.sh 渲染成 service_conf.yaml。
+# 升版時：對官方新 template diff，重做「移除 mysql + 啟用 postgres + host 預設」同一處即可。
+# 機密（POSTGRES_PASSWORD / MINIO_* / REDIS_PASSWORD）由 Deployment env 從 Secret 注入。
+configMapGenerator:
+  - name: ragflow-service-conf
+    options:
+      labels:
+        app: chepb-ragflow
+    files:
+      - service_conf.yaml.template
+  - name: ragflow-qa-parser
+    files:
+      - qa.py
+  # 三個工作負載的 initContainer ensure-db-preconditions 執行的 SQL（見檔頭）。
+  - name: ragflow-db-preconditions
+    files:
+      - db-preconditions.sql
+  - name: ragflow-env
+    literals:
+      # RAGFlow 直接從 env 讀（非 service_conf）：DB 種類與 doc engine 選擇。
+      # RAGFlow settings.py 讀的是 DB_TYPE（os.getenv("DB_TYPE","mysql")），非 DATABASE_TYPE。
+      - DB_TYPE=postgres
+      - DOC_ENGINE=elasticsearch
+      # 單檔上傳上限（bytes）。RAGFlow Flask app 預設 128MiB，未設則 >128MiB 上傳被
+      # 413 擋掉。提高為 512MiB，與前端 UPLOAD.MAX_SIZE_MB、後端 _MAX_UPLOAD_MB、
+      # NGF ClientSettingsPolicy maxSize 四處同步。
+      - MAX_CONTENT_LENGTH=536870912
+      # 公開自助註冊關閉（資安稽核 #5）：RAGFlow common/settings.py 預設
+      # REGISTER_ENABLED=1（未設此 env 即啟用），/users（POST）對外開放時任何網路
+      # 使用者可免邀請建立帳號、消耗共用 ES/Postgres/embedding/LLM 資源。chepb
+      # backend 走 API key（不經此註冊流程），無多使用者自助註冊需求。
+      #
+      # ⚠️ 全新環境／DR 重建（空 DB，尚無任何帳號）：需暫時改回 1，commit → MR →
+      # merge，等 ArgoCD 同步（此 configMapGenerator 上線後 ConfigMap 名稱會自動
+      # 隨內容改變，rollout 自動觸發，不需再手動 kubectl rollout restart）。走一次
+      # UI 註冊建立第一個帳號後，另開 commit 改回 0。見 handbook D02。
+      - REGISTER_ENABLED=0
+      # v1.0（Go 重寫）的註冊開關是 ENABLE_REGISTER（預設開），REGISTER_ENABLED 在 v1.0.0-rc2
+      # 無作用（實測 REGISTER_ENABLED=0 時 POST /api/v1/users 仍建立使用者）。兩個並存：
+      # 現行 v0.2x 讀 REGISTER_ENABLED、不讀 ENABLE_REGISTER；日後升 v1.0 時由 ENABLE_REGISTER
+      # 接手，不致變成開放註冊。DR 重建需暫時開註冊時，兩個變數要一起改回（1／true）。
+      - ENABLE_REGISTER=false
+      # entrypoint.sh 把啟動 bin/ragflow_server 的迴圈（web 的 --admin/--api、worker 的 --ingestor）
+      # 包在 `[[ "${API_PROXY_SCHEME}" == hybrid/python/go ]]` 判斷式裡（v0.26.4 起）；未設時所有分支
+      # 都不成立，entrypoint 印完 "Starting nginx..." 就 exit 0，9380 從未監聽、CrashLoopBackOff。
+      # python：v0.27.3 映像沒有 Go 執行檔，hybrid 模式下 Go server／ingestor 會每秒 exit 127 重啟
+      # （./entrypoint.sh: bin/ragflow_server: No such file or directory），pod 卻仍是 Ready。
+      # chepb 不使用 Go 埠（9383／9384），上游 docker/.env 的預設也是 python。
+      - API_PROXY_SCHEME=python
+      # 背景任務執行超時上限（秒）。預設 3600 放寬至 7200 秒（2小時），確保 500MB+ / 上千頁巨型 PDF 
+      # 的背景切塊解析在極致佇列下不被 Task Executor 誤判定呆滯而強行終止。
+      - TASK_EXEC_TIMEOUT=7200
+      # 官方針對 Postgres/MySQL lock timeout (update_progress failed) 的根治做法
+      # 設定 MACOS=1 可繞過底層 DB advisory lock，避免死鎖
+      - MACOS=1
+resources:
+  - service.yaml
+  - elasticsearch/

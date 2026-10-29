@@ -1,0 +1,103 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 長駐工作負載讀的 ConfigMap 一律由 configMapGenerator 產生並保留內容 hash 後綴（不設
+# disableNameSuffixHash）。名稱隨內容改變，kustomize 會把引用端一併改名，於是：
+#   - 設定變更與 pod template 變更落在同一次 rollout，一次 sync 只滾一次；名稱固定時
+#     Reloader 對每個變動的 ConfigMap 各 patch 一次（2026-09-15 prod 一次 sync 動 4 份，
+#     同一秒產生 4 個 revision）
+#   - 舊 ReplicaSet 繼續讀舊名稱的 ConfigMap，滾動期間新舊 pod 各自讀到與自己相符的設定
+# 新建的 ConfigMap 不會觸發 Reloader（reload-on-create 預設關閉），兩者不會重複 rollout。
+# 同一慣例見 ../ragflow（ragflow-env）與 ../litellm（litellm-config）。
+configMapGenerator:
+  # configmap-regulations-seed：改用 configMapGenerator + files:，避免 kustomize go-yaml
+  # 在序列化 literal block 時吃掉 "source_article: 中文值" 冒號後的空格，導致 YAML parse error。
+  - name: chepb-regulations-seed
+    options:
+      annotations:
+        argocd.argoproj.io/sync-wave: "-2"
+    files:
+      - severity_amount_tiers.yaml=severity-amount-tiers-seed.yaml
+  # 以下三份是後端設定的唯一來源：本機開發與測試直接讀同一個檔案（見 chepb.config.Settings），
+  # 叢集內由這裡產生 ConfigMap 掛載到 /app/config/。
+  - name: chepb-law-category-mapping
+    files:
+      - law_category_mapping.yaml=law-category-mapping.yaml
+  - name: chepb-rbac-roles
+    options:
+      labels:
+        app: chepb-backend
+      annotations:
+        chepb.envkm.thu.edu.tw/source-of-truth: "infra/k8s/apps/base/backend/rbac-roles.yaml"
+        chepb.envkm.thu.edu.tw/managed-by: "openspec:backend-rbac-yaml-configmap"
+    files:
+      - roles.yaml=rbac-roles.yaml
+  - name: chepb-scoring-weights
+    options:
+      labels:
+        app: chepb-backend
+      annotations:
+        chepb.envkm.thu.edu.tw/source-of-truth: "infra/k8s/apps/base/backend/scoring-weights.yaml"
+        chepb.envkm.thu.edu.tw/managed-by: "openspec:regulations-scoring-weights-k8s-native-config"
+    files:
+      - scoring_weights.yaml=scoring-weights.yaml
+  - name: chepb-auth-config
+    envs:
+      - auth-config.env
+  - name: chepb-llm-config
+    envs:
+      - llm-config.env
+  - name: chepb-embedding-config
+    envs:
+      - embedding-config.env
+  - name: chepb-regulations-flags
+    envs:
+      - regulations-flags.env
+  # rag-config.yaml 與 moenv-config.yaml 的單一真相來源皆位於本目錄。
+  - name: chepb-rag-config
+    files:
+      - rag-config.yaml
+  - name: chepb-moenv-config
+    files:
+      - moenv-config.yaml
+
+resources:
+  - serviceaccount.yaml
+  - cronjob-sync-moj-laws.yaml
+  - cronjob-legal-ontology-pipeline.yaml
+  - cronjob-sync-chcg-laws.yaml
+  - cronjob-sync-penalty-amount-tables.yaml
+  - cronjob-compile-sanctions.yaml
+  - cronjob-reconcile-penalty-amounts.yaml
+  - cronjob-audit-penalty-coverage.yaml
+  - cronjob-sync-moenv-rules.yaml
+  - cronjob-audit-moenv-rule-freshness.yaml
+  - cronjob-sync-moenv-penalty-cases.yaml
+  - cronjob-sync-admin-nightly.yaml
+  - cronjob-bootstrap-admin-reference.yaml
+  - cronjob-bootstrap-door-plates.yaml
+  - cronjob-backfill-penalty-case-locations.yaml
+  - cronjob-sync-moenv-penalty-cases-reenrich-backfill.yaml
+  - cronjob-purge-delisted-statutes.yaml
+  - cronjob-purge-delisted-statutes-apply.yaml
+  - cronjob-sync-moenv-interpretations.yaml
+  - cronjob-reconcile-concept-skos.yaml
+  - cronjob-ingest-statute-versions.yaml
+  - cronjob-housekeeping-daily.yaml
+  - deployment-ingest-controller.yaml
+  - service-ingest-controller.yaml
+  - servicemonitor-ingest-controller.yaml
+  - deployment-penalty-embed-controller.yaml
+  - service-penalty-embed-controller.yaml
+  - servicemonitor-penalty-embed-controller.yaml
+  - deployment-penalty-enrich-controller.yaml
+  - service-penalty-enrich-controller.yaml
+  - servicemonitor-penalty-enrich-controller.yaml
+  - cronjob-classify-concept-facets.yaml
+  - cronjob-backfill-chunk-positions.yaml
+  - service-active.yaml
+
+  - servicemonitor.yaml
+  # ScaledObject（KEDA，以閘門飽和度擴縮）— 單一定義來源，prod/staging 皆透過 `- ../../base` 繼承同一份。
+  # replicas 基準值 2 由 components/backend-ha 的 patch 負責。
+  - scaledobject.yaml
+  - pdb-backend.yaml

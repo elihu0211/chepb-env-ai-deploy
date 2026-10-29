@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# chepb-embedding-runtime-config 名稱帶內容 hash，理由見 ../backend/kustomization.yaml 開頭。
+configMapGenerator:
+  - name: chepb-embedding-runtime-config
+    envs:
+      - runtime-config.env
+resources:
+  - deployment.yaml
+  - service.yaml
+  - servicemonitor.yaml

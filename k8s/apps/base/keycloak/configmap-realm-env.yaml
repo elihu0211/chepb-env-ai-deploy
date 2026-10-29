@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-keycloak-realm-env
+data:
+  KC_REALM_NAME: "chepb"
+  KC_REALM_DISPLAY_NAME: "彰化縣環境保護局"
+  KC_CLIENT_ID: "chepb-platform"
+  KC_ADMIN_CLIENT_ID: "chepb-admin"
+  KC_SERVICE_ACCOUNT_USER: "service-account-chepb-admin"
+  # KC_DAST_CLIENT_ID／KC_DAST_SERVICE_ACCOUNT_USER 不在 base 宣告：DAST
+  # （api_security CI job）只對 staging 跑，這個 client 只該存在於 staging
+  # realm，2026-08-25 移到 staging-only 的 patch-keycloak-import-dast-client.yaml
+  # + patch-keycloak-realm-env.yaml——先前放在 base 會讓 prod 也無條件建立這個
+  # service account（role=staff，可拿 client credentials 換 token），對 prod
+  # 完全用不到，純粹多餘的攻擊面。
+  # 純滑動 7 天、無獨立絕對上限（idle=max，刻意選擇，非疏漏）：只要 7 天內有活動，
+  # session 就持續往後延；連續 7 天無活動才會被 KC 判定閒置並觸發 back-channel logout。
+  # 登入事件（登入／登出／失敗／密碼與 TOTP 變更）存進 Keycloak 資料庫的保留秒數。一定要有上限：
+  # 事件表不會自己縮小，過期清理（ClearExpiredEvents）只認 eventsExpiration；留空或 0 就是無限增長。
+  # 30 天與 Loki 保留期一致。admin events 刻意維持關閉：26.7.0 的 ClearExpiredAdminEvents 清理任務
+  # 固定 NPE（getProvider(JpaEventStoreProvider) 為 null），開了就清不掉、會無限增長；
+  # 改用清理任務修好的版本之前不要開。
+  KC_EVENTS_EXPIRATION: "2592000"   # 30 天
+  KC_SESSION_IDLE_TIMEOUT: "604800"   # 7 天
+  KC_SESSION_MAX_LIFESPAN: "604800"  # 7 天：上限對齊 idle，不提前強制踢出
+  # 主 SPA client redirectUris / post-logout — per-env（base=prod 預設值，staging
+  # overlay 覆寫）。prod 只信任自身 host：apex /*（logout post-redirect /login 靠
+  # post-logout 末項 + 鏡射 redirectUris）+ 精確 callback；不含對方環境 host、不含
+  # localhost dev。值經 config-cli VARSUBSTITUTION 原文注入 chepb-realm-export.json
+  # 的 $(env:KC_REDIRECT_URIS)（裸 JSON array）。
+  # 2026-08-12 起：這裡的值只是 base 預設／文件用途——prod 實際值改由
+  # apps/overlays/prod/kustomization.yaml 的 replacements 從 cluster-domain
+  # component 注入（kc-redirect-uris-prod／kc-post-logout-uris-prod），
+  # 這裡寫死的字面值不會是最終真正套用到 prod 的值，僅供沒套 overlay 時
+  # 直接看 base 的人參考，務必跟 cluster-domain.yaml 保持一致。
+  KC_REDIRECT_URIS: '["https://ai.chepb.gov.tw/*","https://ai.chepb.gov.tw/api/v1/auth/sso/callback"]'
+  KC_POST_LOGOUT_URIS: "https://ai.chepb.gov.tw/login##+"

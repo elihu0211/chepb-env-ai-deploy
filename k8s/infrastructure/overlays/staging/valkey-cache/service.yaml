@@ -1,0 +1,25 @@
+# 名稱刻意跟 prod 一樣叫 chepb-valkey-cache（同 chepb-postgres 的既有先例：底層
+# Deployment/pod label 維持 staging-* 命名，Service 名稱跨環境一致，讓各環境
+# chepb-app-secret 裡 VALKEY_CACHE_URL 的主機字串相同）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-valkey-cache
+  namespace: chepb-staging
+  # servicemonitor-valkey.yaml 的 selector 比對這裡（Service 自己的 metadata.labels，
+  # 值刻意跟隨底層 pod 的 staging-valkey-cache 命名，不是這個 Service 自己跨環境
+  # 統一的 chepb-valkey-cache 名字）——不是下面 spec.selector（那是選 pod 用的）。
+  labels:
+    app: staging-valkey-cache
+spec:
+  selector:
+    app: staging-valkey-cache
+  ports:
+  - name: valkey
+    port: 6379
+    targetPort: 6379
+    protocol: TCP
+  - name: metrics
+    port: 9121
+    targetPort: 9121
+    protocol: TCP

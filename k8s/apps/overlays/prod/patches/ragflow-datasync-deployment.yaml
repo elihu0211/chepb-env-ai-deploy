@@ -1,0 +1,57 @@
+# Prod patch for ragflow-datasync（singleton）：
+# - 注入 chepb namespace datastore host + prod secrets
+# - 資源保持輕量（base 1Gi／2Gi）；勿套 OCR 級 12Gi
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-ragflow-datasync
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: wait-for-postgres
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z chepb-postgres-rw 5432; do
+                echo "waiting for postgres..."
+                sleep 3
+              done
+              echo "postgres ready"
+        - name: ensure-db-preconditions
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: username
+      containers:
+        - name: ragflow
+          env:
+            - name: POSTGRES_HOST
+              value: chepb-postgres-rw
+            - name: REDIS_HOST
+              value: chepb-valkey
+            - name: MINIO_HOST
+              value: chepb-seaweedfs:8333
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: username
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-infra-secret
+                  key: VALKEY_PASSWORD

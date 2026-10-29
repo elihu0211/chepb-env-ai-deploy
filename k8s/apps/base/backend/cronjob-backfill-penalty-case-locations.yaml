@@ -1,0 +1,87 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-backfill-penalty-case-locations
+spec:
+  # 把 reg.penalty_cases 的違反地址解析成結構化位置欄位（鄉鎮／村里代碼、路名、地號、內嵌座標）。
+  # 自癒式：只處理「從未解析、解析版本與現在不同、地址與解析當時不同」的列，沒有待辦就只讀資料庫、立刻結束，
+  # 所以首次回填、上游改地址、行政區參考資料換新版都由同一支排程追上，不需要手動起 Job。
+  # 不連外網（只讀寫資料庫，解析用的行政區名單來自 ref.admin_*），所以沒有 internet-egress 標籤。
+  # 行政區參考資料還沒載入時它什麼都不寫就結束，等 chepb-bootstrap-admin-reference 載入完下一輪再做。
+  schedule: "17 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。對齊 kg-extraction。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 首次回填約十六萬列、每批兩千列各一個短交易；30 分鐘上限只為擋住卡死，沒完成的下一輪接著做。
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-backfill-penalty-case-locations
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: backfill-penalty-case-locations
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.backfill_penalty_case_locations"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            # 本腳本不打 LLM、也不讀 regulations 設定；production 仍要 IDP／Keycloak 設定。
+            - secretRef:
+                name: chepb-app-secret
+            # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "500m"
+                memory: "512Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 64Mi

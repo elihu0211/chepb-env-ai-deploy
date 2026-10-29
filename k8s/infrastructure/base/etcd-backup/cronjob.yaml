@@ -1,0 +1,181 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-backup
+  namespace: etcd-backup
+  annotations:
+    # dump initContainer 必須以 root 執行：hostPath /var/lib/rancher/k3s/server/db
+    # 為 root-owned 目錄（k3s 自身寫入），非 root 無法讀。
+    ignore-check.kube-linter.io/run-as-non-root: "dump initContainer needs root for hostPath access to k3s's root-owned server db"
+    # dump initContainer 執行期動態 apk add sqlite，apk 安裝套件寫入 rootfs
+    # （/usr /lib 等），與 readOnlyRootFilesystem 互斥。
+    ignore-check.kube-linter.io/no-read-only-root-fs: "dump initContainer runs `apk add` at runtime to install sqlite; needs writable rootfs"
+spec:
+  schedule: "30 2 * * *"          # 每日 02:30 UTC（台北 10:30）；錯開 CNPG backup (02:00) 避免 SeaweedFS I/O 競爭
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 30 min ceiling: with concurrencyPolicy=Forbid, a hung etcd dump + S3 upload
+      # would otherwise permanently block every future backup (silent DR failure).
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: "true"
+          restartPolicy: OnFailure
+          serviceAccountName: etcd-backup
+          automountServiceAccountToken: false
+          securityContext:
+            runAsUser: 0
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+          - name: dump
+            image: alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+            command:
+            - sh
+            - -c
+            - |
+              set -e
+              # 單節點 k3s，永遠是內嵌 SQLite（TWCC 只用 VCS 完全自建、維持 A04
+              # 單節點原案，不會有 etcd 快照這條路徑，2026-07-16 定案）。
+              if [ ! -f /db/state.db ]; then
+                echo "ERROR: state.db not found under /db" >&2
+                exit 1
+              fi
+              apk add --no-cache sqlite > /dev/null 2>&1
+              # VACUUM INTO 而非 .backup：.backup 是逐頁複製，連 freelist（已被
+              # kine compaction 釋放、但 SQLite 從不歸還給 OS 的空頁）一起複製，
+              # 產出大小等於 state.db 檔案大小。2026-09-06 實測 staging：
+              # state.db 446MB 裡 88.6% 的頁面（114299 頁中的 101317 頁）是
+              # freelist，實際資料只有 5884 列 kine；.backup 產出 446MB 直接撐爆
+              # export-vol 的 sizeLimit（Pod 被 Evicted，當天備份連三次重試全失敗，
+              # 是 2026-07-02 那次 dangling 端點事故之後第一次備份中斷）。
+              # 同一份 db 用 VACUUM INTO 產出 47.5MB、耗時 0.06 秒、記憶體峰值
+              # 8.3MB、PRAGMA integrity_check 為 ok——輸出是壓實後的完整資料庫，
+              # 還原時直接放回 /var/lib/rancher/k3s/server/db/state.db 即可
+              # （journal_mode 會是 delete，kine 啟動時自行設回 WAL）。
+              #
+              # 這也把備份大小從「跟著檔案膨脹走」改成「跟著實際資料量走」：
+              # 前者無上界（freelist 只增不減），後者有 kine compaction 壓著。
+              # sizeLimit 從 50Mi 追到 200Mi 已經發生過一次，不要再追下去。
+              #
+              # rm -f 是必要的：restartPolicy 為 OnFailure，重試時 pod 不變、
+              # emptyDir 內容保留，而 VACUUM INTO 要求目標檔不存在，殘檔會讓
+              # 每一次重試都失敗。
+              rm -f /export/state.db
+              echo "Backing up state.db (VACUUM INTO)..."
+              sqlite3 -readonly /db/state.db "VACUUM INTO '/export/state.db'"
+              echo "Backup complete. Source: $(du -h /db/state.db | cut -f1), compacted: $(du -h /export/state.db | cut -f1)"
+              echo "Done."
+            resources:
+              requests:
+                cpu: 100m
+                memory: 64Mi
+              limits:
+                cpu: 200m
+                memory: 128Mi
+            volumeMounts:
+            - name: db
+              mountPath: /db
+              readOnly: true
+            - name: export-vol
+              mountPath: /export
+          containers:
+          - name: upload
+            image: amazon/aws-cli:2.36.1@sha256:406ca32d31e640a56e8d52921b40528cc64bfa59ec9cb4ee1456db6746cb7292
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            command:
+            - sh
+            - -c
+            - |
+              set -e
+              BUCKET="s3://chepb-etcd-backups"
+              DATE=$(date +%F)
+
+              # 1. 上傳今日備份
+              aws --endpoint-url "${SEAWEEDFS_ENDPOINT}" \
+                s3 cp /export/state.db "${BUCKET}/state-${DATE}.db" \
+                --no-progress
+              echo "Off-site upload complete: state-${DATE}.db"
+
+              # 2. S3 pruning：保留最新 7 份，刪除較舊的
+              # aws s3 ls 回傳鍵名按字母序（state-YYYY-MM-DD.db 即時序），
+              # sort | head -n -7 取出要刪除的舊物件（最新 7 份以外）。
+              # 此步驟 non-fatal：刪除失敗只印警告，不影響備份本體（set +e）。
+              set +e
+              TO_DELETE=$(aws --endpoint-url "${SEAWEEDFS_ENDPOINT}" \
+                s3 ls "${BUCKET}/" \
+                | awk '{print $4}' \
+                | grep '^state-.*\.db$' \
+                | sort \
+                | head -n -7)
+              if [ -n "${TO_DELETE}" ]; then
+                echo "${TO_DELETE}" | while read OLD; do
+                  aws --endpoint-url "${SEAWEEDFS_ENDPOINT}" \
+                    s3 rm "${BUCKET}/${OLD}" \
+                    && echo "Pruned S3: ${OLD}" \
+                    || echo "WARN: failed to prune ${OLD}"
+                done
+              else
+                echo "S3 prune: nothing to remove (≤ 7 objects)"
+              fi
+              set -e
+            env:
+            # 原指向 chepb（prod）namespace 的 SeaweedFS；chepb 已因 TWCC 遷移從
+            # staging-server 移除，此端點自 2026-07-02 起 dangling，導致 EtcdBackupStale
+            # critical alert 燒了 9 天無人處理。改指向 staging-server 現在唯一存在的
+            # SeaweedFS（staging-seaweedfs）——這顆單節點叢集未來永久只跑 staging，
+            # 不會再有 chepb namespace，此端點是長期正確值而非暫時繞道。
+            - name: SEAWEEDFS_ENDPOINT
+              value: http://staging-seaweedfs.chepb-staging.svc.cluster.local:8333
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+            # runAsNonRoot 下 aws-cli 預設仍會嘗試寫 $HOME/.aws；指到既有的 tmp emptyDir。
+            - name: HOME
+              value: /tmp
+            envFrom:
+            - secretRef:
+                name: etcd-s3-secret
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                cpu: 200m
+                memory: 256Mi
+            volumeMounts:
+            - name: export-vol
+              mountPath: /export
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          volumes:
+          - name: db
+            hostPath:
+              path: /var/lib/rancher/k3s/server/db
+              type: Directory
+          - name: export-vol
+            emptyDir:
+              # 這裡放的是 VACUUM INTO 壓實後的副本，不是 state.db 原檔——2026-09-06
+              # 實測兩者是 47.5MB 對 446MB。上限對應的是實際資料量（受 kine
+              # compaction 壓著），不是只增不減的檔案大小，所以不需要再跟著
+              # state.db 一起長；50Mi → 200Mi 那次是還在用 .backup 的時期。
+              sizeLimit: 200Mi
+          - name: tmp
+            emptyDir:
+              sizeLimit: 10Mi

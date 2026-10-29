@@ -1,0 +1,170 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-embedding
+  annotations:
+    ignore-check.kube-linter.io/no-anti-affinity: "Single-node cluster — podAntiAffinity cannot spread across nodes; HA is achieved by replicas + the per-pod inference gate, not by topology spread"
+spec:
+  replicas: 2
+  # 2026-06-19 replicas 1→2：去單點（OOM 期間整個 embedding 路徑失效）+ 零停機滾動更新。
+  # 每個 pod 的並發 forward pass 由推論閘門（PriorityInferenceGate，base 容量 1）封頂，
+  # 2 pods 總共最多 2 passes 同時跑，記憶體安全（2×6Gi=12Gi 在 63.5Gi 可調度節點上仍可調度）。
+  # maxSurge=0 + maxUnavailable=1 with replicas=2 → 滾動更新始終保留至少 1 個 pod，
+  # 同時間不超過 2 個 pod（不需節點額外資源）。Uses RollingUpdate (NOT Recreate): type=Recreate +
+  # the lingering live rollingUpdate field is an invalid combo and makes ArgoCD apply fail.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: chepb-embedding
+  template:
+    metadata:
+      labels:
+        app: chepb-embedding
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: embedding
+          image: embedding
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Taipei
+            - name: EMBEDDING_SERVICE_PORT
+              value: "8000"
+            # 這段 wiring 本身就是修復：2026-08-24 TEI 移除當下漏接，chepb-embedding-config
+            # 裡設了 RERANKER_ONNX_FILE 但從未接進本 Deployment，服務讀不到即回退
+            # 當時的舊預設 model_quantized.onnx，實際上仍在跑 int8（詳見 openspec
+            # remove-tei-reranker-backend 的部署後驗證發現）。該模組的預設值已於 2026-09-01
+            # 改為 fp32 model.onnx（現由 chepb.embedding.settings 定義），漏接時最壞只是慢、不會靜默換掉分數尺度；但 wiring 仍是
+            # 唯一讓部署值真正生效的地方，不要因為預設變安全就把它拿掉。
+            - name: RERANKER_ONNX_FILE
+              valueFrom:
+                configMapKeyRef:
+                  name: chepb-embedding-config
+                  key: RERANKER_ONNX_FILE
+            # 執行緒預算來自 chepb-embedding-runtime-config ConfigMap 的 EMBEDDING_THREAD_BUDGET：
+            # bge-m3 與 bge-reranker 兩個 ONNX Runtime session 共用的全域池大小（見
+            # backend/src/chepb/embedding/settings.py、onnx_threads.py）。服務沒有 torch 路徑，
+            # ONNX Runtime 也不讀 OMP_NUM_THREADS，故不注入它。
+            # 為何不用 resources.requests/limits.cpu 當來源：見同目錄 runtime-config.env。
+            - name: EMBEDDING_NUM_THREADS
+              valueFrom:
+                configMapKeyRef:
+                  name: chepb-embedding-runtime-config
+                  key: EMBEDDING_THREAD_BUDGET
+            - name: EMBEDDING_GATE_WAIT_INTERACTIVE_MAX_S
+              valueFrom:
+                configMapKeyRef:
+                  name: chepb-embedding-runtime-config
+                  key: EMBEDDING_GATE_WAIT_INTERACTIVE_MAX_S
+                  optional: true
+            - name: EMBEDDING_GATE_WAIT_BATCH_MAX_S
+              valueFrom:
+                configMapKeyRef:
+                  name: chepb-embedding-runtime-config
+                  key: EMBEDDING_GATE_WAIT_BATCH_MAX_S
+                  optional: true
+            - name: EMBEDDING_GATE_CAPACITY
+              valueFrom:
+                configMapKeyRef:
+                  name: chepb-embedding-runtime-config
+                  key: EMBEDDING_GATE_CAPACITY
+                  optional: true
+            - name: EMBEDDING_GATE_CAPACITY_MAX
+              valueFrom:
+                configMapKeyRef:
+                  name: chepb-embedding-runtime-config
+                  key: EMBEDDING_GATE_CAPACITY_MAX
+                  optional: true
+            # NOTE: RERANKER_ONNX_DIR is intentionally NOT set here. Each embedding image bakes its
+            # model at a path and sets RERANKER_ONNX_DIR via the Dockerfile ENV, so the image is
+            # self-describing. Pinning it in the manifest forces ALL overlays to one path regardless
+            # of which image version each runs — and since staging is promoted ahead of prod, a path
+            # rename (e.g. bge-reranker-v2-m3-onnx → bge-reranker-base-onnx) would point prod's older
+            # image at a path it didn't bake → reranker load fails → startup exits → crashloop.
+            # Letting each pod inherit its own image's baked ENV keeps env and model in lockstep
+            # across promotion lag.
+          # /health is not served until bge-m3 + ONNX reranker finish loading and self-check (lifespan loads before accepting connections).
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            # 24 × 5s = 2 min: covers bge-m3 load (~30s) + ONNX InferenceSession load (<10s).
+            failureThreshold: 24
+            periodSeconds: 5
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            # initialDelaySeconds omitted: startupProbe blocks readiness until
+            # bge-m3 + ONNX reranker have loaded; readiness starts immediately after.
+            periodSeconds: 10
+            # failureThreshold 3→5 (50 s grace): avoids prematurely removing the
+            # Service endpoint on a transient /health blip mid-inference (e.g., GC pause).
+            # 3×10s=30s was too tight; the sync job would get connection-refused
+            # during a brief reranker backpressure spike and fail immediately.
+            failureThreshold: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 5
+            timeoutSeconds: 3
+          resources:
+            # CPU: request-only floor, NO limit → not CFS-throttled, can burst on idle cores.
+            # QoS = Burstable (NOT Guaranteed): Guaranteed requires request==limit on BOTH cpu and
+            # memory; cpu here is request-only by design (avoid CFS throttling), so the pod is
+            # Burstable. Under node memory pressure it is evicted before a true Guaranteed pod —
+            # mitigated by priorityClassName (chepb-prod/staging), not by QoS.
+            # Memory: request = 觀測峰值 + headroom（解耦，≠ limit）；limit = 6Gi = activation 安全上限。
+            # bge-m3 (~1.1GB, /embed) + bge-reranker-base ONNX int8 (~0.28GB, /rerank) ≈ 1.4GB resident；
+            # prod 觀測峰值 ~1.7Gi（memory.peak）。8Gi OOMed with fp16 reranker；int8 + 6Gi limit 仍為
+            # activation 安全上限（保留不變，per-request worker 防跨請求累積）。
+            # 2026-06-22 request 6Gi→3Gi：原 request==limit=6Gi 讓 scheduler 反映滿額 6Gi「幻影保留」
+            # —— 3 pod 共保留 18Gi 但實用僅 ~7Gi、節點實體 RAM 仍空 ~19Gi —— 造成 CI／批次 Job pod
+            # 假性 FailedScheduling: Insufficient memory。request 對齊實測為治本（mainstream rightsize），
+            # limit 維持 6Gi 故 OOM 上限與爆量空間不變。
+            # 2026-08-24 request 3Gi→5Gi（rerank 移回本服務、且改用 fp32）：上方常駐估算的
+            # int8（~0.28GB）已不適用——RERANKER_ONNX_FILE 改指 fp32 model.onnx（~1.1GB，見
+            # base backend/embedding-config.env 註解），常駐約為 bge-m3 1.1GB + reranker 1.1GB。
+            # 兩區實測基線：staging 3.8Gi、prod 2.9Gi（皆為 rerank 尚未移回時的用量）。放 base
+            # 而非各 overlay：這是「本服務常駐哪些模型」的屬性，兩區一致，overlay 只保留真正
+            # 環境專屬的差異（如 staging 的 cpu request）。
+            requests:
+              cpu: 500m
+              memory: 5Gi
+            limits:
+              memory: 6Gi
+          volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 200Mi

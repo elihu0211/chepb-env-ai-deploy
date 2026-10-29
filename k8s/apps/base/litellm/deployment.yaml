@@ -1,0 +1,362 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm-proxy
+  labels:
+    app: litellm-proxy
+  annotations:
+    ignore-check.kube-linter.io/no-read-only-root-fs: "LiteLLM writes sqlite cache and runtime config to /tmp; readOnlyRootFilesystem: false is intentional (only /tmp emptyDir is writable)"
+    ignore-check.kube-linter.io/no-anti-affinity: "Single-node cluster — podAntiAffinity cannot spread across nodes; HA is replicas=2 + kill-one-at-a-time rollout, not topology spread (same rationale as chepb-embedding)"
+spec:
+  # replicas 1→2（2026-07-25 litellm-rolling-resilience）：單副本 + maxUnavailable:1 會在
+  # rollout／Init:Error 期間把唯一 Ready pod 砍掉 → 全站 LLM 閘道歸零（諮詢「暫時無法連線」）。
+  # 採與 chepb-embedding 同形：replicas=2 + maxSurge:0 + maxUnavailable:1 → 滾動始終保留
+  # ≥1 Ready，且同時最多 2 個 litellm pod（不增加 limits.memory surge 尖峰）。
+  # 2026-06-04 事故根因是「單副本仍允許 25% surge 起第二個重記憶體 pod」疊加其他 rollout；
+  # 本設定用雙副本換可用性，同時維持 maxSurge:0 避免第三個 pod 佔 quota。
+  # 單節點仍無跨機 HA；節點掛仍全滅。勿改回 replicas:1。
+  #
+  # 2026-09-17 複查是否該換成 maxSurge:1/maxUnavailable:0（surge-first，比照 backend）：
+  # 當下 twcc-prod 單節點量測 chepb-quota 為 requests.cpu 3605m/16000m、
+  # requests.memory ≈27.4Gi/38Gi（`kubectl -n chepb get resourcequota`），此 pod 本身
+  # request=limit=3Gi memory／100m cpu（Guaranteed QoS），單看這一刻的 quota 快照，加開
+  # 第三個 pod 看似還有 ~10.6Gi 餘裕。但沒有換：上面 15 行前的註解記載的 2026-06-04 事故，
+  # 根因正是「rollout 期間多一個重記憶體 litellm pod，疊加當時其他並行 rollout」，是已經
+  # 論證過、故意用 maxSurge:0 換掉的風險，不是沒人想到的資源疏忽——quota 的即時快照量不到
+  # 「當下恰好還有其他服務也在滾更」這種事故當時的疊加情境。維持 maxSurge:0/maxUnavailable:1
+  # 不變；若要重新評估這個取捨，前提是先確認 2026-06-04 那次疊加 rollout 的風險已被其他機制
+  # （例如節流／排隊多支並行 rollout）根治，不是本次 grace-period 調整的範圍。
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: litellm-proxy
+  template:
+    metadata:
+      labels:
+        app: litellm-proxy
+        embedding-access: "true"
+        postgres-access: "true"
+        # openspec/changes/litellm-production-scaling：router_settings 新增 Redis
+        # 接線（rpm/tpm 跨副本一致），復用既有 allow-valkey-access-egress
+        # NetworkPolicy（podSelector 依此 label，見該 policy），不需要新增
+        # litellm 專屬 egress 規則。
+        valkey-access: "true"
+    spec:
+      # litellm（prisma-python）在 runtime 會呼叫 node/npm（見上面 install-npm
+      # initContainer 註解），該子行程結束後 litellm 主行程（PID 1，image 沒有
+      # tini/dumb-init）從不 reap，變成永久殭屍（node-MainThread <defunct>，
+      # 2026-08-12 實測每個 pod 各累積 1 隻，存活超過一天）。上游 image 不受我們
+      # 控制、無法加 init 包裝；shareProcessNamespace: true 讓 pod 的共享 PID
+      # namespace 改由 Kubernetes 的 pause 容器持有 PID 1（官方文件：container
+      # 內第一個行程不再被分配 PID 1），pause 本身即設計來 reap 子行程，從結構上
+      # 根治。此 pod 只有一個常駐 container（litellm-proxy；install-npm/
+      # run-prisma-migrate 皆為啟動前即結束的 initContainer），無跨 container
+      # 行程可見性的副作用。
+      shareProcessNamespace: true
+      automountServiceAccountToken: false
+      # 舊值：未顯式宣告，預設 30s——遠低於下面 stream_timeout 55s，SIGKILL 可能砍在
+      # 仍有真實 in-flight LLM 串流回應的當口。terminationGracePeriodSeconds 是總預算，
+      # preStop 的 sleep 算在裡面，不是額外加時：5（下方新增 preStop sleep，讓 Gateway
+      # 先把這個 pod 從路由拿掉）+ 55（litellm_admin_client.py `_GROUP_ROUTING` 的
+      # stream_timeout；backend 端單次生成另有 llm_timeout 60s 與請求期限收口，實際牆鐘
+      # 遠低於 timeout 欄位的 300s）+ 20（安全邊際，涵蓋上游 LLM 尾端延遲抖動）= 80。
+      terminationGracePeriodSeconds: 80
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # litellm-non_root image 有 node 但無 npm（v1.84.2 才恢復，main-stable 目前尚未跟上，
+      # 2026-07-02 實測確認）；prisma-python 執行 migrate 時偵測不到 npm 會 fallback 去
+      # bootstrap 整套 nodeenv（下載 ~450MB 到 /tmp，每個 pod 各自重下載一次，撐爆 emptyDir
+      # 被 kubelet evict）。這裡預先把 node:22-slim 的 npm（僅 18MB，image layer 由節點快取、
+      # 非每次網路重下載）複製進共用 volume，main container 用 PATH 指到它，
+      # prisma-python 偵測到 npm 存在就不會走 nodeenv fallback。
+      initContainers:
+        - name: install-npm
+          image: node:24-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
+          command:
+            - sh
+            - -c
+            - |
+              set -ex
+              rm -rf /npm-runtime/lib /npm-runtime/bin
+              mkdir -p /npm-runtime/lib/node_modules /npm-runtime/bin
+              cp -r /usr/local/lib/node_modules/npm /npm-runtime/lib/node_modules/npm
+              ln -sf ../lib/node_modules/npm/bin/npm-cli.js /npm-runtime/bin/npm
+              ln -sf ../lib/node_modules/npm/bin/npx-cli.js /npm-runtime/bin/npx
+              chmod -R a+rX /npm-runtime/lib /npm-runtime/bin
+          volumeMounts:
+            - name: npm-runtime
+              mountPath: /npm-runtime
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+        - name: run-prisma-migrate
+          # 2026-07-23 事故根因：main container 預設 DISABLE_SCHEMA_UPDATE=true（見下方
+          # env，non_root image 內建值）——litellm 啟動時只會偵測 prisma schema 跟 DB 的
+          # 落差、把需要的 ALTER TABLE 印進 log，不會自動套用。renovate 自動升版 litellm
+          # digest（main-stable）帶入新欄位後，DB 卡在缺欄位狀態近 2 天，期間背景 job
+          # 持續每 ~30s 噴 ERROR log（reset_budget_job / tool_registry_writer 等）。
+          #
+          # 改用 prisma 官方 migration 機制（非單純偵測），同 backend 自己
+          # `plain-deployment-backend/deployment.yaml` 的 run-migrations 慣例：initContainer
+          # 每次 pod 啟動都執行，冪等——prisma migrate deploy 內建 pg_advisory_lock 防併發
+          # 競爭（實測驗證過：兩個 migrate 行程搶同一把鎖時，後到者等待而非踩壞），跟
+          # alembic upgrade heads「冪等，每次 pod 啟動跑都安全」是同一個理由。單一 replica
+          # 已是最小風險場景，未來若真的加 replica，鎖本身就是既有保護。
+          #
+          # schema 路徑務必指向 litellm_proxy_extras 套件內、與 migrations/ 目錄同層的那份
+          # （/app/schema.prisma 只有 schema 定義、旁邊沒有 migrations/，prisma 會誤判「無
+          # 待執行 migration」而略過整批——2026-07-23 debug 時實測踩過這個坑）。這個路徑是
+          # 從這一版 image 內部結構反查出來的、非官方公開契約；若未來 image 大改版讓路徑失效，
+          # 會讓這個 initContainer 直接 Init:Error（比原本「悄悄漂移」更好查，但 litellm-proxy
+          # 曾是 replicas:1／maxUnavailable:1——Init:Error 期間沒有舊 pod 頂著會全站 LLM 中斷；
+          # 2026-07-25 起 replicas=2，單 pod Init:Error 時另一副本仍可服務。出現雙 pod 皆
+          # Init:Error 時，先查是否為本次 digest bump 改了套件內部路徑）。
+          #
+          # image digest 用 YAML anchor 與下方 main container 共用同一個值（非各自複製一份字串），
+          # 結構上就不可能兩處各改各的、漂到不同版本——同一份 prisma schema/migrations 才對得上
+          # 同一個 DB 狀態。Re-pin 時只需改這一處。
+          image: &litellm_image ghcr.io/berriai/litellm-non_root@sha256:4f2dcc36fe5d251013dd40a65d63fa7f3291c8f2db6d0634b6e4997ad7950257
+          command:
+            - prisma
+            - migrate
+            - deploy
+            - --schema
+            - /app/litellm-proxy-extras/litellm_proxy_extras/schema.prisma
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            # prisma migrate 寫 /tmp（binary cache 探測 + query engine 啟動檢查），
+            # 同 main container 的理由。
+            readOnlyRootFilesystem: false
+          env:
+            # 讓 prisma-python 找到 install-npm initContainer 準備好的 npm（同 main container）
+            - name: PATH
+              value: "/npm-runtime/bin:/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin"
+            # base 預設 staging 密鑰名稱（比照 main container 慣例），prod overlay 用
+            # patches/litellm-deployment.yaml 覆寫成 cnpg-litellm-secret。
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-litellm-secret
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://litellm:$(_PG_PASS)@chepb-postgres:5432/litellm"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: 500m
+              # 實測跑出來的數字，不是隨手抓的：768Mi 在獨立測試 pod 裡穩定 OOMKilled
+              # （query engine 啟動瞬間吃很兇，非漸進式成長），1Gi 連續多次測試皆穩定成功。
+              # 2026-07-23 用 kubectl apply 一次性測試 pod（非正式 Deployment，避免
+              # maxUnavailable=1 + replicas=1 情境下錯誤設定直接打斷正式服務）驗證。
+              memory: 1Gi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: npm-runtime
+              mountPath: /npm-runtime
+              readOnly: true
+      containers:
+        - name: litellm-proxy
+          # litellm-non_root 變體（非一般 litellm image）：一般 image 的 prisma engine binary 只
+          # 烘焙在 /root/.cache（mode 700），UID 1000 連目錄都進不去，HOME 又無對應 passwd entry
+          # → prisma migrate mkdir /.cache 被拒 → query engine 起不來 → CrashLoop，連帶卡死
+          # litellm-seed-models PostSync hook、拖垮整個 ArgoCD sync（2026-07-02 事故，一般 image
+          # digest bump 觸發）。non_root 變體官方烘焙 HOME=/app、PRISMA_BINARY_CACHE_DIR、
+          # XDG_CACHE_HOME 於 /app（755，任何 UID 可讀）+ PRISMA_OFFLINE_MODE=true（不需執行期
+          # 下載）；UID 1000 零額外設定即可用。勿改回一般 litellm image。
+          # Pinned by digest（main-stable as of 2026-07）。公開 image，無需 pull secret。
+          # Re-pin： kubectl -n chepb get pod -l app=litellm-proxy -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
+          # YAML anchor 共用上方 run-prisma-migrate initContainer 的同一個值（見該處註解）。
+          image: *litellm_image
+          args:
+            - --config
+            - /etc/litellm/config.yaml
+            - --port
+            - "4000"
+            # workers 2→1（2026-07-25）：與下方 Guaranteed 3Gi 對齊；雙 worker 近滿 4Gi limit
+            # 時節點壓力易 OOM。程序冗餘改由 replicas=2 提供，勿在未重算記憶體前改回 2。
+            - --num_workers
+            - "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            # LiteLLM 需寫 /tmp（sqlite cache）；readOnlyRootFilesystem 設 false 但僅 /tmp emptyDir 可寫
+            readOnlyRootFilesystem: false
+          # preStop 讓 Gateway（nginx-gateway-fabric）先把這個 pod 從路由拿掉，再送 SIGTERM，
+          # 避免新請求落在正在收尾的 pod 上——同 plain-deployment-frontend 既有 preStop 慣例
+          # （純 sleep，此 image 有 coreutils／sh，不像 backend 受 readOnlyRootFilesystem +
+          # 拔除 capabilities 限制要改用 python3 sleep）。5s 是否足夠見下方
+          # terminationGracePeriodSeconds 註解與 G1 實測（真實 rollout 的 pod 刪除事件到 NGF
+          # 完成 reload，同一秒內完成，遠低於 5s）。
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          ports:
+            - name: http
+              containerPort: 4000
+              protocol: TCP
+          env:
+            - name: LITELLM_LOG
+              value: "ERROR"
+            # non_root image 內建預設值就是 "true"；顯式寫出來讓「schema migration 職責
+            # 屬於上方 run-prisma-migrate initContainer，main container 只偵測不套用」這件事
+            # 不依賴 image 的隱性預設（未來若官方換了預設值不會靜默改變行為）。
+            - name: DISABLE_SCHEMA_UPDATE
+              value: "true"
+            # 讓 prisma-python 找到 install-npm initContainer 準備好的 npm（見上）
+            - name: PATH
+              value: "/npm-runtime/bin:/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin"
+            # 2026-09-19 prod 量測：api.bazaarlink.ai 的 Cloudflare DNS 含 AAAA，但
+            # 叢集 pod 沒有全域 IPv6（只有 fe80）。openai SDK 經 getaddrinfo 拿到
+            # AAAA-only、或先連 AAAA 卻沒有 IPv6 路由時丟 Connection error；LiteLLM
+            # 映成 HTTP 500 OpenAIException，Fallbacks=None → backend fail_closed →
+            # 使用者卡片「這次無法完成查詢」。同日對 IPv4 104.21.27.200 /
+            # 172.67.169.186 帶 SNI api.bazaarlink.ai + DB 解密 key 是 HTTP 200
+            # pong；default-backup（api.ithu.tw、IPv4-only）本來就 200。根治是讓
+            # LiteLLM 行程 getaddrinfo 只走 AF_INET（/etc/litellm-ipv4/sitecustomize.py），
+            # 不是把 readiness 指去 /health?model=default（全域 primary 掛掉會把
+            # backup 也摘掉）、也不是恢復 cooldown／靜默 vendor fallback。
+            #
+            # Python 啟動時若 sys.path 上有 sitecustomize.py 會自動 import。k8s env
+            # 會整段蓋掉 image 的 PYTHONPATH，無法在 YAML 展開 image 原值；此 image
+            # 以 /app/.venv 提供套件（PATH 已指過去），Deployment 先前也未設
+            # PYTHONPATH。若未來 image 真的依賴既有 PYTHONPATH，用 : 串接保留。
+            - name: PYTHONPATH
+              value: "/etc/litellm-ipv4"
+            - name: LITELLM_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-master-key-secret
+                  key: LITELLM_MASTER_KEY
+            # 獨立於 master_key 的加密 salt——未設定時 litellm 會 fallback 用 master_key 當
+            # signing key 加密 litellm_params（api_key/model/api_base），代表「誰能呼叫 Admin
+            # API」跟「DB 裡的資料怎麼加密」被綁死成同一把鑰匙，輪替 master_key 會連帶讓既有
+            # 加密資料全部解不開（2026-07-07 事故根因）。prod／staging 的 litellm-salt-key-secret
+            # 皆已備妥（prod 對現有 staging-server sealed-secrets controller 封裝，跟其餘 prod
+            # SealedSecret 同一套機制，未來 TWCC prod 沿用備份金鑰即可解開，不需另外等叢集建置）。
+            # optional: true 保留：ArgoCD sync 順序不保證 secret 先於 pod 就緒，缺席時讓 pod
+            # 正常啟動、litellm 沿用 master_key fallback，不因此 CrashLoop。
+            - name: LITELLM_SALT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-salt-key-secret
+                  key: LITELLM_SALT_KEY
+                  optional: true
+            # store_model_in_db：primary/backup 供應商設定改走 Postgres + Admin API，
+            # 秒級生效不需重啟。base 預設 staging 密鑰名稱（比照 ragflow-worker 慣例），
+            # prod overlay 用 patches/litellm-deployment.yaml 覆寫成 cnpg-litellm-secret。
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-litellm-secret
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://litellm:$(_PG_PASS)@chepb-postgres:5432/litellm"
+            - name: REDIS_HOST
+              value: staging-valkey
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: staging-valkey-secret
+                  key: VALKEY_PASSWORD
+          startupProbe:
+            httpGet:
+              path: /health/readiness
+              port: http
+            # LiteLLM 啟動含 DB migration + connection pool init，允許 60s
+            failureThreshold: 12
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            # /health/liveliness：輕量探針，不呼叫 LLM
+            httpGet:
+              path: /health/liveliness
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            # /health/readiness：只探 DB／行程就緒，不打上游 LLM。官方
+            # /health?model=default 會真的呼叫 model group，primary（bazaarlink）
+            # 掛掉時連 backup 也會被標 NotReady——不要改成那條來「修」AAAA／連線問題。
+            httpGet:
+              path: /health/readiness
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              # 2026-08-08 依 TWCC prod 6 天 Prometheus 實測（max_over_time(...[6d:5m])，
+              # 涵蓋 4 個歷史 pod）修正：CPU 實測最高峰僅 70m（多數 15~20m），原 200m 造成
+              # 節點 CPU 帳面預留過多，是這台單節點 8 核叢集 CPU requests 超額（Insufficient
+              # cpu 導致 chepb-backend/loki-stack 排程失敗）的原因之一——改 100m，比實測峰值
+              # 留約 43% 緩衝。CPU limit（1000m）維持不動，request≠limit 的避免 CFS 節流設計
+              # 不受影響。
+              cpu: 100m
+              # Guaranteed QoS（request=limit=3Gi，2026-07-25）：workers=1 後預算對齊 3Gi。
+              # 舊 3Gi/4Gi Burstable 在節點壓力時 oom_score_adj 偏高，閘道反而比 Burstable
+              # 重負載（如 ragflow-worker）更容易被優先 OOM。CPU 維持 request≠limit（避免 CFS 硬節流）。
+              # 2026-08-08 複查：雖然 6 天實測記憶體峰值僅約 1090Mi，遠低於 3Gi，但這個 3Gi
+              # 數字是刻意讓 request=limit 換取 Guaranteed QoS 的優先權，不是沒依據的猜測值
+              # ——下修 request 會破壞這個配對、讓它退回 Burstable，故意不動，只修 CPU。
+              memory: 3Gi
+            limits:
+              cpu: 1000m
+              memory: 3Gi
+          volumeMounts:
+            - name: litellm-config
+              mountPath: /etc/litellm
+              readOnly: true
+            # sitecustomize.py → PYTHONPATH=/etc/litellm-ipv4（見上方 env 註解）。
+            # 獨立 volume，不要併進 /etc/litellm，以免跟 config.yaml 混在同一目錄。
+            - name: litellm-ipv4
+              mountPath: /etc/litellm-ipv4
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: npm-runtime
+              mountPath: /npm-runtime
+              readOnly: true
+      volumes:
+        - name: litellm-config
+          configMap:
+            name: litellm-config
+        - name: litellm-ipv4
+          configMap:
+            name: litellm-ipv4
+        - name: tmp
+          # 100Mi 曾經夠用；npm 就緒後 prisma migrate 檢查仍會產生 prometheus multiproc +
+          # sqlite cache 等落地檔案，實測穩定於 ~190Mi，給到 256Mi 留餘裕（2026-07-02）。
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: npm-runtime
+          emptyDir:
+            sizeLimit: 64Mi

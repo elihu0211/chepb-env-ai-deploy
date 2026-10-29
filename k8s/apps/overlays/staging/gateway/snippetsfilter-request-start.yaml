@@ -1,0 +1,23 @@
+# 讓 backend 能量出「閘道收到請求」到「應用程式開始處理」的時間（nginx request queue time 慣例）。
+#
+# 原因：閘道的 access log 是預設 combined 格式，沒有 request_time，時間戳又是回應結束才寫（SSE 就是整段
+# 串流結束），backend 在進圖前也沒有任何事件，所以這段時間完全沒有資料來源。NFR-PERF-002 的延遲口徑
+# 要以「API 收到請求」起算，起點必須先量得到才能談哪裡可以算、哪裡不能。
+#
+# 做法：在轉發前帶上 `X-Request-Start: t=<epoch 秒，毫秒精度>`（nginx `$msec`）。proxy_set_header
+# 會**覆寫**用戶端自帶的同名標頭，所以經過閘道的請求不會被偽造；backend 只拿它記指標與日誌，
+# 不影響任何行為，並對不合理的值（負數、超過一分鐘）直接忽略。見
+# backend `shared/presentation/request_start.py` 與指標 `chepb_gateway_to_app_seconds`。
+#
+# 只在 staging：staging 的 /api 在閘道之後還多一跳 chepb-waf（Apache＋ModSecurity，prod 沒有），
+# 所以 staging 量到的差距是 prod 的上界，不是 prod 的數字。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: request-start-header
+  namespace: chepb-staging
+spec:
+  snippets:
+    - context: http.server.location
+      value: |
+        proxy_set_header X-Request-Start "t=$msec";

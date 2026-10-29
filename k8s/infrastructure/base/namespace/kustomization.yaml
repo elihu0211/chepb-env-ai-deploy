@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - resourcequota.yaml
+  - limitrange.yaml
+# Phase 5 PSA enforce activation (2026-05-16). 23 days of warn+audit=restricted
+# observation; dry-run baseline enforce shows zero violations across chepb workloads.
+# patch lifts enforce from <empty> to baseline (NOT restricted — see header in
+# patch-psa-enforce.yaml for why baseline is the chosen target). chepb-infinity
+# (runAsRoot) is P2 backlog for a future restricted ramp.
+patches:
+  - path: patch-psa-enforce.yaml
+    target:
+      kind: Namespace
+      name: chepb

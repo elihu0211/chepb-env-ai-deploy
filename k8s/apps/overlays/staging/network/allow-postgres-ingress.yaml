@@ -1,0 +1,26 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postgres-ingress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: chepb-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              postgres-access: "true"
+      ports:
+        - protocol: TCP
+          port: 5432
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/poolerName: chepb-postgres-pooler-rw
+      ports:
+        - protocol: TCP
+          port: 5432

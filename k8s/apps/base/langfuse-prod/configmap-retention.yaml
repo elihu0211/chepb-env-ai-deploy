@@ -1,0 +1,33 @@
+# 保留天數單一設定來源：ClickHouse TTL apply Job、OPTIMIZE CronJob、S3 lifecycle Job
+# 皆讀這個值，改天數只需改這裡一處。見 openspec/changes/langfuse-clickhouse-retention/。
+#
+# TABLE_COLUMNS 同理：table:時間欄位 逗號分隔清單，job-clickhouse-ttl-apply.yaml
+# 與 cronjob-clickhouse-optimize-ttl.yaml 都解析這個值，避免兩邊各自硬編一份表
+# 清單、增刪表時漏改其中一邊（2026-07-16 曾因此漏了 blob_storage_file_log）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langfuse-retention-config
+data:
+  RETENTION_DAYS: "90"
+  # Langfuse 原始事件桶（langfuse/events/）的保留天數，與上面的 ClickHouse trace TTL 分開設。
+  # 事件桶只是 ingestion 的暫存區：Langfuse 官方文件說它的保留期只需涵蓋「ingestion 重試、
+  # 災難復原、事件組裝」，trace／observation 一旦寫進 ClickHouse 就不可變，常見值 30 天
+  # （https://langfuse.com/self-hosting/infrastructure/blobstorage ）。正式區這個桶的實測：
+  # 平日約 19MB/日，2026-09-28～29 golden eval 一次灌進 34GB（單一 OTLP 檔 10～18MB，
+  # 含完整 prompt），所以保留期決定的是「突發資料在磁碟上活多久」。7 天涵蓋 ingestion 重試與事件組裝
+  # 所需的窗口（trace 只在數分鐘到數小時內收尾）。ClickHouse 那邊的 RETENTION_DAYS 是使用者可見的 trace
+  # 歷史，兩者用途不同，不共用同一個天數。
+  S3_EVENTS_RETENTION_DAYS: "7"
+  # lifecycle 規則套用的前綴（job-s3-lifecycle-apply.yaml）。原本寫死在 Job 腳本裡；抽成設定
+  # 一併讓這份 ConfigMap 有實質變動，使 langfuse-prod-helm 重新 sync、PostSync Job 重新登記規則
+  # （bucket entry 被舊版 entrypoint 覆寫後規則是空的；只改註解不會產生 manifest diff）。
+  S3_EVENTS_LIFECYCLE_PREFIX: "events/"
+  TABLE_COLUMNS: "traces:timestamp,observations:start_time,scores:timestamp,blob_storage_file_log:created_at"
+  # ClickHouse server config 用 remove="1" 停掉的系統日誌（application-langfuse-prod-helm.yaml
+  # 的 clickhouse.extraOverrides 那一串 <xxx_log remove="1"/>）在磁碟上留下的舊表。
+  # 兩處清單必須一致：那邊是「不再寫入」，這裡是「把已寫入的殘留 drop 掉」。
+  # remove="1" 只讓 ClickHouse 不再建表／寫入，不會刪已存在的表；2026-09-22 停掉之後
+  # system.trace_log 約 21.2GiB、text_log 451MiB、metric_log 360MiB、asynchronous_metric_log
+  # 175MiB 一直躺在 /data 上，且因為表本身沒有 TTL、也沒有任何寫入觸發 merge，永遠不會自己消失。
+  REMOVED_SYSTEM_LOG_TABLES: "trace_log,text_log,opentelemetry_span_log,asynchronous_metric_log,metric_log,latency_log,query_metric_log"

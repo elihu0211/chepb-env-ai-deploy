@@ -1,0 +1,22 @@
+# Prod ES sizing（TWCC 正式區專用；與測試區分叢集）。
+# 容量天花板見 infra/k8s/capacity/twcc-prod.yaml；勿假設「與 staging／vLLM 共機」。
+# request 對齊穩態索引負載；limit 留 burst。垂直擴展後若要加大 heap，先改 profile 再改本檔。
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chepb-elasticsearch
+spec:
+  template:
+    spec:
+      containers:
+        - name: elasticsearch
+          env:
+            - name: ES_JAVA_OPTS
+              value: "-Xms1g -Xmx1g"
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1536Mi
+            limits:
+              cpu: "2"
+              memory: 3Gi

@@ -1,0 +1,45 @@
+# EvidenceSpeculationDiscardRatioHigh（chepb-alerts.yaml → chepb.agent）的單元測試。
+# 執行：uv run --no-project --with pyyaml sh infra/prometheus-rule-tests/run.sh（CI：promtool-rules job）
+#
+# 每分鐘的增量：
+#   chepb：consumed 1、mismatch 2 → 丟棄率 2/3，超過 50% 必須觸發。
+#   chepb-staging：consumed 2、mismatch 1，另有大量 not_needed／absent → 丟棄率 1/3；
+#     not_needed／absent 若被算進分子就會超標，必須不觸發。
+rule_files:
+  - chepb-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'chepb_regulations_evidence_speculation_total{namespace="chepb",outcome="consumed",field="none"}'
+        values: '0+1x480'
+      - series: 'chepb_regulations_evidence_speculation_total{namespace="chepb",outcome="mismatch",field="clarified_slot_text"}'
+        values: '0+2x480'
+      - series: 'chepb_regulations_evidence_speculation_total{namespace="chepb-staging",outcome="consumed",field="none"}'
+        values: '0+2x480'
+      - series: 'chepb_regulations_evidence_speculation_total{namespace="chepb-staging",outcome="mismatch",field="query"}'
+        values: '0+1x480'
+      - series: 'chepb_regulations_evidence_speculation_total{namespace="chepb-staging",outcome="not_needed",field="none"}'
+        values: '0+10x480'
+      - series: 'chepb_regulations_evidence_speculation_total{namespace="chepb-staging",outcome="absent",field="none"}'
+        values: '0+10x480'
+    alert_rule_test:
+      # 樣本不足 20 之前不觸發（第 5 分鐘：chepb 分母 15）。
+      - eval_time: 5m
+        alertname: EvidenceSpeculationDiscardRatioHigh
+        exp_alerts: []
+      # 樣本夠了、但還沒撐滿 for: 30m。
+      - eval_time: 20m
+        alertname: EvidenceSpeculationDiscardRatioHigh
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: EvidenceSpeculationDiscardRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+            exp_annotations:
+              summary: "法規諮詢投機證據丟棄率過高（namespace=chepb）"
+              description: "chepb 過去 6 小時需要證據的法規諮詢輪次中，有 66.67% 的投機證據準備沒被採用、整條檢索白做。 先看 chepb_regulations_evidence_speculation_total 的 outcome／field 分布： mismatch 集中在某個 field 代表 predict_turn_state 對該欄位的預測系統性錯誤； failed／task_cancelled 偏高則查檢索子圖本身（RAGFlow、reranker）。"

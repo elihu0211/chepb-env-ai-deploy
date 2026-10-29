@@ -1,0 +1,92 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-bootstrap-admin-reference
+spec:
+  # 新環境第一次部署的空窗補丁：每十分鐘看一眼 ref.admin_dataset_versions，三份行政區參考資料
+  # （鄉鎮界、村里界、全國路名）都載入過就直接結束——只讀資料庫，不碰 data.gov.tw；還沒載入過的才
+  # 下載並載入。第四份道路中心線（約 260MB）刻意不歸這支管：它解析若一直失敗，每十分鐘就重下載一次，
+  # 所以只交給每日那支（新環境的道路高亮最晚晚一天出現，地圖點選照常回行政區）。取代「部署後手動 `kubectl create job --from=cronjob/chepb-sync-admin-reference`」，
+  # 也讓來源當機時每十分鐘重試到載入成功為止。來源有沒有新版仍只由每日的 chepb-sync-admin-reference
+  # 判斷，頻率不是用來追新版的手段。
+  # 同一套「便宜的空狀態檢查、頻繁排程」見 prod-data-init；本檔的 pod 規格與
+  # cronjob-sync-admin-reference.yaml 逐字一致（除了排程、名稱標籤與 --only-missing），改一邊要改兩邊。
+  schedule: "*/10 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。對齊 kg-extraction。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 行政區界下載約 34MB、解析與寫入數十秒，路名再加不到一秒；道路中心線（約每七天一次）下載約 260MB、
+      # 逐筆讀道路圖層數十秒到數分鐘；30 分鐘上限只為擋住卡死的下載。
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-bootstrap-admin-reference
+            postgres-access: "true"
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sync-admin-reference
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.sync_admin_reference", "--only-missing"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            # 本腳本不打 LLM、也不讀 regulations 設定；production 仍要 IDP／Keycloak 設定。
+            - secretRef:
+                name: chepb-app-secret
+            # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "500m"
+                memory: "1Gi"  # 村里界 GeoJSON 全載入記憶體約數百 MB
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 1Gi  # 界線 zip 約 22MB＋解壓 SHP 約 33MB；道路中心線 zip 約 260MB＋只解出道路圖層（數百 MB）＋餘裕

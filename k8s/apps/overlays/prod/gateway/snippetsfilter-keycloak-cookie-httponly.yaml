@@ -1,0 +1,28 @@
+# Keycloak 寫死兩個 cookie 不帶 HttpOnly，realm 設定改不到，只能在 Gateway 補：
+#
+# - KC_AUTH_SESSION_HASH（登入頁發出，60 秒）：給內建 authChecker.js 偵測
+#   「別的分頁已登入」用。自訂主題 components/keycloak-theme/files/template.ftl
+#   沒有載入 authChecker.js，頁面上沒有任何 JS 讀它。
+# - KEYCLOAK_SESSION（登入成功後發出）：給 authChecker.js 與 keycloak-js 的
+#   login-status-iframe 用。前端走 HttpOnly cookie＋整頁轉址，沒有
+#   checkLoginIframe／silentCheckSso（見 httproute-keycloak.yaml 的
+#   X-Frame-Options 註解）。唯一可能受影響的是 Keycloak 內建帳號主控台
+#   （/realms/<realm>/account），產品沒有連到它。
+#
+# 115 年滲透測試初測「Cookie 未設置 HttpOnly 旗標」命中的就是
+# KC_AUTH_SESSION_HASH；KEYCLOAK_SESSION 是登入後才出現、複測登入狀態下
+# 會以同一理由命中的那一個，一併處理。
+#
+# 與 ResponseHeaderModifier 掛在同一個 rule：2026-09-29 在 staging 用拋棄式
+# HTTPRoute 實測過，NGF 2.6.7 回 Accepted=True，cookie 旗標與 set 標頭同時生效。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: keycloak-cookie-httponly
+  namespace: chepb
+spec:
+  snippets:
+    - context: http.server.location
+      value: |
+        proxy_cookie_flags KC_AUTH_SESSION_HASH httponly;
+        proxy_cookie_flags KEYCLOAK_SESSION httponly;

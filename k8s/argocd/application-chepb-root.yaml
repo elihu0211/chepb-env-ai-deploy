@@ -1,0 +1,39 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: chepb-root
+  # app-of-apps: manages all chepb Application + AppProject CRs in infra/k8s/argocd/.
+  # Bootstrap: kubectl apply -f this file (once). Subsequent changes via git push.
+  # No finalizer: cascading delete would wipe all chepb apps.
+  # project: default (not chepb) — root app must use default project to avoid
+  # bootstrap deadlock: if appproject-chepb loses Application whitelist, chepb-root
+  # can no longer sync itself. default project has unrestricted cluster access,
+  # mitigated by path scoping (infra/k8s/argocd/) and branch protection on git.
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://gitlab.com/thuaisse-lab/chepb-1150011621.git
+    targetRevision: main
+    path: infra/k8s/argocd
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  revisionHistoryLimit: 10
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+      # prune: child Application CRs are pruned when their yaml is removed from git.
+      # Cascade behaviour is controlled per-child via resources-finalizer (not here).
+    syncOptions:
+      - CreateNamespace=false
+      - ServerSideApply=true
+      - ServerSideDiff=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

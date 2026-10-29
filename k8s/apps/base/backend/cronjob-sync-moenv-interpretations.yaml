@@ -1,0 +1,135 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-sync-moenv-interpretations
+spec:
+  # 2026-08-31 錯峰調優：移至週六 14:00 UTC（台北 週六 22:00），避開清晨時段
+  schedule: "0 14 * * 6"           # 保留原時鐘；自動排程已併入 chepb-legal-ontology-pipeline
+  # 暫停以免與週流水線雙寫。單階段補跑：kubectl create job --from=cronjob/chepb-sync-moenv-interpretations。
+  suspend: true
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。對齊 kg-extraction。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 2h ceiling: 增量每次爬取規模小（~數百筆），2h 足以覆蓋重試；防 hung pod
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-sync-moenv-interpretations
+            embedding-access: "true"
+            postgres-access: "true"
+            litellm-access: "true"
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sync-moenv-interpretations
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+              - python
+              - -m
+              - chepb.cli.sync_moenv_interpretations
+              - --sync-scope
+              - /etc/chepb/moenv-config.yaml
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            # 跟 chepb-backend 一致引用同一個 regulations flags ConfigMap：sync 與 API 讀到的
+            # REGULATIONS_* 設定才不會分岔（env 只掛在 Deployment 時，CronJob pod 會靜默吃 config.py 預設值）。
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
+            - secretRef:
+                name: litellm-api-key-secret
+            resources:
+              # 爬蟲無本地模型載入（bge-m3 由 chepb-embedding 服務提供）。CPU 僅 HTTP + async 控制流。
+              # Memory：函釋正文與水位讀 PostgreSQL。現行全量函釋規模 4519 筆
+              # （非原估「~數百筆」，2026-08-06 staging 實測 --force 全量重跑確認：啟動 2 分鐘內
+              # 即穩定落在 ~495Mi，Prometheus/cgroup 雙重量測未見隨處理筆數持續增長，屬啟動期
+              # 一次性開銷而非逐筆累積洩漏，512Mi 上限對此已無安全餘裕，實測連續 OOMKilled
+              # 兩次、耗盡 backoffLimit 導致整個 Job 失敗）。
+              requests:
+                cpu: "100m"
+                memory: "512Mi"
+              limits:
+                cpu: "500m"
+                memory: "1536Mi"
+            volumeMounts:
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /etc/chepb/moenv-config.yaml
+              name: moenv-config
+              subPath: moenv-config.yaml
+              readOnly: true
+            - mountPath: /etc/chepb/rag-config.yaml
+              name: rag-config
+              subPath: rag-config.yaml
+              readOnly: true
+          volumes:
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+                - key: law_category_mapping.yaml
+                  path: law_category_mapping.yaml
+          - name: tmp
+            emptyDir:
+              sizeLimit: 100Mi
+          - name: moenv-config
+            configMap:
+              name: chepb-moenv-config
+              items:
+              - key: moenv-config.yaml
+                path: moenv-config.yaml
+          - name: rag-config
+            configMap:
+              name: chepb-rag-config
+              items:
+              - key: rag-config.yaml
+                path: rag-config.yaml

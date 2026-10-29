@@ -1,0 +1,16 @@
+modules:
+  # 對上游 LLM 端點做完整的 TCP → TLS → HTTP 往返。
+  # 目標 https://api.ithu.tw/v1/models 不帶金鑰，正常回 401（實測）：401 代表「封包通、TLS 通、
+  # 應用層有回應」，這正是要證明的事；不帶金鑰也避免把機密放進探針。
+  # 2xx／401／403 算通；5xx（含前置代理的 502／503）、逾時、TLS 失敗都算不通。
+  # 只走 IPv4：叢集 pod 沒有全域 IPv6（見 litellm deployment.yaml 的 sitecustomize 註解）。
+  llm_upstream_https:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      valid_status_codes: [200, 401, 403]
+      fail_if_not_ssl: true
+      follow_redirects: false
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false

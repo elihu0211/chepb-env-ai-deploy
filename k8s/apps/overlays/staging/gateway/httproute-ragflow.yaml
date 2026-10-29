@@ -1,0 +1,48 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chepb-staging-ragflow
+  namespace: chepb-staging
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+      namespace: nginx-gateway
+      sectionName: ragflow-staging-websecure
+  hostnames:
+    - ragflow.chepb-staging.envkm.thu.edu.tw
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        # 最小安全 header：RAGFlow 為第三方 SPA，不套 chepb frontend 的嚴格 CSP
+        # （strict CSP 會擋掉 RAGFlow 自帶 inline script / 動態 asset）。同 langfuse。
+        # X-Frame-Options / frame-ancestors / Permissions-Policy 不影響 script-src
+        # 等資源載入規則，可安全加上防 clickjacking。
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            add:
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - name: Referrer-Policy
+                value: strict-origin-when-cross-origin
+              - name: X-Frame-Options
+                value: DENY
+              - name: Content-Security-Policy
+                value: "frame-ancestors 'none'"
+              - name: Permissions-Policy
+                value: "geolocation=(), microphone=(), camera=()"
+      backendRefs:
+        - name: chepb-ragflow
+          group: ""
+          kind: Service
+          weight: 1
+          port: 80
+# NOTE: 無 HTTP→HTTPS redirect HTTPRoute — per-hostname port-80 listener 會與
+# cert-manager acme-http01 wildcard listener 在 HTTP-01 challenge 期間衝突（同 langfuse）。
+# port 80 流量 fall through 至 acme-http01；客戶直接使用 HTTPS URL。

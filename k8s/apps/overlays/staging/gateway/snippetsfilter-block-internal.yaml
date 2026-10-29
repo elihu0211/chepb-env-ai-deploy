@@ -1,0 +1,11 @@
+# 見 prod/gateway/snippetsfilter-block-internal.yaml 說明。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: block-internal-404
+  namespace: chepb-staging
+spec:
+  snippets:
+    - context: http.server.location
+      value: |
+        return 404;

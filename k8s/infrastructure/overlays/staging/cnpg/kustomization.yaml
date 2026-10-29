@@ -1,0 +1,35 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - networkpolicy.yaml
+  - cnpg-apiserver-cilium.yaml
+  # cluster.yaml/pooler-rw.yaml/database-litellm.yaml/database-ragflow.yaml/
+  # scheduled-backup.yaml 原本各自是 base/datastores/ 對應檔案的獨立副本，靠人工
+  # 保持同步（2026-07-21 refactor：改引用共用的 base/cnpg-core/ + patches 覆蓋
+  # staging 真正不同的欄位）。kustomize 的預設 load restrictor 不准跨 overlay 邊界
+  # 直接引用單一裸檔案（只有「目錄 + 該目錄自己的 kustomization.yaml」這種巢狀
+  # base 引用才被允許，比照上面 ../../base/rbac 的既有寫法），所以不能直接寫
+  # ../../../base/datastores/cluster-postgres.yaml 這種單檔路徑，而是把這幾個 CNPG
+  # 資源抽成獨立的 base/cnpg-core/ 子目錄一起引用。database-litellm.yaml/
+  # database-ragflow.yaml 跟 base 唯一的差異只有 namespace，靠上層
+  # （overlays/staging/kustomization.yaml）的頂層 namespace: chepb-staging 轉換器
+  # 處理，完全不需要 patch。pooler-rw.yaml 則是環境規模刻意不同（staging pgbouncer
+  # pool/resources 比 prod 小一號、且沒有 livenessProbe），靠 pooler-patch.yaml 保留
+  # 這個真實差異。database-keycloak.yaml 曾經是 staging 專屬——2026-06-05 補上時
+  # prod 還沒真的跑過，沒人發現 prod 其實同樣缺這個 Database CRD（TWCC bootstrap
+  # 才第一次真正跑 prod，Keycloak 直接因為 database "keycloak" does not exist 起不來）。
+  # 現已併回 base/cnpg-core/database-keycloak.yaml，跟 app/ragflow/litellm 同樣待遇。
+  - ../../../base/cnpg-core
+patches:
+  - path: cluster-patch.yaml
+    target:
+      kind: Cluster
+      name: chepb-postgres
+  - path: pooler-patch.yaml
+    target:
+      kind: Pooler
+      name: chepb-postgres-pooler-rw
+  - path: scheduled-backup-patch.yaml
+    target:
+      kind: ScheduledBackup
+      name: chepb-postgres-backup

@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - chepb-alerts.yaml
+  - backup-health.yaml
+  - cilium-hubble-alerts.yaml
+  - nginx-gateway-alerts.yaml
+  - cluster-critical-alerts.yaml
+  - golden-eval-alerts.yaml
+  - llm-upstream-alerts.yaml

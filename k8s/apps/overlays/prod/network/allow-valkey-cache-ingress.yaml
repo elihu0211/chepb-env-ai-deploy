@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-valkey-cache-ingress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-valkey-cache
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              valkey-cache-access: "true"
+      ports:
+        - protocol: TCP
+          port: 6379
+    # 刻意不放 internal-access-proxy（內網直連，同 allow-valkey-ingress 那條）：
+    # 這裡放的是可重算的快取，本機開發走 port-forward 到 staging 的對應埠即可，不需要
+    # 額外開一條直連路徑。

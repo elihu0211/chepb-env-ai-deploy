@@ -1,0 +1,15 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-backfill-chunk-positions
+spec:
+  suspend: false
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: backfill-chunk-positions
+              env:
+                - name: ENVIRONMENT
+                  value: staging

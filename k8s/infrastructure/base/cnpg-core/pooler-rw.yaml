@@ -1,0 +1,81 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: chepb-postgres-pooler-rw
+  namespace: chepb
+spec:
+  cluster:
+    name: chepb-postgres
+  instances: 1
+  type: rw
+  # 2026-07-21 session → transaction：session pooling 下一條真連線整個 client
+  # session 期間都被鎖死，即使 client 大部分時間在發呆也不能借給別人，撐更高並發
+  # 只能不斷加大 default_pool_size（治標）。transaction pooling 讓連線在每個交易
+  # 結束後立刻歸還共用池，同樣連線數服務的並發數是質變，才是根治。
+  #
+  # 唯一代價是具名 prepared statement 在 transaction pooling 下可能因為交易被
+  # 分派到不同後端連線而找不到——用 max_prepared_statements 啟用 pgbouncer
+  # 1.25.1（CNPG 0.28.2 內建版本，遠高於此功能所需的 1.21 門檻）原生的協定層
+  # 追蹤機制解決，不需要停用 asyncpg/psycopg3/Prisma 各自的 statement cache。
+  # 已在 staging 驗證：切換當下 13 秒內的一次性 prepared statement 錯誤（新舊
+  # pool mode 交界處，被 client 端重試機制悄悄吸收，無使用者可見影響）之後，
+  # 真實 DAST 掃描（多樣化已登入 API 流量）與 3 個並發真實 LangGraph 諮詢對話
+  # （含 checkpointer 讀寫，三個連線池裡設定最激進的一個）皆乾淨無誤。
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      # Clients queued rather than rejected when pool is full。這是 client 端硬上限，超過直接拒絕：
+      # backend 每 pod 最多 70 條（2 workers × (SQLAlchemy 10+10 + checkpointer 15)，見
+      # backend/src/chepb/platform/db/engine.py）× HPA maxReplicas 4 = 280，其餘留給走 pooler 的
+      # CronJob。調 workers／pool 大小／maxReplicas 時要回來重算。staging 共用此值，不另覆寫。
+      max_client_conn: "400"
+      # Max real postgres connections held by this Pooler
+      default_pool_size: "20"
+      reserve_pool_size: "5"
+      # Release idle server connections after 10 min (prevents postgres idle pile-up)
+      server_idle_timeout: "600"
+      # 2026-09-22：角色層 Postgres 設定（如 ALTER ROLE ... SET statement_timeout，見
+      # backend/alembic/env.py）只在**新**連線建立時套用，不會回溯到既有連線。PgBouncer
+      # 未設此值時退回套件預設 3600（1 小時）——當天實測：migration 已成功執行、直連
+      # Postgres 查角色 rolconfig 已是新值，但經 pooler 查詢仍是舊值，因為既有 server
+      # 連線比 migration 還早建立，且持續有流量、從未閒置滿 10 分鐘觸發
+      # server_idle_timeout。最後靠人工對兩區各執行一次 `RECONNECT app`／`PAUSE`+`RESUME`
+      # 才立即生效。
+      #
+      # 設短這個值把「連線何時換新」的最壞情況從無界（取決於流量何時閒置，或最長
+      # 1 小時）收斂成固定上限：任何角色層設定變更部署後最多 15 分鐘內自動套用到
+      # 所有連線，不需要人工介入，適用於未來任何一次類似變更，不只是這次的
+      # statement_timeout。900s 是刻意的折衷——比 server_idle_timeout 略長（避免兩者
+      # 打架），又遠短於預設的 3600s；比這更短會增加真實重連（TLS handshake + 認證）
+      # 的頻率，對這種一年改不了幾次的設定不值得。
+      #
+      # 這不是即時生效的替代品：deploy 當下那一刻仍有最多 15 分鐘的過渡期，跟這次一樣
+      # 需要立即驗證時，仍可對 pooler 執行 RECONNECT/PAUSE+RESUME（需要 pgbouncer pod
+      # 內的 unix socket 存取——machine 沒有現成的 TCP admin 憑證可讓 migration job
+      # 自動觸發，見該次事故討論：新增這條路徑等於為一年改沒幾次的設定常態維護一組
+      # 新憑證，不值得）。
+      server_lifetime: "900"
+      # Keep-alive so kubernetes networkpolicies don't drop idle client connections
+      tcp_keepalive: "1"
+      max_prepared_statements: "200"
+  template:
+    metadata:
+      labels:
+        app: chepb-postgres-pooler-rw
+    spec:
+      containers:
+        - name: pgbouncer
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          livenessProbe:
+            tcpSocket:
+              port: 5432
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            failureThreshold: 3
+            timeoutSeconds: 5

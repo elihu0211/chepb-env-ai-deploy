@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: staging-valkey
+  namespace: chepb-staging
+  # servicemonitor-valkey.yaml 的 selector 比對這裡（Service 自己的 metadata.labels），
+  # 不是下面 spec.selector（那是選 pod 用的）——缺了這個 label，Prometheus 端 targets
+  # 永遠是 0（見 apps/base/embedding/service.yaml 同一段註解與踩過的雷）。
+  labels:
+    app: staging-valkey
+spec:
+  # Deployment 不需要 StatefulSet 的 stable pod DNS（Headless clusterIP: None）；
+  # 改為普通 ClusterIP，讓後端用 staging-valkey:6379 當固定虛擬 IP 連線，
+  # pod 重建後 IP 變動不影響連線。
+  selector:
+    app: staging-valkey
+  ports:
+  - name: valkey
+    port: 6379
+    targetPort: 6379
+    protocol: TCP
+  - name: metrics
+    port: 9121
+    targetPort: 9121
+    protocol: TCP

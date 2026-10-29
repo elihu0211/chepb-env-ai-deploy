@@ -1,0 +1,98 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-embedding
+spec:
+  # staging-rightsize-ci-concurrent：2→1 回收 ~5Gi steady requests，讓節點帳本
+  # max_concurrent≥2。
+  # prod 本來就是 replicas=1（TWCC 核數限制）；共機 64Gi 的瓶頸是 RAM 不是核。
+  # 禁止為「善用 28 核」加回第二副本（常駐第二副本＝永久多 ~5Gi steady request）——
+  # 核應用垂直並行吃，見 OpenSpec。
+  replicas: 1
+  # base 的 maxSurge:0/maxUnavailable:1（deployment.yaml:15-19）是配合 base 原本
+  # replicas:2 設計的：「同時不超過 2 個 pod、滾動時至少留 1 個」，2026-06-19 那次
+  # 改動的目的正是「去單點＋零停機」。這裡把 replicas 覆寫成 1 後繼承同一組
+  # maxSurge/maxUnavailable，語意悄悄變成「0 或 1 個 pod」——單副本滾動時保證有一段
+  # 零可用後端的空窗，等於默默重新引入 2026-06-19 那次要消除的單點問題（2026-08-25
+  # golden-eval h-09 診斷實測撞到：pod 重建後 55-66 秒內查詢仍失敗，RAGFlow embedding
+  # 全斷）。
+  # 改成 maxSurge:1/maxUnavailable:0：rollout 期間短暫多一個 pod，但這個 surge pod
+  # 通過 /health（bootstrap.is_model_ready()，兩個模型都真的載入完成才 200，見
+  # backend/src/chepb/embedding/readiness.py）前不會被排進 Service Endpoints、不接
+  # 流量、不佔 inference gate 的 serving 容量——跟「常駐加第二副本」是不同的資源形狀，
+  # 不牴觸上面「禁止常駐第二副本」那條。2026-08-25 實測 staging 節點：RAM 用量 71%
+  # （free ~15Gi）、request 73%（未預訂 ~15.6Gi），遠高於 surge pod 需要的量
+  # （request 5Gi／idle RSS 實測約 2GB，見 app.py 模組 docstring）。
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    spec:
+      containers:
+        - name: embedding
+          resources:
+            requests:
+              # memory 不在此覆寫：2026-08-19 曾因「rerank 移交 chepb-tei-reranker」把 request
+              # 由 5Gi 降到 3.5Gi，2026-08-24 TEI 移除、rerank 移回本服務且改用 fp32 後，該
+              # 前提不再成立。新的常駐估算兩區一致，已收斂回 base（5Gi，見
+              # base/embedding/deployment.yaml 註解），此處不再重複宣告。
+              # 2026-09-23 4→1。原註解寫「單副本時拉高 CPU request，forward pass 可吃多核」
+              # ——這個因果是錯的：requests.cpu 是 cgroup cpu.shares 的權重，只在節點真的
+              # 有人跟你搶核時決定分配比例，從來不預留核心；能吃多少核由下面的
+              # limits.cpu 決定（維持 14 不動，爆發上限與 gate 不變式完全不受影響）。
+              # 代價是這 4 核從排程那一刻起就被 ResourceQuota 實扣：單副本 + maxSurge:1
+              # 的滾動更新要一次騰出 4 核，2026-09-22 就是這樣撞上
+              # `exceeded quota: chepb-staging-quota, requested: requests.cpu=4`，
+              # ProgressDeadlineExceeded、Argo Degraded，staging embedding 卡在舊映像
+              # 推不上去。prod 同一支服務跑的是 base 的 500m（見
+              # base/embedding/deployment.yaml），節點實測 CPU 使用率 4%（1.37/27.6 核），
+              # 1 核的權重在這台機器上沒有任何競爭對手。
+              cpu: "1"
+            # limits.memory 曾在 2026-08-05 跟著 EMBEDDING_GATE_CAPACITY=2 一起拉到
+            # 12Gi，配合的容量變更已回退（見 patch-embedding-runtime-config.yaml 的
+            # incident 記錄——node CPU 過載無 cgroup limit 保護，整台機器當機需強制
+            # 重開機）。曾退回繼承 base 的 6Gi。
+            #
+            # 2026-08-06：EMBEDDING_GATE_CAPACITY_MAX 這次真的開到 2（不是 shadow mode
+            # 純觀察，controller 會真的呼叫 set_capacity()）——6Gi 只夠 capacity=1（單次
+            # forward pass 2-4GB + 模型常駐 ~1.4GB），容量真的用到 2 時會重演最一開始那次
+            # OOM 量級的風險。跟著拉回 12Gi = 2×4GB(單次最壞情況) + ~2GB 模型常駐與緩衝
+            # ——這正是 2026-08-05 當天原本的算法，這次記憶體風險是真實存在的，不是像
+            # limits.cpu 那次「只補硬上限、容量沒真的變」的風險中性變更。
+            #
+            # limits.cpu 是那次事故後補上的缺口（openspec/changes/
+            # embedding-gate-adaptive-concurrency design.md 決策 2 的 Phase 2）：以前
+            # 刻意不設，靠「容量=1、單次 forward pass 執行緒數封頂
+            # EMBEDDING_THREAD_BUDGET」這個隱性假設頂著。2026-08-06 從 12→14，同時
+            # EMBEDDING_THREAD_BUDGET 從 10→6、EMBEDDING_GATE_CAPACITY_MAX 開到 2（見
+            # patch-embedding-runtime-config.yaml）——這次三個數字一起改，不是先開容量
+            # 上限再回頭補 CPU limit。現行不變量是 (EMBEDDING_THREAD_BUDGET − 1) +
+            # capacity_max ≤ limits.cpu(14) × 90%（check-embedding-gate-capacity-cpu-budget.py，
+            # 推導見 patch-embedding-runtime-config.yaml），當時的 capacity × budget 算法已作廢。這個 node 其他
+            # 服務基準用量約 10.5 核（infra/k8s/capacity/staging-server.yaml
+            # steady_hpa_max），14+10.5=24.5，28 核節點仍留 ~3.5 核真實餘裕。
+            #
+            # 14→16（2026-09-28，與 prod 同步讓 EMBEDDING_THREAD_BUDGET 回 12）：
+            # (12 − 1) + 3 = 14 需要 limits.cpu ≥ 14 / 0.9 ≈ 15.6，取 16。依本節點自己的
+            # 帳推導而非照抄 prod：allocatable 27.6 核，其餘 pod 的 requests 合計約 9.7 核，
+            # 16 + 9.7 = 25.7 仍在 allocatable 內；7 天實測其他容器尖峰 3.5 核、非容器
+            # 系統負載尖峰 1.6 核，16 + 3.5 + 1.6 = 21.1，離 28 核實體還有餘裕。
+            #
+            # ⚠ 只有一個 limits: block——曾經在這裡不小心寫成兩個分開的 limits: key
+            # （一個給 memory 一個給 cpu），YAML 重複 key 會讓後者靜默蓋掉前者，memory
+            # 那段直接消失沒有任何錯誤訊息。合併驗證用 `kubectl kustomize` render 後
+            # 確認兩個值都真的出現在同一個 limits 底下，不能只看檔案內容以為改了就有效。
+            #
+            # 2026-08-08：12Gi→16Gi，跟著 EMBEDDING_GATE_CAPACITY_MAX 2→3（見
+            # patch-embedding-runtime-config.yaml）調整。這裡是 limits.cpu 那次「乘積不變
+            # 純風險中性」不適用的地方——記憶體風險不是 capacity×thread_budget 這個乘積
+            # 決定的，是 capacity 本身：每個並發 slot 各自佔用 ~2-4GB activation
+            # tensors，跟該 slot 用幾個執行緒無關。capacity_max 從 2 變 3，即使
+            # thread_budget 同步調降，最壞情況同時在跑的 forward pass 數量還是多了一個。
+            # 沿用既有算法：capacity_max(3) × 4GB(單次最壞情況) + ~4GB 模型常駐與緩衝
+            # = 16GB。
+            limits:
+              memory: 16Gi
+              cpu: "16"

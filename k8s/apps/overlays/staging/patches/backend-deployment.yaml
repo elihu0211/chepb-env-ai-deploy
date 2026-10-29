@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-backend
+spec:
+  # strategy 不再覆寫：改回吃 base 的 maxSurge:1/maxUnavailable:0（surge-first，
+  # 同 prod）。staging quota 52→56Gi 已補足 surge 餘裕，見 resourcequota.yaml 註解。
+  template:
+    spec:
+      containers:
+        - name: backend
+          env:
+            # Staging admin client：base 預設 KEYCLOAK_ADMIN_CLIENT_ID=chepb-admin 在
+            # chepb-staging realm 不存在（realm 內 client 為 chepb-staging-admin），須在此 override，
+            # 否則 client_credentials 取 admin token 會 invalid_client、帳號管理 Keycloak 寫操作全失效。
+            - name: KEYCLOAK_ADMIN_CLIENT_ID
+              value: "chepb-staging-admin"
+            # 壓測（scripts/loadtest）用 DAST 的 service account 打問答端點，單一身分只有一個限速額度，
+            # 沒豁免就模擬不了多人。豁免的只是每帳號限速，授權照常；prod 不設這個值（預設空）。
+            - name: LLM_RATE_LIMIT_EXEMPT_AZPS
+              value: "chepb-staging-dast-scanner"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://langfuse-web.langfuse.svc.cluster.local:3000/api/public/otel"
+            - name: LANGFUSE_OTLP_AUTH_HEADER
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-backend-otlp
+                  key: LANGFUSE_OTLP_AUTH_HEADER
+            # IMPORTANT: OTEL_EXPORTER_OTLP_HEADERS uses $(LANGFUSE_OTLP_AUTH_HEADER) K8s env-var interpolation.
+            # Kubernetes resolves $(VAR) in env array order — LANGFUSE_OTLP_AUTH_HEADER MUST appear before
+            # this entry. Do NOT reorder these two entries, and do NOT add LANGFUSE_OTLP_AUTH_HEADER or
+            # OTEL_EXPORTER_OTLP_HEADERS in the base deployment (which would break the merge-order guarantee).
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              value: "Authorization=Basic $(LANGFUSE_OTLP_AUTH_HEADER),x-langfuse-ingestion-version=4"

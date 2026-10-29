@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-embedding
+  # ServiceMonitor(見 servicemonitor.yaml)的 selector.matchLabels 比對的是這裡
+  # (Service 自己的 metadata.labels)，不是下面 spec.selector（那是選 pod 用的）——
+  # 兩個完全不同欄位，缺了這個 label Prometheus 端的 relabel keep 規則會把每個候選
+  # target 全部篩掉，scrape job 存在但 targets 永遠是 0。比照 chepb-ingest-controller
+  # / chepb-backend 等既有 Service 都同時有這個 label。
+  labels:
+    app: chepb-embedding
+spec:
+  selector:
+    app: chepb-embedding
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000

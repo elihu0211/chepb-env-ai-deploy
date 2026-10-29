@@ -1,0 +1,39 @@
+# ── ACME HTTP-01 solver ingress（cluster-wide，涵蓋所有現在及未來的 namespace）──
+# cert-manager 觸發 HTTP-01 核發/續約時，會在「憑證所在 namespace」動態建立臨時
+# cm-acme-http-solver-* pod（label 僅有 acme.cert-manager.io/http01-solver=true，
+# 不會有任何服務專屬 label）。若該 namespace 有 default-deny-external-ingress
+# 之類的全擋 ingress policy，這個臨時 pod 不會被任何既有 allow 規則涵蓋，
+# self-check 會靜默 timeout，Challenge 卡 pending，Certificate 卡 Issuing，
+# 續約永遠不會成功（根因案例：argocd namespace 的 argocd-tls 於 2026-07-14
+# 首次自動續約即踩雷——NetworkPolicy 2026-05-25 上線時，chepb/chepb-staging/
+# langfuse 等 apps 層 namespace 都補了對應規則，但 argocd 這個 infrastructure
+# 層漏補）。
+#
+# 用 CiliumClusterwideNetworkPolicy 一次涵蓋所有 namespace，往後新增 infra 層
+# namespace 不需要記得再補一份重複規則。與 apps 層既有的 per-namespace
+# allow-acme-solver-ingress（chepb/chepb-staging/langfuse）並存不衝突——Cilium
+# 對同一 endpoint 的多份 policy 採 OR 語義疊加。
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: allow-acme-http01-solver-ingress
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  endpointSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: "k8s:io.kubernetes.pod.namespace"
+              operator: In
+              values: ["nginx-gateway"]
+            - key: "k8s:app.kubernetes.io/name"
+              operator: In
+              values: ["nginx-gateway", "cluster-gateway-nginx"]
+      toPorts:
+        - ports:
+            - port: "8089"
+              protocol: TCP

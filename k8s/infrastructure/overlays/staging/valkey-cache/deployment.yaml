@@ -1,0 +1,129 @@
+# 純快取實例，與 staging-valkey（state，noeviction）分離。理由與規格對齊
+# infrastructure/base/datastores/deployment-valkey-cache.yaml（prod），staging 只是
+# maxmemory 依 quota 餘裕縮小。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: staging-valkey-cache
+  namespace: chepb-staging
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: staging-valkey-cache
+  template:
+    metadata:
+      labels:
+        app: staging-valkey-cache
+        environment: staging
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: valkey
+        image: valkey/valkey:9.1.0@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        command:
+        - valkey-server
+        - --requirepass
+        - $(VALKEY_PASSWORD)
+        - --appendonly
+        - 'no'
+        - --save
+        - ''
+        - --maxmemory
+        - 96mb
+        - --maxmemory-policy
+        - allkeys-lru
+        ports:
+        - containerPort: 6379
+          protocol: TCP
+        env:
+        # 與 staging-valkey 共用同一組密碼（同 prod 的理由：拆分是為了淘汰策略隔離，
+        # 不是存取邊界隔離）。
+        - name: VALKEY_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: staging-valkey-secret
+        - name: REDISCLI_AUTH
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: staging-valkey-secret
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sleep", "3"]
+        # 探針與不設 CPU limit 的理由同 prod infrastructure/base/datastores/
+        # statefulset-valkey.yaml 同一段註解。
+        livenessProbe:
+          tcpSocket:
+            port: 6379
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        readinessProbe:
+          exec:
+            command: ["valkey-cli", "-e", "ping"]
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        # requests.memory 48Mi→64Mi（2026-09-22）：7 天工作集最高 52.5MiB，已超過原本的
+        # 48Mi（用量超過 requests 的 pod 在節點記憶體壓力時最先被驅逐）。
+        resources:
+          limits:
+            memory: 192Mi
+          requests:
+            cpu: 25m
+            memory: 64Mi
+        volumeMounts:
+        - mountPath: /data
+          name: valkey-data
+      - name: redis-exporter
+        image: oliver006/redis_exporter:v1.79.0@sha256:67e175f144212fe5796b3134dae1f3db33782b57dc53f7c6f5d938f8f70d9754
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        env:
+        - name: REDIS_ADDR
+          value: redis://localhost:6379
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: staging-valkey-secret
+        ports:
+        - name: metrics
+          containerPort: 9121
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 10m
+            memory: 8Mi
+          limits:
+            memory: 64Mi
+      volumes:
+      - name: valkey-data
+        emptyDir:
+          sizeLimit: 1Gi

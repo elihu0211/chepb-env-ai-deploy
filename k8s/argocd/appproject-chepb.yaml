@@ -1,0 +1,174 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: chepb
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  # chepb 應用層：chepb-apps-*／chepb-infrastructure-*（appset 生成）、
+  # chepb-network-staging、langfuse-helm／langfuse-prod-helm、etcd-backup。
+  #
+  # 2026-08-31 拆分：原本這個 AppProject 涵蓋全部 15+ 個互不相干的平台元件
+  # Application（argocd 自身／CNI／可觀測性／各種 controller），單一巨型
+  # clusterResourceWhitelist 讓 ArgoCD 孤兒偵測把 sibling Application 合法管理的
+  # cluster-scoped 資源（ClusterRole／CRD／Webhook／APIService／cilium.io CRD 等）
+  # 互相誤判成彼此的 OrphanedResourceWarning——這些種類天生沒有 namespace 邊界，
+  # project 白名單越寬，誤判池越大（見 ArgoCD 官方文件 orphaned-resources
+  # "Use only on projects with well-scoped namespaces" 的警語）。現依實際權責拆成
+  # 四個 project：這個（應用層）、chepb-cluster-core（argocd 自身＋CNI／叢集網路）、
+  # chepb-observability（監控堆疊）、chepb-platform-controllers（共用 controller／
+  # operator）。各自 whitelist 只列出該分組成員真正需要的種類。
+  #
+  # spec.description 上限 255 bytes（含中文會很快超），故詳細說明搬到這裡當註解，
+  # description 欄位只留一行摘要。
+  description: 【業務租戶】彰化環保局法規諮詢平台（後端、前端、Keycloak、RAGFlow 等工作負載）
+  sourceRepos:
+    - https://gitlab.com/thuaisse-lab/chepb-1150011621.git
+    # langfuse helm chart
+    - https://langfuse.github.io/langfuse-k8s
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: chepb
+    - server: https://kubernetes.default.svc
+      namespace: chepb-staging
+    - server: https://kubernetes.default.svc
+      namespace: nginx-gateway
+    # chepb-network-staging 的 sealed-secrets-cert-expose.yaml：對外曝露
+    # sealed-secrets controller UI 的 Certificate/HTTPRoute/ReferenceGrant/
+    # NetworkPolicy，這幾個資源直接建在 sealed-secrets 命名空間（controller 本身
+    # 由 chepb-platform-controllers project 的 sealed-secrets Application 管理，
+    # 這裡只是同一個 namespace 底下的網路曝露層資源，兩個 project 互不重疊擁有權）。
+    - server: https://kubernetes.default.svc
+      namespace: sealed-secrets
+    - server: https://kubernetes.default.svc
+      namespace: etcd-backup
+    # Langfuse self-hosted LLM observability (staging + prod).
+    - server: https://kubernetes.default.svc
+      namespace: langfuse
+    - server: https://kubernetes.default.svc
+      namespace: langfuse-prod
+    # system-upgrade-controller: k3s automated rolling upgrades (chepb-infrastructure-prod)
+    - server: https://kubernetes.default.svc
+      namespace: system-upgrade
+    # chepb-apps 自帶的應用層告警規則（apps/overlays/staging/observability/
+    # prometheus-rules.yaml 的 chepb-staging-alerts），跟 kube-prometheus-stack 一樣
+    # 建在 monitoring namespace 讓 operator 撿到，但這份規則本身是應用團隊維護、隨
+    # app repo 版本走，權責上屬於這個 project，不屬於 chepb-observability。
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+  clusterResourceWhitelist:
+    # chepb-infrastructure-{staging,prod} 的 base/storage-classes
+    - group: storage.k8s.io
+      kind: StorageClass
+    # nginx-gateway-fabric（chepb-infrastructure-prod／chepb-network-staging）＋
+    # system-upgrade-controller 各自的 ClusterRole/ClusterRoleBinding
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    # base/namespace（chepb namespace）、apps overlay（chepb-staging namespace）、
+    # system-upgrade-controller（system-upgrade namespace）
+    - group: ''
+      kind: Namespace
+    # chepb-apps 自帶的 PriorityClass 物件（與 platform-priorityclasses 管理的
+    # 平台層 PriorityClass 是不同物件，同一種 kind 分屬兩個 project 互不影響）
+    - group: scheduling.k8s.io
+      kind: PriorityClass
+    # nginx-gateway-fabric GatewayClass
+    - group: gateway.networking.k8s.io
+      kind: GatewayClass
+    # nginx-gateway-fabric CRDs（chepb-infrastructure-prod／chepb-network-staging）、
+    # system-upgrade-controller 的 plans.upgrade.cattle.io CRD
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    # cert-manager ClusterIssuer (letsencrypt-prod / letsencrypt-staging)，由
+    # chepb-network-staging／chepb-infrastructure-prod 宣告
+    - group: cert-manager.io
+      kind: ClusterIssuer
+  # namespaced 資源類型全開：信任邊界是上面的 sourceRepos／destinations，不是種類清單。
+  # Argo CD 官方（declarative-setup 的 AppProject 範例）對自家受信任 repo 的作法就是
+  # 全開 namespaced、只用 namespaceResourceBlacklist 擋特例。
+  #
+  # 為什麼不再逐一列名：本 project 追 main 的 AppProject 與追 deploy tag 的
+  # chepb-apps-* 走不同發布通道，逐種類白名單必然與 manifest 版本錯位——2026-09-03
+  # RateLimitPolicy、2026-10-10 ScaledObject、2026-10-14 VPA（白名單隨 manifest 同一個
+  # commit 移除、prod tag 尚帶舊 manifest）三次都是整批 sync 被
+  # "is not permitted in project" 拒絕。cluster-scoped 白名單維持逐項列名（影響面
+  # 在叢集層，且 CRD／ClusterRole 這類本來就該審）。
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  sourceNamespaces:
+    - argocd
+  orphanedResources:
+    warn: true
+    ignore:
+      # cert-manager 由 git 裡的 Certificate 產生的 TLS Secret：無 ownerReference、
+      # 無 ArgoCD tracking annotation，一律會被判成孤兒資源。
+      #
+      # 2026-09-04：從逐一列名改成 glob。ArgoCD 官方明文支援 name 欄位用 glob
+      # （user-guide/orphaned-resources.md 的 `name: "*.example.com"` 範例）。
+      # 逐一列名的問題不是清單長，是它把「新增一張憑證」變成一個要人記得同步做
+      # 的維護動作——2026-09-04 的 chepb-dast-ephemeral-tls 就同時漏掉了這一條和
+      # ClusterIssuer solver。本專案所有 cert-manager Certificate 的 secretName
+      # 都以 -tls 結尾（唯一例外是下面單列的 nginx-gateway-ca），glob 之後新增
+      # 憑證不必再動這個檔案。
+      #
+      # 代價：真正該被注意的孤兒 Secret 若剛好以 -tls 結尾也會被一併忽略。可接受
+      # ——orphanedResources 是 warn: true（僅警告、不影響 health、不阻擋 sync），
+      # 而這個 project 的 namespace 白名單本來就限縮在 chepb 自家 namespace。
+      - kind: Secret
+        name: "*-tls"
+      # nginx-gateway-fabric 控制面／data-plane mTLS 的 CA——secretName 不以 -tls
+      # 結尾，是上面 glob 的唯一例外，故單獨列名。同組的 agent-tls／server-tls
+      # 已被 glob 涵蓋。
+      - kind: Secret
+        name: nginx-gateway-ca
+      # staging reconcile-base-image-pin CronJob 自我輪替後寫回的 GitLab token；刻意不進
+      # Git（git 裡只有 SealedSecret 種子，re-unseal 會蓋回撤銷值），見該 CronJob 註解。
+      - kind: Secret
+        name: base-image-pin-reconciler-rotated
+      # Jobs spawned by CronJobs or manual kubectl create job are not in git manifests
+      - group: batch
+        kind: Job
+      # CertificateRequest and Order are spawned by cert-manager from Certificate resources
+      - group: cert-manager.io
+        kind: CertificateRequest
+      - group: acme.cert-manager.io
+        kind: Order
+      # StatefulSet volumeClaimTemplate PVCs (seaweedfs / valkey / elasticsearch
+      # data volumes) are created by the StatefulSet controller and DELIBERATELY carry no
+      # ownerReference — Kubernetes leaves them unowned so deleting the StatefulSet never
+      # deletes its data. They thus have no argocd tracking annotation and ArgoCD flags
+      # them as orphaned, degrading the app. PVC lifecycle is owned by the StatefulSets,
+      # not managed directly here, so ignore them.
+      - kind: PersistentVolumeClaim
+      # CNPG operator auto-creates this ConfigMap in every namespace with a Cluster;
+      # it has no ownerReference and is not in git manifests.
+      - kind: ConfigMap
+        name: cnpg-default-monitoring
+      # NGINX Gateway Fabric 控制器對每個 Gateway 資源（這裡是 cluster-gateway）自動
+      # provision 一份專屬 data-plane：Deployment/Service/ServiceAccount/ConfigMap/Secret，
+      # 命名規則固定是 `<gateway 名稱>-nginx`（見 gateway.nginx.org 官方架構文件），這些
+      # 都由控制器直接建立、無 ownerReference、無 argocd tracking annotation——跟上面
+      # cert-manager 自動產生 CertificateRequest/Order 同一種模式，只是換一個控制器。
+      # 2026-08-14 查證：`chepb-network-staging` Application 的 OrphanedResourceWarning
+      # 自 2026-08-05 就存在，即上面這批一直沒補進忽略清單；已用
+      # `kubectl get <resource> -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/tracking-id}'`
+      # 逐一核對確認這 7 項確實無人追蹤（NetworkPolicy 那 3 個候選經同樣核對後排除——
+      # 它們由另一個 Application「infrastructure-networkpolicy」追蹤，本來就不是孤兒）。
+      - kind: Deployment
+        name: cluster-gateway-nginx
+      - kind: Service
+        name: cluster-gateway-nginx
+      - kind: ServiceAccount
+        name: cluster-gateway-nginx
+      - kind: ConfigMap
+        name: cluster-gateway-nginx-agent-config
+      - kind: ConfigMap
+        name: cluster-gateway-nginx-includes-bootstrap
+      - kind: ConfigMap
+        name: nginx-includes-bootstrap
+      - kind: Secret
+        name: cluster-gateway-nginx-agent-tls

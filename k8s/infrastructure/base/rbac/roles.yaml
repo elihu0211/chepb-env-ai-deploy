@@ -1,0 +1,56 @@
+# ── chepb-readonly Role ───────────────────────────────────────
+# 監控人員、PM — 唯讀觀察，無法異動任何資源
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chepb-readonly
+  namespace: chepb
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - pods/log
+      - services
+      - endpoints
+      - configmaps
+      - events
+      - persistentvolumeclaims
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - replicasets
+      - statefulsets
+    verbs: ["get", "list", "watch"]
+---
+# ── chepb-developer Role ─────────────────────────────────────
+# 後端/前端工程師 — 可查 log、exec 進 pod、查看所有資源，不可切流量
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chepb-developer
+  namespace: chepb
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - pods/log
+      - services
+      - endpoints
+      - configmaps
+      - events
+      - persistentvolumeclaims
+    verbs: ["get", "list", "watch"]
+  # SECURITY NOTE: pods/exec grants effective read access to ALL mounted secrets
+  # (env vars, projected volumes including JWT private key). This is intentional
+  # for debugging, but means chepb-developer is equivalent to a namespace-level
+  # secret reader. Audit pod/exec events via k8s audit log.
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - replicasets
+      - statefulsets
+    verbs: ["get", "list", "watch"]

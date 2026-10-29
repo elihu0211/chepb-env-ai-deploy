@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-valkey-ingress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      app: staging-valkey
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              valkey-access: "true"
+      ports:
+        - protocol: TCP
+          port: 6379

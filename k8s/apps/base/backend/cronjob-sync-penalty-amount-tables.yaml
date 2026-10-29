@@ -1,0 +1,77 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-sync-penalty-amount-tables
+spec:
+  # 排在 sync_moj_laws 之後：候選是 reg.articles.content 引用了附表的法規，正文由該同步寫入。
+  # 週五 19:00 UTC（台北 週六 03:00）留足 1h 餘裕。保留原時鐘；自動排程已併入 chepb-legal-ontology-pipeline。
+  schedule: "0 19 * * 5"           # 保留原時鐘；自動排程已併入 chepb-legal-ontology-pipeline
+  suspend: true
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  # 對齊 sync_moj_laws／kg-extraction：容許控制面 downtime ≤1h 仍補跑。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 實測一輪約 5 分鐘（法規體系列表走訪約 3 分鐘 + 18 部候選逐一抓附表擷表）。
+      # 1h 是防掛死的上限，不是預算：本流程沒有逐項水位，中斷後下次重跑整輪即可
+      # （每部準則是先刪自己的邊再寫，重跑冪等）。
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app: chepb-sync-penalty-amount-tables
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sync-penalty-amount-tables
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+              - python
+              - -m
+              - chepb.cli.sync_penalty_amount_tables
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - secretRef:
+                name: chepb-app-secret
+            resources:
+              # 網路 I/O bound；PDF 擷表在 isolated worker 內跑，單份附表最多 13 頁。
+              requests:
+                cpu: "200m"
+                memory: "384Mi"
+              limits:
+                cpu: "1000m"
+                memory: "1Gi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 200Mi

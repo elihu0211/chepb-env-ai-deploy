@@ -1,0 +1,35 @@
+# cluster-gateway 的 data-plane pod（namespace nginx-gateway）→ chepb-waf 的
+# 8080。WAF 擺在 cluster-gateway 後面，唯一的合法來源就是 NGF，故不比照
+# infrastructure/base/networkpolicy/nginx-gateway.yaml 的 allow-external-ingress
+# 做「任意來源」放行；來源選擇器形狀比照本目錄 allow-backend-ingress.yaml。
+#
+# ⚠️ k8s NetworkPolicy 的 `ports` 比對的是流量落在 pod 上的實際埠（container
+# 埠），不是曝露它的 Service 埠。這裡兩者剛好都是 8080（見 ../waf/service.yaml
+# 的 port/targetPort），但日後任一側改動時要記得語意不同。
+#
+# kubelet 對 8080 的 liveness/readiness probe 刻意不額外放行——比照本目錄既有
+# allow-gotenberg-ingress.yaml／allow-embedding-ingress.yaml 的慣例，這兩者的
+# probe port 同樣未被對應 NetworkPolicy 明確放行，實測這個叢集的 probe 流量不
+# 受 NetworkPolicy 影響。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-waf-ingress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-waf
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cluster-gateway-nginx
+      ports:
+        - protocol: TCP
+          port: 8080

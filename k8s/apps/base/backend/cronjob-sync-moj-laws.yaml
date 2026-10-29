@@ -1,0 +1,140 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-sync-moj-laws
+spec:
+  # 2026-08-31 錯峰調優：移至週五 14:00 UTC（台北 週五 22:00），避開清晨時段
+  schedule: "0 14 * * 5"           # 週五 14:00 UTC（台北 週五 22:00）
+  # 自動排程已併入 chepb-legal-ontology-pipeline。暫停以免雙寫；單階段補跑仍可用
+  # kubectl create job --from=cronjob/chepb-sync-moj-laws。
+  suspend: true
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。對齊 kg-extraction。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 4h ceiling: incremental weekly run normally <30 min; 14400s prevents hung pod
+      # (e.g., MOJ API stall) without risking timeout on moderately grown corpus.
+      #
+      # 罰則抽取自 2026-09-03 起走 backlog 管線，時間預算以 --penalty-time-budget-seconds
+      # 明確給定（見下方 command），與 kg-extraction 同一套慣例：預算加總控制在
+      # activeDeadlineSeconds 之內，後者因此是最終安全網而非唯一的執行時長保護。
+      # 用盡預算即優雅斷路、未處理條文由逐條水位在下次排程接續，不觸發 Job 失敗告警。
+      activeDeadlineSeconds: 14400
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-sync-moj-laws
+            postgres-access: "true"
+            litellm-access: "true"
+            internet-egress: "true"
+            valkey-cache-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sync-moj-laws
+            image: backend
+            imagePullPolicy: IfNotPresent
+            # sync_moenv_rules 原本用 && 串在這裡執行；改成獨立 CronJob（cronjob-sync-moenv-rules.yaml），
+            # 避免這支任何一筆錯誤（例如單一 RAGFlow parse 失敗）就讓 sync_moenv_rules 整週被短路跳過。
+            # Agency 抽取（LawCategory／組織法沿革）已掛在 sync_moj_laws 同進程，無需另開 CronJob。
+            # --penalty-time-budget-seconds 3600（1h）：法規同步本身 <30 分鐘，罰則抽取
+            # 首輪是全量（prompt 指紋改版讓全部條文重進 backlog，2026-09-03 實測現行法規
+            # 14,629 條）。依同日 --force 全量重跑的實測速率推算：命中裁罰關鍵字、真的送
+            # LLM 的約 735 條（classify_article.done 實計），其餘只付一次 RAGFlow 取全文的
+            # 成本；併發 5 之下首輪約 30~40 分鐘，1h 有餘裕。日常增量遠小於此。
+            # 兩者加總（0.5h + 1h）遠在 activeDeadlineSeconds 4h 之內，符合「預算加總 <
+            # 硬 deadline」的既有慣例（見 kg-extraction/cronjob.yaml 時間預算斷路說明）。
+            command:
+              - python
+              - -m
+              - chepb.cli.sync_moj_laws
+              - --sync-scope
+              - /etc/chepb/rag-config.yaml
+              - --penalty-time-budget-seconds
+              - "3600"
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            # 跟 chepb-backend 一致引用同一個 regulations flags ConfigMap：sync 與 API 讀到的
+            # REGULATIONS_* 設定才不會分岔（env 只掛在 Deployment 時，CronJob pod 會靜默吃 config.py 預設值）。
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
+            - secretRef:
+                name: litellm-api-key-secret
+            resources:
+              # sync-moj-laws 不再 pod 內載 bge-m3；encoding 委派 litellm → chepb-embedding。
+              # 資源大降：不需 8Gi 記憶體、CPU 降為 500m request（網路 I/O bound + PostgreSQL 寫入）。
+              requests:
+                cpu: "500m"
+                memory: "512Mi"
+              limits:
+                cpu: "1000m"
+                memory: "1Gi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /etc/chepb/rag-config.yaml
+              name: rag-config
+              subPath: rag-config.yaml
+              readOnly: true
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 200Mi
+          - name: rag-config
+            configMap:
+              name: chepb-rag-config
+              items:
+              - key: rag-config.yaml
+                path: rag-config.yaml
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+              - key: law_category_mapping.yaml
+                path: law_category_mapping.yaml

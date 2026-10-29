@@ -1,0 +1,150 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chepb-seaweedfs
+  namespace: chepb
+  annotations:
+    # ArgoCD bug #26588: RespectIgnoreDifferences doesn't fix OutOfSync status in SSA mode
+    # for StatefulSet volumeClaimTemplates.status (K8s always injects {phase:Pending}).
+    # ServerSideDiff=false switches diff calc to client-side for this resource only;
+    # ServerSideApply=true still applies via SSA. Removable once #26588 is fixed upstream.
+    argocd.argoproj.io/compare-options: ServerSideDiff=false
+spec:
+  podManagementPolicy: OrderedReady
+  revisionHistoryLimit: 10
+  serviceName: chepb-seaweedfs
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chepb-seaweedfs
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      partition: 0
+  template:
+    metadata:
+      labels:
+        app: chepb-seaweedfs
+    spec:
+      # CIS 5.1.6 — pure datastore, no k8s API access; don't mount the SA token.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        # Stage B (revert) — Stage A (Always) 已 2026-04-25 驗證通過：
+        # `kubectl exec chepb-seaweedfs-0 -n chepb -- find /data ! -user 1000` 空輸出，
+        # 所有資料 ownership 已修復為 uid 1000。OnRootMismatch 僅當 root 目錄 ownership
+        # 不對時才 chown，避免每次 mount 全盤遞迴 chown 的延遲。
+        # https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#configure-volume-permission-and-ownership-change-policy-for-pods
+        fsGroupChangePolicy: "OnRootMismatch"
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: seaweedfs
+        image: chrislusf/seaweedfs:4.39@sha256:c7d6c721b30ae711db766bbbfd40192776e263d4e51e22f57baef7bef93c12c6
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        command:
+        - sh
+        - /entrypoint.sh
+        ports:
+        - containerPort: 9333
+          protocol: TCP
+        - containerPort: 8333
+          protocol: TCP
+        - containerPort: 8080
+          protocol: TCP
+        env:
+        # S3 identities 改由 SealedSecret chepb-seaweedfs-s3-identities 提供
+        # （mount /etc/seaweedfs-s3，見 configmap-seaweedfs.yaml）；不再以
+        # envsubst 注入 credential。
+        - name: S3_BUCKET
+          value: chepb-docs
+        # preStop：讓 Service endpoint controller 先摘除此 pod 再送 SIGTERM，
+        # 確保進行中的 S3 PUT/GET 有機會完成，SIGTERM 後 seaweedfs volume server 做 clean flush。
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sleep", "5"]
+        startupProbe:
+          httpGet:
+            path: /cluster/status
+            port: 9333
+          failureThreshold: 30
+          periodSeconds: 10
+          timeoutSeconds: 1
+        livenessProbe:
+          httpGet:
+            path: /cluster/status
+            port: 9333
+          periodSeconds: 15
+          failureThreshold: 3
+          timeoutSeconds: 1
+        readinessProbe:
+          httpGet:
+            path: /cluster/status
+            port: 9333
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        resources:
+          # mem 1Gi 在大檔批次併發 PUT 下被 OOMKill（SIGKILL 跳過 preStop flush →
+          # 未落盤 blob 永久遺失 → parse 期 "can not find file from minio"）。
+          # limit 提到 4Gi 杜絕 OOMKill；requests 1Gi 給足實際保留（node 有餘裕）。
+          limits:
+            cpu: 500m
+            memory: 4Gi
+            ephemeral-storage: 4Gi
+          requests:
+            cpu: 100m
+            memory: 1Gi
+            ephemeral-storage: 1Gi
+        volumeMounts:
+        - mountPath: /data
+          name: seaweedfs-data
+        - mountPath: /entrypoint.sh
+          name: config
+          subPath: entrypoint.sh
+        - mountPath: /etc/seaweedfs-s3
+          name: s3-secret
+          readOnly: true
+        - mountPath: /tmp
+          name: tmp
+      volumes:
+      - name: config
+        configMap:
+          name: chepb-seaweedfs-config
+          defaultMode: 0755
+      - name: s3-secret
+        secret:
+          secretName: chepb-seaweedfs-s3-identities
+      - name: tmp
+        emptyDir:
+          sizeLimit: 100Mi
+  volumeClaimTemplates:
+  # K8s always injects apiVersion/kind/status.phase into VCT after apply.
+  # All three are explicitly declared here so git == cluster, eliminating
+  # the ArgoCD OutOfSync false positive (bug #11143).
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: seaweedfs-data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: chepb-ssd
+      volumeMode: Filesystem
+      resources:
+        requests:
+          storage: 50Gi
+    status: {phase: Pending}

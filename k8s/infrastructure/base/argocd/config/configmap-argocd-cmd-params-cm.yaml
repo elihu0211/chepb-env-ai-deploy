@@ -1,0 +1,34 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-cmd-params-cm
+    app.kubernetes.io/part-of: argocd
+data:
+  server.insecure: "true"
+  # 多租戶自治交付：允許監聽非控制面的租戶 Namespace（需搭配 AppProject.spec.sourceNamespaces 約束）
+  application.namespaces: "*-staging"
+  # Sync operation 全域逾時：卡在 Running 的 operation（例：hook Job 因 host 斷線/
+  # containerd sandbox 消失而不明不白消失，controller 只會反覆查一個不存在的 Job
+  # 名稱、永遠等下去，見 2026-08-06 事故）超過此秒數自動終止，其餘 20 個 automated+
+  # selfHeal 的 Application 下個 reconcile cycle（~3 分鐘）會自動重新觸發，不用等人
+  # 發現才手動 hard-refresh/terminate-op。
+  # 3600s(1h) 的依據：這個值是全域的，套用到本 ArgoCD 實例管的所有 Application，必須
+  # 高於任何一個合法 hook 鏈的最長耗時，同時不能離群值太遠（termination 會直接刪掉
+  # in-flight hook，是破壞性動作，見 ArgoCD 官方 v1.3→1.4 upgrade notes：「長時間執行
+  # 的 job 不該用來當 sync hook」）。現況最長合法鏈是 chepb-apps-{prod,staging} 的
+  # Keycloak PostSync hook（job-seed-config-cli-client wave 1 + job-config-cli wave 2，
+  # 各 activeDeadlineSeconds=1200s，序列上限 40 分鐘），1h 留一倍緩衝。原本耗時可達 4h
+  # 的 prod/staging-data-init 已於同次變更改為獨立 CronJob（見 apps/overlays/{prod,
+  # staging}/cronjob-*-data-init.yaml），不再是 hook、不受此全域上限管轄，因此才有空間
+  # 把這個值定得夠緊，對其餘 20 個 app 才有實際意義。
+  #
+  # 這是卡住 operation 的唯一收尾機制。controller 超時後會把 operation 的 phase 設成
+  # Terminating（等同 `argocd app terminate-op`，見 controller/appcontroller.go 的
+  # syncTimeout 分支）。2026-10 移除的 argocd-sync-watchdog CronJob 做的是
+  # `patch operation: null`，那不是 terminate-op：2026-09-02 一次卡住 13 小時的
+  # operation，watchdog 每 10 分鐘「清除」一次、近 80 次，operation 始終沒結束。
+  # 改這個值要重啟 application-controller（ArgoCD 自身 pod 沒有 Reloader）。
+  controller.sync.timeout.seconds: "3600"

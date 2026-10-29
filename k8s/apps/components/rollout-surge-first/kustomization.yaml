@@ -1,0 +1,80 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# 單一定義來源：先建後砍（maxSurge:1/maxUnavailable:0）套用到所有無狀態、
+# 單/少副本、負擔得起瞬時雙倍配額的服務。prod/staging overlay 用 components:
+# 各自繼承同一份定義，不再各自把同一段 strategy YAML 貼進每個 base deployment。
+# litellm-proxy / chepb-embedding 刻意不在此列：記憶體吃重，不走 surge-first（避免短暫
+# 多一個重記憶體 pod 打爆 limits.memory quota，見 2026-06-04）。兩者改在各自 base 用
+# replicas≥2 + maxSurge:0 + maxUnavailable:1 保滾動可用性，而不靠本 component 的 maxSurge:1。
+#
+# 2026-08-07：這 4 個服務原本沒有 sync-wave，同屬預設 wave 0，一次 chepb-apps-prod
+# sync 會同時滾動，4 個 maxSurge:1 疊加瞬時多佔 500m CPU request——單節點 CPU requests
+# 平常就已 99%，這個尖峰正是同天 kube-prometheus-stack Degraded 46 分鐘事故的直接觸發
+# 點（Prometheus pod 重建撞上 FailedScheduling: Insufficient cpu）。改用遞增 sync-wave
+# 讓 ArgoCD 等前一個服務 Healthy 才滾下一個，任何時刻最多疊加 1 個服務的 maxSurge，
+# 代價是整體 rollout 拉長數十秒。詳見 memory
+# project-twcc-prod-kube-prometheus-stack-degraded-cpu-contention-2026-08-07。
+patches:
+  - target: {group: apps, version: v1, kind: Deployment, name: chepb-backend}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: chepb-backend
+        annotations:
+          argocd.argoproj.io/sync-wave: "0"
+      spec:
+        strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  # basemap 與 backend 同在 wave 0，早於 frontend（wave 1）：第一次部署或換版時，新前端上線前
+  # 它引用的 /basemap/ 已經就緒，不會出現「前端先好、底圖還沒起來」的空窗。它只有 10m CPU request，
+  # 跟 backend 同時 surge 對叢集 CPU 的疊加量可忽略。
+  - target: {group: apps, version: v1, kind: Deployment, name: chepb-basemap}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: chepb-basemap
+        annotations:
+          argocd.argoproj.io/sync-wave: "0"
+      spec:
+        strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  - target: {group: apps, version: v1, kind: Deployment, name: chepb-frontend}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: chepb-frontend
+        annotations:
+          argocd.argoproj.io/sync-wave: "1"
+      spec:
+        strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  - target: {group: apps, version: v1, kind: Deployment, name: chepb-ragflow-web}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: chepb-ragflow-web
+        annotations:
+          argocd.argoproj.io/sync-wave: "2"
+      spec:
+        strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  - target: {group: apps, version: v1, kind: Deployment, name: chepb-gotenberg}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: chepb-gotenberg
+        annotations:
+          argocd.argoproj.io/sync-wave: "3"
+      spec:
+        strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  - target: {group: apps, version: v1, kind: Deployment, name: chepb-ingest-controller}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: chepb-ingest-controller
+        annotations:
+          argocd.argoproj.io/sync-wave: "4"
+      spec:
+        strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}

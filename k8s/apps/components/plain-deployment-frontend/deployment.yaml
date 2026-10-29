@@ -1,0 +1,103 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-frontend
+spec:
+  replicas: 1
+  # Surge-first rollout strategy 由 components/rollout-surge-first 統一注入
+  # （單一定義來源，prod/staging overlay 都繼承同一份，不在此重複宣告）。
+  selector:
+    matchLabels:
+      app: chepb-frontend
+  template:
+    metadata:
+      labels:
+        app: chepb-frontend
+        environment: staging
+    spec:
+      serviceAccountName: chepb-frontend
+      # Soft（preferred）pod anti-affinity：單節點上是 no-op（preferred 不阻擋排程，
+      # 兩 replica 仍排在唯一節點），單節點政策下僅 soft preference（不承諾第二節點）。非 hard required
+      # （後者會讓單節點第 2 replica 永遠 Pending）。多節點未來預埋 + 滿足 kube-linter。
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: chepb-frontend
+                topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: frontend
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: chepb-frontend-config
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # preStop sleep lets the Service drop this pod from endpoints before
+          # nginx receives SIGTERM, avoiding refused connections during rollout.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              # 256Mi：實測 working set 僅 25Mi，512Mi 純帳面超賣（叢集 limit 已 194%）。
+              # 收斂至 256Mi 與 staging 一致並降超賣曝險，仍留 10× 安全餘裕。
+              memory: 256Mi
+          volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /var/cache/nginx
+              name: nginx-cache
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            failureThreshold: 20
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            failureThreshold: 3
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 2
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 50Mi
+        - name: nginx-cache
+          emptyDir:
+            sizeLimit: 100Mi
+      imagePullSecrets:
+        - name: chepb-registry-secret

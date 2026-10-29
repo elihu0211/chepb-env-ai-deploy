@@ -1,0 +1,14 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: chepb-penalty-enrich-controller
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: chepb-penalty-enrich-controller
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

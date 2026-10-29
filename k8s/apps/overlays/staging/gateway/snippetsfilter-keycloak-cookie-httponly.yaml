@@ -1,0 +1,13 @@
+# 對稱 overlays/prod/gateway/snippetsfilter-keycloak-cookie-httponly.yaml，
+# 完整理由見該檔。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: keycloak-cookie-httponly
+  namespace: chepb-staging
+spec:
+  snippets:
+    - context: http.server.location
+      value: |
+        proxy_cookie_flags KC_AUTH_SESSION_HASH httponly;
+        proxy_cookie_flags KEYCLOAK_SESSION httponly;

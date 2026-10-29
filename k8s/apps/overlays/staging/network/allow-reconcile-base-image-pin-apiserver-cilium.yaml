@@ -1,0 +1,27 @@
+# reconcile-base-image-pin pods → k8s API server（Cilium kube-apiserver entity + ClusterIP CIDR）。
+# 需要 in-cluster K8s API 存取來寫回自我輪替後的 GitLab token
+# （見 cronjob-reconcile-base-image-pin.yaml 2026-09-15 段落）。
+# kubeProxyReplacement: false 時 Cilium ipcache 將 ClusterIP 10.43.0.1 標記為 world，
+# 需額外加 toCIDR 讓 pods 能連到 kubernetes.default.svc ClusterIP（同 allow-stale-job-reaper-apiserver-cilium.yaml
+# 慣例）。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-reconcile-base-image-pin-staging-apiserver
+  namespace: chepb-staging
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  endpointSelector:
+    matchLabels:
+      app: reconcile-base-image-pin
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toCIDR:
+        - 10.43.0.1/32
+      toPorts:
+        - ports:
+          - port: "443"
+            protocol: TCP

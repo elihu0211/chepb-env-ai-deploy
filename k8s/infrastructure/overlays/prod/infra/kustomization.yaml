@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../base/datastores
+patches:
+  # 注入 chepb-prod priorityClass（value=100），讓 prod datastores（valkey/seaweedfs/
+  # chepb-valkey-cache）在節點記憶體壓力下優先於 staging（value=10）存活。修正既有反轉
+  # bug：base/datastores 不帶 priorityClassName（priority=0），反而比 staging（10）更早
+  # 被驅逐——與設計意圖相反。與 staging overlay 的 priorityClass 注入對稱（class 由 apps
+  # prod overlay 定義為 cluster-scoped）。one patch per kind，因為 template 路徑不同；
+  # chepb-valkey-cache 加入後 prod infra render 有 3 個 StatefulSet + 1 個 Deployment。
+  - target:
+      kind: StatefulSet
+    patch: |
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: chepb-prod
+  - target:
+      kind: Deployment
+    patch: |
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: chepb-prod

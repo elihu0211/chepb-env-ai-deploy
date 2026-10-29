@@ -1,0 +1,14 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: keycloak
+  namespace: chepb
+spec:
+  # CNPG 1.25+ 宣告式 database。owner 須對應 cluster.spec.managed.roles 內的 keycloak role。
+  cluster:
+    name: chepb-postgres
+  name: keycloak
+  owner: keycloak
+  ensure: present
+  # 保守：app 刪除時不連帶 drop database（避免誤刪 Keycloak realm 資料）。
+  databaseReclaimPolicy: retain

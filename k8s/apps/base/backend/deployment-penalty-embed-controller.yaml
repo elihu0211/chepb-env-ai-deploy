@@ -1,0 +1,140 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-penalty-embed-controller
+  labels:
+    app: chepb-penalty-embed-controller
+  annotations:
+    # 常駐 Control Plane：取代 sync_moenv_penalty_cases.py 掛在 --enrich 尾端、
+    # 一次性、無自動重試的 _embed_batch()（penalty-embed-controller-rearch）。
+    ignore-check.kube-linter.io/no-read-only-root-fs: "Shares backend image; app writes runtime caches under /tmp"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chepb-penalty-embed-controller
+  template:
+    metadata:
+      labels:
+        app: chepb-penalty-embed-controller
+        postgres-access: "true"
+        embedding-access: "true"
+    spec:
+      serviceAccountName: chepb-backend
+      automountServiceAccountToken: false
+      # 必須 > CONTROLLER_DRAIN_TIMEOUT_S + 取消後收尾（session rollback、client／Redis 關閉、
+      # advisory unlock、engine dispose）。兩者一起改；語意見 chepb.platform.graceful_shutdown。
+      terminationGracePeriodSeconds: 40
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: backend
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - chepb.cli.run_penalty_embed_controller
+          env:
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
+            # moenv-penalty-data-floor-2018 回填期間（2026-08-19）實測 chepb-embedding
+            # CPU 使用率近乎 0（staging 2m/4-core request、prod 3m/500m request），硬體
+            # 完全不是瓶頸。tick 間隔改自適應雙檔位（見 run_penalty_embed_controller.py
+            # 模組 docstring）：backlog 存在時用 FAST_INTERVAL_S 盡快消化，清空後自動退
+            # 回 IDLE_INTERVAL_S——不是「回填期間先衝快、事後記得手動調回」這種依賴人為
+            # 記憶的暫時設定，是常駐服務本身永久生效的行為，backlog 清空後不需要任何人
+            # 介入。刻意不調 PENALTY_EMBED_CONTROLLER_BATCH_LIMIT（見下方）——那個數字
+            # 對齊 MAX_EMBED_TEXTS_PER_CALL=32 是刻意設計，調大會讓一個 tick 拆成多次循序
+            # HTTP 呼叫，任一次中途失敗會把該 tick 已算好的前幾次向量一併丟棄，正是
+            # penalty-embed-controller-rearch 當初要根治的舊 bug。
+            # ⚠ 2 → 30（2026-08-19 產線事故回退）：2s 曾造成 prod 真實使用者查詢
+            # 大量 503。根因是 chepb-embedding 的推論閘門在 prod 仍是
+            # capacity=1（單一 forward pass 名額，embed／rerank／batch／interactive
+            # 全部共用），batch 每抓到一次名額就佔住 1-4 秒，interactive 等超過
+            # EMBEDDING_GATE_WAIT_INTERACTIVE_MAX_S(4.0) 就直接 503——實測同一組
+            # rerank 請求 2/3 失敗，止血放慢後 4/4 成功且延遲從 ~4s 降到 0.3s。
+            # `/admission` 背壓擋不住這個：它只能在 interactive 已在排隊時阻止 batch
+            # 「開始」，無法中斷已在跑的 batch，間隔越短撞上的機率越高。
+            # 30s 是「capacity=1 前提下」的保守安全值；prod 閘門容量若日後比照 staging
+            # 開到 >1（需先補 resources.limits.cpu，見 overlays/prod/patches/
+            # patch-embedding-runtime-config.yaml 記錄的 2026-08-05 節點癱瘓事故），
+            # 這個值才可以重新往下調，且必須用 chepb_embedding_gate_acquire_total 的
+            # saturated 比例實測驗證，不可只憑「硬體看起來很閒」推論。
+            - name: PENALTY_EMBED_CONTROLLER_FAST_INTERVAL_S
+              value: "30"
+            - name: PENALTY_EMBED_CONTROLLER_IDLE_INTERVAL_S
+              value: "60"
+            - name: PENALTY_EMBED_CONTROLLER_BATCH_LIMIT
+              value: "32"
+            - name: PENALTY_EMBED_CONTROLLER_BACKOFF_BASE_S
+              value: "30"
+            - name: PENALTY_EMBED_CONTROLLER_BACKOFF_MAX_S
+              value: "600"
+            - name: CONTROLLER_DRAIN_TIMEOUT_S
+              value: "20"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: JSON_LOGS
+              value: "true"
+            - name: TZ
+              value: Asia/Taipei
+            - name: EMBEDDING_SERVICE_URL
+              value: http://chepb-embedding:80
+            - name: METRICS_PORT
+              value: "9100"
+          ports:
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            # 2026-08-08 修正：原本 128Mi/256Mi 是全新元件、無 Prometheus 歷史資料的猜測值，
+            # 實測 OOMKilled（TWCC prod + staging 皆撞見）——用同版 image 起獨立 debug pod
+            # 只測 `import chepb.cli.run_penalty_embed_controller`（連 DB 都還沒連），
+            # 256Mi OOM、512Mi 才通過，代表光載入這個模組的依賴樹本身就逼近 256Mi 上限，
+            # 尚未計入實際 tick loop 運作（連線池／embedding 呼叫）的用量。改 768Mi/256Mi，
+            # 比「僅 import 就要 512Mi」留約 50% 緩衝；累積 Prometheus 資料後可再收斂。
+            requests:
+              cpu: "50m"
+              memory: "256Mi"
+            limits:
+              memory: "768Mi"
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 50Mi

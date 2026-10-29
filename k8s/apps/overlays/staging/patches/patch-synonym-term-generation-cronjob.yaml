@@ -1,0 +1,16 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-synonym-term-generation
+spec:
+  # staging 亦自動排程；schedule 不 override，直接繼承 base（單一真相來源，永不與 prod 分歧）。
+  suspend: false
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: synonym-term-generation
+              env:
+                - name: ENVIRONMENT
+                  value: staging

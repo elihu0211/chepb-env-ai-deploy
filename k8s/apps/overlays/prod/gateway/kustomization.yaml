@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - certificate.yaml
+  - referencegrant-prod-tls.yaml
+  - proxysettingspolicy-api.yaml
+  - clientsettingspolicy-api.yaml
+  - ratelimitpolicy-api.yaml
+  - ratelimitpolicy-keycloak.yaml
+  - httproute-frontend.yaml
+  - httproute-api.yaml
+  - snippetsfilter-block-internal.yaml
+  - snippetsfilter-keycloak-cookie-httponly.yaml
+  - httproute-keycloak.yaml
+  - httproute-http-redirect.yaml

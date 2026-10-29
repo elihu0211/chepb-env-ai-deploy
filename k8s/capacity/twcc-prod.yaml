@@ -1,0 +1,95 @@
+# ClusterCapacityProfile — TWCC 正式區節點容量 SSOT（垂直擴展入口）
+#
+# 雲原生慣例：單節點 VPS 垂直擴展時，只改本檔的 allocatable，再跑
+#   python3 scripts/ci/check-prod-quota-headroom.py --write
+# ResourceQuota 的 hard 由該腳本推導並寫回（不要手改）；embedding thread budget／
+# replicas 仍依輸出調整。禁止在各 overlay 註解寫死「8 vCPU／64Gi／v.2xsuper」。
+#
+# 取值：kubectl get node -o jsonpath='{.status.allocatable.cpu}{" "}{.status.allocatable.memory}{"\n"}'
+# （用 allocatable，不是廠商廣告的 raw 64Gi／8 vCPU。）
+#
+apiVersion: chepb.io/v1alpha1
+kind: ClusterCapacityProfile
+metadata:
+  name: twcc-prod
+  labels:
+    chepb.io/cluster: twcc
+    chepb.io/env: prod
+spec:
+  allocatable:
+    # 2026-08-11 垂直擴展 8c/55Gi → 16c/56Gi（v4.4xsuper）。取值方式見檔頭 kubectl
+    # jsonpath：實測 allocatable.cpu=16、allocatable.memory=59547556Ki(≈56.79Gi)，
+    # 記憶體照既有慣例（舊值 55Gi 亦低於當時實測值）取底數，不用小數。
+    # 2026-09-22 16→14800m：kubelet 補上 kube-reserved cpu 1＋system-reserved cpu 200m
+    # （原本 CPU 完全沒保留；記憶體保留 4Gi→4.5Gi，allocatable 56.79→56.29Gi，底數仍是
+    # 56Gi）。設定與實測依據見 infra/k8s-node-host/kubelet/twcc/50-chepb-node.conf。
+    cpu: "14800m"
+    memory: 56Gi
+  # 資料碟（/data，/dev/vdb）：local-path PV、containerd 映像、kubelet 全部共用這一顆。
+  # size：2026-10-08 重測 421608472576 bytes ≈ 392.65GiB（kubelet stats imageFs.capacityBytes 與 pod 內
+  # `stat -f` blocks×4096 兩種方式一致），依 allocatable 的慣例取底數 392Gi、不用小數。2026-09-29 的舊測值
+  # 是 210241560576 bytes ≈ 195.80GiB；之後碟已在 VM 內擴大並線上 resize2fs，差距即擴碟結果。
+  # declaredPvcCeiling：正式區 git 可推導的 PVC 宣告總量（見 check-prod-pvc-capacity.py）的
+  # 「債務上限」。它凍結現況、禁止繼續擴大，**不是容量目標**——當宣告總量高於 size 即帳面超賣，
+  # local-path 不強制容量，2026-09-29 就是因此磁碟壓力驅逐 pod。只能在同一支 MR 內明文提高並於
+  # MR 描述說明；債務下降時應同步調低。
+  # 2026-10-08：擴碟後 size 392Gi 已高於推導的宣告總量 211Gi，帳面超賣解除。腳本要求 ceiling ≥ size，
+  # 所以 ceiling 同步放到 392Gi（= 不再有債務，上限即實體容量）；新增 PVC 仍不得讓宣告總量超過實體。
+  # 2026-09-29 追蹤：叢集內舊 ZooKeeper 孤兒 PVC 3×8Gi 已清除（它們本來就不在 git 推導值內，所以
+  # 這個 ceiling 不變）。叢集實況（kube-state-metrics）從 237Gi 降到 213Gi = 本檔推導的 205Gi ＋
+  # langfuse redis 的 chart 預設值 PVC 8Gi（未明寫、無法由 git 推導），仍是實體 195.8GiB 的 109%。
+  # 2026-10-08 +6Gi（205Gi→211Gi）：RAGFlow 來源檔本地鏡像 PVC（chepb-document-mirror，OpenSpec
+  # source-document-mirror）。實際用量上限約 3.6GB（prod 全部 PDF，後端 LRU 上限 5Gi），local-path 只佔實際寫入的
+  # 位元組、不佔宣告值。鏡像可由 RAGFlow 重建，不備份。
+  dataDisk:
+    size: 392Gi
+    declaredPvcCeiling: 392Gi
+  systemSlack:
+    memory: 4Gi
+  # 同節點其他 namespace（langfuse-prod、loki-stack、argocd、kube-system、monitoring、
+  # nginx-gateway 等）的 requests。2026-09-29 實測合計 7.94Gi／3.25 核，取整。先前沒有這一項，
+  # 等於假設它們只吃 systemSlack 的 4Gi，「服務配額放得進節點」那道檢查因此偏寬。這些 namespace 長大時要回來調這裡
+  # （它描述鄰居，不是 chepb 的工作負載，所以不從 chepb 的 render 推導）。
+  siblingSteady:
+    memory: 8Gi
+    cpu: "3500m"
+  # chepb 的配額不在本檔：由 check-prod-quota-headroom.py 從 render 推導成服務（steady＋
+  # 最大滾動更新 surge，必須放得進節點預算）與批次（CronJob 同時啟動尖峰，不佔帳本）兩份。本檔的 allocatable／systemSlack／
+  # siblingSteady 維持手填是對的——它們描述這台機器與鄰居，不描述 chepb 的工作負載。
+  # 工作負載特性（與節點大小無關；僅在 benchmark 變更時改）
+  embedding:
+    coresPerForwardPass: "14"
+    # threadBudget ≤ allocatable.cpu；垂直擴展升核後可調高（並同步 ConfigMap）。
+    # 8→4（2026-08-07）：capacity 恆為 1（未設 _MAX），8 等於整台節點全部核數，單一
+    # forward pass 期間節點上其餘服務（Prometheus/Loki/ArgoCD/Langfuse/RAGFlow 等）
+    # 完全沒有可用核，實測造成連環 Preempted。4 留一半核數給其他服務，見
+    # overlays/prod/patches/patch-embedding-runtime-config.yaml 註解。
+    # 4→8（2026-08-11，16 核升級）：對齊 base 通用預設值 8——沿用同一個「留一半核數
+    # 給其他服務」比例（16 核留 8 核），絕對留給其他服務的核數不減反增（4→8），不是
+    # 沒根據地調高；沒有實測支持更高比例，故不進一步調（避免臆測）。
+    # 8→12（2026-08-13）：TWCC 主控台 24h CPU 監控＋kubectl top 逐一核對其他服務用量，
+    # 證實節點持續有閒置（35-65% 區間，其他服務合計僅 ~2-3 核），留 8 核給其他服務是
+    # 過度保守。留 4 核（12/16）仍高於實測其他服務用量，留有尖峰緩衝。只動 threadBudget，
+    # embedding.coresPerForwardPass／capacity 不變，不影響 gate 併發容量。
+    #
+    # 12→4（2026-08-19，EMBEDDING_GATE_CAPACITY_MAX 這次同步從 1 開到 3，見
+    # overlays/prod/patches/patch-embedding-runtime-config.yaml 完整推導）：不再是單純
+    # 調執行緒預算，是把「留一半核數給其他服務」的比例原則換成「capacity_max×thread_budget
+    # 需清過 30 人×每分鐘一次的實測需求，同時用 resources.limits.cpu 硬上限取代比例假設」
+    # ——3×4=12/16=75% 給 embedding，比例上比先前緊，但 2026-08-19 `kubectl top pods`
+    # 實測其他服務加總僅 ~0.18 核，且 prod 首次加上 limits.cpu=14 硬上限（先前無上限，
+    # 2026-08-07 事故正是無上限時 embedding 吃到 93% 排擠其他服務），任何情況下保證至少
+    # 留 2 核，是比先前「無上限、留 4 核比例假設」更明確的保障，非回頭放棄該原則。
+    # 4→12（2026-09-24）：改為 embed／rerank 共用的全域 ONNX 執行緒池。
+    # 12→10（2026-09-28）：同時可運行的推論執行緒是 (threadBudget − 1) + 閘門容量上限（ORT
+    # 呼叫 run() 的執行緒各算一條），12 時 14 > limits.cpu 14 × 90%；10 時 12 ≤ 12.6。
+    # 推導見 overlays/prod/patches/patch-embedding-runtime-config.yaml。
+    # 10→12（2026-09-28）：limits.cpu 14→16，(12 − 1) + 3 = 14 ≤ 14.4。
+    # 12→9（2026-10-10）：節點全部 CPU 密集服務的可運行執行緒總和遠超可分配核數——
+    # 實測 PSI cpu 約 0.96、全節點約 40 條可運行執行緒（embedding 14、worker 約 26）對 14.8 核，
+    # metrics-server／cnpg-operator 探針逾時反覆重啟。各服務單獨都合規，沒有人管「加總」。
+    # 先降到 9 在 prod 對照吞吐（基準：batch 閘門 2.44 次/秒、佔用均 0.82s、等待均 0.40s、
+    # embedding 平均 12.2 核，記於 12 的最後一小時）；吞吐不降才把加總守門寫進本檔。
+    # 加總守門（2026-10-22）：(threadBudget − 1) + 閘門容量 + Σ(ragflow-worker replicas × limits.cpu)
+    # ≤ allocatable.cpu，由 check-prod-quota-headroom.py 從 render 推導，不在本檔另存數字。
+    threadBudget: "9"

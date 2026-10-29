@@ -1,0 +1,192 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chepb-valkey
+  namespace: chepb
+  annotations:
+    # ArgoCD bug #26588: RespectIgnoreDifferences doesn't fix OutOfSync status in SSA mode
+    # for StatefulSet volumeClaimTemplates.status (K8s always injects {phase:Pending}).
+    # ServerSideDiff=false switches diff calc to client-side for this resource only;
+    # ServerSideApply=true still applies via SSA. Removable once #26588 is fixed upstream.
+    argocd.argoproj.io/compare-options: ServerSideDiff=false
+spec:
+  podManagementPolicy: OrderedReady
+  revisionHistoryLimit: 10
+  serviceName: chepb-valkey
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chepb-valkey
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      partition: 0
+  template:
+    metadata:
+      labels:
+        app: chepb-valkey
+    spec:
+      # CIS 5.1.6 — pure datastore, no k8s API access; don't mount the SA token.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: valkey
+        image: valkey/valkey:9.1.0@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        command:
+        - valkey-server
+        - --requirepass
+        - $(VALKEY_PASSWORD)
+        - --maxmemory
+        - 256mb
+        # noeviction：這個實例只放不可淘汰的 state（session/SSO/限流/RAGFlow 佇列），
+        # 可淘汰的快取已搬去 chepb-valkey-cache（allkeys-lru）。曾用 volatile-lru
+        # 的理由已不成立：那是在 state／cache 混放同一顆的年代，靠「所有 key 都有
+        # TTL」這個事實上不成立的前提（RAGFlow db1 的佇列與系統 key 從來沒有 TTL，
+        # 2026-09 因此累計淘汰 28,254 個 key）撐住的權宜策略。分離之後這裡不該再有
+        # 任何可以被犧牲的 key——寫爆了要嘛拒絕寫入、嘛靠告警叫人擴容，不能悄悄
+        # 淘汰掉一筆 refresh token 或限流計數器。
+        # maxmemory 256mb（非沿用舊的 400mb）：碰到上限時要嘛拒絕寫入、嘛靠
+        # ValkeyStateMemoryHigh 告警叫人擴容，留給 RDB fork（存檔時複製寫時複製頁）
+        # 與極端場景的緩衝空間，見下方 resources.limits 的計算。
+        - --maxmemory-policy
+        - noeviction
+        # 開 RDB 持久化（PVC 已掛在 /data，先前 --save "" 從未寫入過）。300 秒內
+        # 有 ≥10 個 key 變動才存檔，避免對這種輕量 session 資料集做過度頻繁的磁碟
+        # I/O；SIGTERM 時 Valkey 本身會先同步存一次檔才結束程序（見官方文件
+        # signals.md），配合現有 terminationGracePeriodSeconds:30 + preStop
+        # sleep 5，正常滾動更新／pod 重啟不會丟資料，這個週期只是應付非優雅
+        # 崩潰（OOM kill／節點故障）時的安全網。
+        - --save
+        - "300"
+        - "10"
+        ports:
+        - containerPort: 6379
+          protocol: TCP
+        env:
+        - name: VALKEY_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: chepb-infra-secret
+        - name: REDISCLI_AUTH
+          # valkey-cli reads REDISCLI_AUTH (compat env, recognised by valkey-cli);
+          # value comes from VALKEY_PASSWORD key in chepb-infra-secret.
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: chepb-infra-secret
+        # preStop：讓 Service endpoint controller 先摘除此 pod 再送 SIGTERM。
+        # 已開 RDB 持久化，SIGTERM 觸發時 Valkey 會先同步 SAVE 一次才結束程序；
+        # 5 秒 + 存檔時間仍在 terminationGracePeriodSeconds:30 內，不需額外調整。
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sleep", "5"]
+        # 探針（2026-09-22 改寫）：原本 liveness／readiness 都是 exec `sh -c 'valkey-cli ping
+        # | grep PONG'`（每 10s＋每 5s）。exec 探針每次都要 runc 進容器 fork 一組行程，CPU
+        # 算在本容器 cgroup：6 天實測容器 CPU 有 75–86% 不是 valkey-server 自己用的（INFO cpu
+        # 對照 cgroup cpu.stat），平均每次 exec 約 44ms，其中 sh＋grep 只占約 3ms、其餘是
+        # runc exec 本身——所以省的是「次數」不是「管線」。官方同樣提醒 exec 探針的 fork 開銷：
+        # https://kubernetes.io/docs/concepts/workloads/pods/probes/#check-mechanisms
+        # liveness 改 tcpSocket：零 fork，只在行程不再 listen 時重啟。不拿 PING 當 liveness——
+        # 對這顆 noeviction 的 state 實例，指令卡住（長 Lua／大 key 刪除／fork 存檔）是會自己
+        # 結束的狀況，重啟反而丟掉上次 RDB 之後的 session／限流資料；官方也要求 liveness 只
+        # 反映無法自行恢復的失敗（同頁 Liveness probe 的 caution）。
+        # readiness 保留 PING 驗證（能分辨 LOADING／NOAUTH 等錯誤回覆），但直接 exec
+        # `valkey-cli -e`（錯誤回覆時 exit 1，實測 NOAUTH→1、連不上→1、PONG→0，語意等同原本
+        # 的 grep PONG），間隔 5s→10s（k8s 預設）：單副本，readiness 只影響啟動與滾動更新。
+        livenessProbe:
+          tcpSocket:
+            port: 6379
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        readinessProbe:
+          exec:
+            command: ["valkey-cli", "-e", "ping"]
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        # CPU 只設 request、不設 limit（2026-09-22 拿掉 200m，2026-04 從舊專案搬來時帶著的
+        # 值，查無刻意理由）：探針 exec 的瞬間突波在 limit 下觸發 CFS 節流，節流期間同一個
+        # cgroup 裡的 valkey-server 也一起被凍住——6 天 12.9% 的 CFS 週期被節流，slowlog 裡
+        # PING／GET／AUTH 各 30–100ms。對齊 capacity README「禁 limits.cpu，避免 CFS 節流」
+        # 與同 pod 的 redis-exporter 既有做法。
+        # memory limit 512Mi = 2× maxmemory 256mb：留給 RDB fork 的寫時複製與碎片，limit
+        # 貼著 maxmemory 會在拒絕寫入之前先被 OOMKill。
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 50m
+            memory: 128Mi
+        volumeMounts:
+        - mountPath: /data
+          name: valkey-data
+      # redis_exporter：見 datastores/deployment-valkey-cache.yaml 同一段註解——兩邊共用
+      # 同一份 image 與 REDIS_ADDR/REDIS_PASSWORD 接線方式。
+      - name: redis-exporter
+        image: oliver006/redis_exporter:v1.79.0@sha256:67e175f144212fe5796b3134dae1f3db33782b57dc53f7c6f5d938f8f70d9754
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        env:
+        - name: REDIS_ADDR
+          value: redis://localhost:6379
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: VALKEY_PASSWORD
+              name: chepb-infra-secret
+        ports:
+        - name: metrics
+          containerPort: 9121
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
+  volumeClaimTemplates:
+  # K8s always injects apiVersion/kind/status.phase into VCT after apply.
+  # All three are explicitly declared here so git == cluster, eliminating
+  # the ArgoCD OutOfSync false positive (bug #11143).
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: valkey-data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      # 用 chepb-standard storageClass（一般用途，非高效能需求——RDB 存檔頻率低、
+      # 資料集小）；舊 PVC redis-data-chepb-redis-0 為 Retain policy，需在 prod
+      # 切換時手動清理
+      storageClassName: chepb-standard
+      volumeMode: Filesystem
+      resources:
+        requests:
+          storage: 5Gi
+    status: {phase: Pending}

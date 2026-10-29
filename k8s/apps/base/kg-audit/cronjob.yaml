@@ -1,0 +1,144 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-kg-audit
+spec:
+  # harden-concept-extraction-integrity（kg-audit-scheduled-monitoring）：唯讀完整性
+  # 稽核，自排程執行（不透過 GitLab CI 觸發 kubectl，見 design.md D4 修正說明——
+  # .gitlab-ci.yml 明確禁止對叢集下 mutation 指令，CI 觸發 kubectl create job 的
+  # 原始設計本身無法通過既有 gitops-purity 檢查）。
+  #
+  # 排程時機：chepb-kg-extraction 本身週日 18:00 UTC 開始、activeDeadlineSeconds=28800
+  # （最長跑 8 小時，即最晚跑到週一 02:00 UTC）。本稽核排在週一 06:00 UTC（=週一 14:00
+  # TPE，落在人類上班時段），即 kg-extraction 最晚完成時間之後留 4 小時安全邊界——
+  # 若排太緊（曾誤植為僅晚 2 小時，未對照 activeDeadlineSeconds 就選的時間點），稽核可能
+  # 撞上 kg-extraction 仍在執行中，讀到的是半套資料，會把單純「跑太早」誤判成真正的覆蓋率
+  # 劣化，污染新增的 (:KgAuditRun) 趨勢判斷。
+  schedule: "0 6 * * 1"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 純讀 4 個 invariant + 3 個 informational 數字 + 寫 1 個 (:KgAuditRun) 節點，
+      # 遠比 kg-extraction 的 LLM 抽取快，10 分鐘綽綽有餘。
+      activeDeadlineSeconds: 600
+      # audit_knowledge_graph.py 的離開碼本來就分得很清楚：
+      #   0 = 稽核跑完、全過
+      #   1 = 稽核跑完，但硬性 gate 有違規／偵測到劣化趨勢（**資料的問題**）
+      #   2 = 稽核跑不完（資料庫連不上、未預期例外，**執行的問題**）
+      # 但 Job 先前對兩者一視同仁，backoffLimit: 2 讓 exit 1 也重試——重跑一次唯讀
+      # 稽核不可能得到不同答案，只是把 29k 個 Concept 再掃兩遍。
+      #
+      # 真正的代價不在浪費：每次重試都會再寫一個 (:KgAuditRun)，於是**每個失敗的週跑
+      # 留下 3 筆一模一樣的紀錄**。正式區實測（2026-08-29 查 KgAuditRun）：08-10、
+      # 08-17、08-24 三個失敗週各有 3 筆時間相差數秒的重複列。而
+      # `--trend-window` 預設就是 3，`fetch_recent_audit_runs(limit=3)` 於是整個
+      # 視窗都被同一次執行的三胞胎填滿；`_is_declining_trend` 要求嚴格遞減
+      # （`if newer >= older: return False`），數值相同直接判否。
+      # 結論：**硬性 gate 一紅，劣化趨勢偵測就永久失效**——偏偏那正是它存在的理由
+      # （見 check_trends docstring 記載的真實案例：H1 覆蓋率兩個月從 75.09% 掉到
+      # 67.12%，直到人工複測前完全沒被發現）。
+      #
+      # podFailurePolicy 是 k8s 原生就為這個區分準備的機制（1.31 GA；本叢集
+      # prod v1.36 / staging v1.35），不必自己發明約定：
+      # - exit 1 → FailJob：Job 立刻標記失敗、不重試。紅燈仍然是紅燈（違規要看得見），
+      #   只是不再重跑，也就只留下 1 筆 KgAuditRun。
+      # - exit 2 → Count：照舊計入 backoffLimit 重試——連不上資料庫這種暫時性問題
+      #   重試才有意義。
+      # podFailurePolicy 要求 restartPolicy: Never（與 OnFailure 互斥），故一併改。
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗：批次 class 是節點上最低的（見
+        # base/priorityclasses），被搶佔的機率本來就高，不能讓它吃掉 backoffLimit。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+        - action: FailJob
+          onExitCodes:
+            containerName: kg-audit
+            operator: In
+            values: [1]
+        - action: Count
+          onExitCodes:
+            containerName: kg-audit
+            operator: In
+            values: [2]
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-kg-audit
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          # Never（非 OnFailure）：podFailurePolicy 只支援 Never，見上方 jobTemplate 註解。
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: kg-audit
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - python
+            - -m
+            - chepb.cli.audit_knowledge_graph
+            - --record-trend
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            # 稽核讀寫 reg.* 與 reg.kg_audit_runs。
+            # chepb-app-secret 帶 IDP_ISSUER_URL。上面寫死 ENVIRONMENT=production 時，
+            # 少了這份 secret，正式區一載入設定就拋 ValidationError。
+            #
+            # 2026-09-09 查證：正式區 chepb-kg-audit 已連續三週 Failed（29792520／29802600／
+            # 29812680），(:KgAuditRun) 最新一筆停在 09-01 且不含 !1509 的 qSKOS 四欄——
+            # 因為 write_audit_run 在例外之後根本沒被執行到。這與 P2 首輪上線失敗
+            # （CronJob 少掛 chepb-llm-config）是同一類缺陷：作業排程正常、每週準時跑、
+            # 每次都失敗，而沒有任何下游會因為「稽核沒有數字」而出聲。
+            envFrom:
+            - secretRef:
+                name: chepb-app-secret
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "300m"
+                memory: "512Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 50Mi

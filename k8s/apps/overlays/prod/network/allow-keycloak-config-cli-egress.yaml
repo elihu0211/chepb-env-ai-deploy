@@ -1,0 +1,32 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-config-cli-egress
+  namespace: chepb
+spec:
+  # 涵蓋 config-cli 與 seed Job：兩者 pod 皆帶 app=chepb-keycloak-config-cli
+  # （seed Job 另以 component=seed-config-cli-client 區分），都需 egress 到 KC :8180/:9000 + DNS。
+  podSelector:
+    matchLabels:
+      app: chepb-keycloak-config-cli
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-keycloak
+      ports:
+        - protocol: TCP
+          port: 8180
+        - protocol: TCP
+          port: 9000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

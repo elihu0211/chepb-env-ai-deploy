@@ -1,0 +1,105 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-seaweedfs-config
+  namespace: chepb
+# StatefulSet chepb-seaweedfs mount 此 ConfigMap 僅含 /entrypoint.sh。
+# S3 identities 已遷移至 SealedSecret chepb-seaweedfs-s3-identities，
+# key = seaweedfs_s3_config（官方標準）；StatefulSet 掛載於 /etc/seaweedfs-s3/。
+# entrypoint.sh 直接以 -s3.config=/etc/seaweedfs-s3/seaweedfs_s3_config 啟動。
+#
+# 舊版用 envsubst 把 ${S3_ACCESS_KEY}/${S3_SECRET_KEY} 渲染進 s3.json，但模板
+# identities 為空（無 placeholder）→ 替換 no-op → SeaweedFS 對所有 S3 請求
+# 不鑑權（匿名可讀寫 prod 備份/文件 bucket）。改用 SealedSecret 機制修正
+# （與 staging staging-seaweedfs-config 對齊）。
+data:
+  entrypoint.sh: |
+    #!/bin/sh
+    # Persist volume server data on PVC (mounted at /data) rather than emptyDir /tmp.
+    # Without -dir, weed defaults to /tmp; pod eviction (e.g. ephemeral-storage)
+    # wipes volume data and leaves filer metadata pointing at non-existent volumes.
+    mkdir -p /data/volumes
+    weed server \
+      -dir=/data/volumes \
+      -master.port=9333 \
+      -volume.port=8080 \
+      -volume.max=100 \
+      -filer \
+      -s3 \
+      -s3.port=8333 \
+      -s3.config=/etc/seaweedfs-s3/seaweedfs_s3_config &
+    WEED_PID=$!
+
+    trap "kill -TERM $WEED_PID; wait $WEED_PID; exit" TERM INT
+
+    echo "Waiting for SeaweedFS master..."
+    until wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null 2>&1; do
+      sleep 1
+    done
+
+    # 只在 bucket 不存在時才建立 — weed shell 連 master（127.0.0.1:9333）不經 S3 鑑權。
+    # ⚠ `s3.bucket.create` 對已存在的 bucket **不是 no-op**：它整筆覆寫 bucket 的 filer entry
+    # （mtime 更新、extended 屬性被清成空）。2026-09-29 實測：pod 重啟後 langfuse／chepb-docs
+    # 的 extended 為空，而沒被重建的 chepb-pg-backups 仍保有 owner；lifecycle 規則、owner、
+    # 版本控制等都存在這個 extended 裡，等於每次重啟都把 langfuse 的 lifecycle 規則清掉，
+    # 要等下一次 ArgoCD sync 的 PostSync Job 才會補回來。其餘 bucket（chepb-pg-backups /
+    # chepb-etcd-backups / ragflow）由各 client 既有資料沿用，不在此預建。
+    # master 起來時 filer 通常還沒好：2026-09-29 實測啟動 log 有
+    # "error: get filer configuration ... missing address"，此時 fs.ls 與 s3.bucket.create
+    # 都會失敗（失敗訊息走 stdout、exit code 仍是 0）。所以「列不出來」不能當成「不存在」，
+    # 必須等到 fs.ls 真的成功才判斷；否則同一個競態會在 filer 剛好就緒的時機下把既有 bucket
+    # 覆寫掉（2026-09-29 19:33 那次重啟即是）。
+    list_buckets() {
+      out=$(echo "fs.ls /buckets" | weed shell -master 127.0.0.1:9333 2>&1) || return 1
+      case "$out" in *"error:"*) return 1 ;; esac
+      echo "$out"
+    }
+    ensure_bucket() {
+      until list=$(list_buckets); do
+        echo "waiting for filer (fs.ls /buckets)..."
+        sleep 2
+      done
+      if echo "$list" | grep -qx "$1"; then
+        echo "S3 bucket exists, skip: $1"
+      else
+        echo "Creating S3 bucket: $1"
+        echo "s3.bucket.create -name $1" | weed shell -master 127.0.0.1:9333
+      fi
+    }
+    BUCKET="${S3_BUCKET:-chepb-docs}"
+    ensure_bucket "$BUCKET"
+
+    # langfuse bucket 從未被任何既有 client 資料帶出來過（Langfuse 的 S3 event/media
+    # upload 是全新整合，不像 ragflow/chepb-pg-backups 那樣有歷史資料讓 bucket 早已存在）。
+    # staging 那邊的 overlay-specific configmap 早就補了這步（2026-08-14 之前），但沒有
+    # 同步回這份 base，導致 prod（沒有自己的 seaweedfs overlay，直接吃 base）從未真正建立
+    # 這個 bucket——langfuse-web 寫入 S3 event blob 一律 AccessDenied，OTLP ingestion 全部
+    # 失敗，正式區 Langfuse 從整合以來實際從未寫入任何一筆 trace/score。
+    ensure_bucket langfuse
+
+    # S3 lifecycle 規則的執行者。SeaweedFS 4.x 起 PutBucketLifecycleConfiguration 只把規則存進
+    # bucket 設定，實際刪除由獨立的 lifecycle worker（weed admin＋weed worker）依規則逐物件
+    # 執行；`weed server` 不內建它。官方 Operator Guide 原文：有規則卻沒有 worker 的 bucket
+    # 會「靜默留存超過宣告到期日的資料」。langfuse-prod 的 langfuse-s3-lifecycle-apply Job 每次
+    # sync 都回報「applied」，但本 pod 只跑 `weed server`（/etc/s3/lifecycle 不存在、
+    # fs.configure 無任何 TTL 規則、langfuse 的 volume 皆無 TTL、DeleteCount≈0），規則從未被執行。
+    # https://github.com/seaweedfs/seaweedfs/wiki/S3-Lifecycle-Operator-Guide
+    #
+    # 這裡不另起 admin＋worker 兩個 Deployment（要新增 Service 連接埠與 NetworkPolicy），改用
+    # 官方 weed shell 指令 s3.lifecycle.run-shard：文件說明它「跑的是和排程 worker 同一段
+    # dailyrun.Run」，游標存在 filer 的 /etc/s3/lifecycle/daily-cursors，每輪從上次接續。
+    # -s3 是 S3 server 的 gRPC 端點（HTTP 8333 ＋ 10000 ＝ 18333，已實測 pod 內有在監聽）；
+    # 同一個 process 內走 127.0.0.1，不需要任何網路設定。
+    # 首輪延後 10 分鐘（讓 weed server 與上面的建 bucket 都穩定），之後每 6 小時一輪，
+    # -events 0＝每輪追到現在（預設一輪只處理 1000 筆事件）；單輪牆鐘上限 30 分鐘；任何一輪失敗只記 log、不影響 weed server（背景子 shell）。
+    (
+      sleep 600
+      while true; do
+        echo "lifecycle run: s3.lifecycle.run-shard"
+        echo "s3.lifecycle.run-shard -shards 0-15 -events 0 -s3 127.0.0.1:18333 -runtime 30m" \
+          | weed shell -master 127.0.0.1:9333 || echo "lifecycle run failed (will retry next round)"
+        sleep 21600
+      done
+    ) &
+
+    wait $WEED_PID

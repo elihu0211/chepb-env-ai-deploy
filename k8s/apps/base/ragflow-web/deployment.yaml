@@ -1,0 +1,351 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-ragflow-web
+  labels:
+    app: chepb-ragflow
+    ragflow-role: web
+  annotations:
+    ignore-check.kube-linter.io/no-read-only-root-fs: "RAGFlow upstream image writes runtime state (conf, logs, tmp); readOnlyRootFilesystem is not feasible without upstream support"
+    ignore-check.kube-linter.io/run-as-non-root: "RAGFlow upstream image runs as root; non-root migration requires upstream changes"
+spec:
+  # 2026-07-21 稽核（regulations 生成延遲調查）：staging 07-14/07-20 兩起 retrieve_multi/
+  # traverse_skos 異常延遲（20s/34s，卡在各自的 timeout 上限）發生當下，chepb-ragflow-web
+  # 皆為 replicas:1——RAGFlow 查詢期 HTTP API（/retrieval）全部集中這單一 pod 承接，沒有
+  # 任何水平容量吸收並發流量。下方 container args 區塊早就註記「web 移除後成為純無狀態
+  # webserver，方可安全用...未來多 replica」，一直沒有真的調高。datasync（見同區塊
+  # --disable-datasync）singleton 限制只綁定 ragflow-worker，不影響這裡——調高至 2 不會
+  # 造成重複同步。比照 chepb-backend/chepb-embedding 既有 HPA 模式補上（hpa.yaml
+  # minReplicas:2），基準值一併從 1 調到 2。
+  replicas: 2
+  revisionHistoryLimit: 3
+  # RollingUpdate（surge-first，由 components/rollout-surge-first 統一注入）：datasync 已移至
+  # worker（見 args --disable-datasync），web 成為純無狀態 webserver，部署時可先起新 pod 就緒
+  # 再摘舊 pod = 零中斷（取代 Recreate 的數十秒~數分鐘 503 窗，新 pod startupProbe 最長 240s）。
+  minReadySeconds: 10
+  selector:
+    matchLabels:
+      app: chepb-ragflow
+      ragflow-role: web
+  template:
+    metadata:
+      annotations:
+        # wait-for-postgres initContainer 的 readiness 探測用 nc -z chepb-postgres-rw
+        # 直連（純 TCP 可達性檢查，非實際查詢流量）。明確 opt-out
+        # check-postgres-pooler-bypass.py。
+        chepb.dev/postgres-direct-access: "true"
+      labels:
+        app: chepb-ragflow
+        ragflow-role: web
+        embedding-access: "true"
+        postgres-access: "true"
+        valkey-access: "true"
+        seaweedfs-access: "true"
+        litellm-access: "true"
+        elasticsearch-access: "true"
+    spec:
+      # Soft（preferred）pod anti-affinity：單節點上是 no-op（preferred 不阻擋排程，兩
+      # replica 仍排在唯一節點），單節點政策下僅 soft preference（不承諾第二節點）。非 hard required（後者會讓
+      # 單節點第 2 replica 永遠 Pending）。比照 components/plain-deployment-backend/
+      # deployment.yaml 既有寫法——同一次稽核（replicas 1→2）觸發 kube-linter
+      # no-anti-affinity，補這段而非用 ignore-check 註解蓋掉（chepb-embedding 走註解路線，
+      # 但那份沒有預埋多節點情境；這裡比照 backend 給真正的 spec，之後真的多節點時不用
+      # 回頭再補）。
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: chepb-ragflow
+                    ragflow-role: web
+                topologyKey: kubernetes.io/hostname
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        fsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z chepb-postgres-rw 5432; do
+                echo "waiting for postgres..."
+                sleep 3
+              done
+              echo "postgres ready"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+        - name: wait-for-elasticsearch
+          image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z chepb-elasticsearch 9200; do
+                echo "waiting for elasticsearch..."
+                sleep 5
+              done
+              echo "elasticsearch ready"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+        # RAGFlow 自建 random api_token；此 initContainer 在 ragflow_server 啟動前
+        # 把 DB 裡的 token 覆寫為 K8s Secret 管理的固定值，確保 backend lifespan /
+        # provision CLI 用 Secret 呼叫 API 不會 401。
+        # level-triggered：每次 ragflow-web pod 重啟都跑，冪等（UPDATE row）。
+        - name: sync-ragflow-token
+          # 刻意**不用** `image: backend`：這段只是對 ragflow 自己的 DB 跑一句冪等
+          # UPDATE，跟 backend 的程式碼版本無關，但 `backend` 會被 kustomize 換成當次
+          # 部署的 backend tag——等於每次 backend 發版都改動 ragflow-web 的 pod
+          # template，讓整個 RAGFlow 跟著滾動重啟一次。
+          #
+          # 2026-08-28 staging 實測代價：deployment generation 已達 2015、revision 942，
+          # 156 分鐘內換掉 5 個 ReplicaSet（比對兩個 ReplicaSet 的 pod template，唯一
+          # 實質差異就是這一行的 image tag）。每次重啟都讓正在飛的 RAGFlow 呼叫逾時，
+          # synonym-term-generation 函釋軌因此連續多輪整批 infra_failed；同一個
+          # /documents 查詢在沒撞上重啟窗口時只要 0.02s。
+          #
+          # 改用 CNPG 自己的 postgres image：兩區節點本來就有（Postgres 叢集在用），
+          # 不引入新的外部相依，且版本由 CNPG operator 決定，與 backend 發版脫鉤。
+          image: ghcr.io/cloudnative-pg/postgresql:18-bookworm@sha256:2a8ab71d3b3acddda5abeba2b97d84888fb0dfb1bc0eeb501ce3bade9b418c36
+          imagePullPolicy: IfNotPresent
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              if [ -z "${RAGFLOW_API_KEY:-}" ]; then
+                echo "RAGFLOW_API_KEY not set, skipping token sync"
+                exit 0
+              fi
+              export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=10
+              # :'tok' 由 psql 自己做字面值引用，token 不進 SQL 字串拼接。SQL 必須走
+              # stdin：psql 的 --command 不做變數插值，:'tok' 會原樣送進 server 而
+              # 報 syntax error（2026-08-28 以一次性 Job 實跑驗證時抓到）。
+              psql --host=chepb-postgres-pooler-rw --port=5432 \
+                   --username="$POSTGRES_USER" --dbname=ragflow \
+                   --no-psqlrc --set=ON_ERROR_STOP=1 --set=tok="$RAGFLOW_API_KEY" <<'SQL'
+              UPDATE api_token SET token = :'tok', update_time = (EXTRACT(EPOCH FROM now()) * 1000)::bigint;
+              SQL
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            # readOnlyRootFilesystem 下 psql 需要一個可寫的 HOME（已掛 /tmp emptyDir）。
+            - name: HOME
+              value: /tmp
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: username
+          envFrom:
+            - secretRef:
+                name: chepb-ragflow-api-secret
+                optional: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - mountPath: /tmp
+              name: token-sync-tmp
+        # 資料庫前置條件（db-preconditions.sql，見其檔頭）：三個工作負載啟動時都會跑 RAGFlow 的
+        # migrate_db，所以每個 pod 啟動前都要成立，不是只在 ArgoCD 同步時跑一次（PreSync Job 做不到）。
+        # 映像、secret 與連線方式同 ragflow-web 的 sync-ragflow-token（CNPG 映像，與 backend 發版脫鉤）。
+        - name: ensure-db-preconditions
+          image: ghcr.io/cloudnative-pg/postgresql:18-bookworm@sha256:2a8ab71d3b3acddda5abeba2b97d84888fb0dfb1bc0eeb501ce3bade9b418c36
+          imagePullPolicy: IfNotPresent
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=10
+              psql --host=chepb-postgres-pooler-rw --port=5432 \
+                   --username="$POSTGRES_USER" --dbname=ragflow \
+                   --no-psqlrc --set=ON_ERROR_STOP=1 \
+                   --file=/sql/db-preconditions.sql
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            # readOnlyRootFilesystem 下 psql 需要一個可寫的 HOME。
+            - name: HOME
+              value: /tmp
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: username
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - mountPath: /tmp
+              name: token-sync-tmp
+            - mountPath: /sql
+              name: ragflow-db-preconditions
+              readOnly: true
+      containers:
+        - name: ragflow
+          image: infiniflow/ragflow:v0.27.3@sha256:4ab74ec388e2d897419e01518a516e9386e5ff812587a1025e6f6a407b2ad067
+          imagePullPolicy: IfNotPresent
+          # --disable-taskexecutor: 計算任務由獨立的 ragflow-worker Deployment 負責。
+          # --disable-datasync: datasync 是 singleton 同步迴圈（非為 N 並發寫者設計），移至
+          #   worker（replicas:1）統一執行。web 移除後成為純無狀態 webserver，方可安全用
+          #   RollingUpdate(surge) 與未來多 replica（否則 surge 期間並存兩 datasync → 重複同步）。
+          args:
+            - --disable-taskexecutor
+            - --disable-datasync
+          securityContext:
+            allowPrivilegeEscalation: false
+          # preStop sleep：先讓 Service 從 endpoints 摘除此 pod，再進 SIGTERM，使 RollingUpdate/
+          # 驅逐時 in-flight SSE/streaming 聊天有時間收尾，不被硬切（RAGFlow 對外服務型 web）。
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+            # Python ragflow_server 直接監聽 port（service_conf http_port: 9380）。
+            # nginx 反向代理至此；探針直探此 port 以區分「nginx 假活」與真正存活。
+            - name: api
+              containerPort: 9380
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: ragflow-env
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-ragflow-secret
+                  key: username
+            - name: POSTGRES_DBNAME
+              value: "ragflow"
+            - name: MINIO_USER
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-infra-secret
+                  key: S3_ACCESS_KEY
+            - name: MINIO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-infra-secret
+                  key: S3_SECRET_KEY
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: staging-valkey-secret
+                  key: VALKEY_PASSWORD
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              # 2Gi 在 145MB multipart 上傳 + datasync 下 OOMKill（4× 實測）。提到 4Gi。
+              memory: 4Gi
+          # 三層探針（k8s 最佳實踐）：
+          #   startupProbe  — 最多等 240s 讓 ragflow_server.py 起來，通過後才啟用下面兩個。
+          #   readinessProbe — 控 Service 端點（traffic routing）。
+          #   livenessProbe  — 觸發 pod 重啟。
+          # 均探 port 9380（Python server 直接監聽），不用 port 80（nginx 活著不代表 Python 活著）。
+          startupProbe:
+            tcpSocket:
+              port: 9380
+            failureThreshold: 24
+            periodSeconds: 10
+          readinessProbe:
+            tcpSocket:
+              port: 9380
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # liveness 刻意比 readiness 寬鬆非常多（30s x 20 ≈ 10 分鐘才重啟）。
+          # 這支探的是 gunicorn 的 accept，而 gunicorn 的 worker 一旦全部卡在對
+          # Elasticsearch 的請求上，這個 TCP 探測就會失敗——也就是說它實際上會被
+          # 下游依賴的狀況牽動。k8s 官方要求 liveness 只用來指出「不可回復的失敗」，
+          # 並明講實作不當的 liveness 會造成 cascading failure：依賴一慢，所有副本
+          # 同時被重啟，Service 端點歸零。2026-09-09 就是這樣，原本 3 x 30s = 90s
+          # 的門檻讓一次 NetworkPolicy 空窗直接變成測試區整站不可用。
+          # 放寬到 10 分鐘後，依賴短暫不可達只會由 readiness 把 pod 移出 Service
+          # （30s 內），恢復後自己回來；只有真的長時間卡死才走重啟。
+          livenessProbe:
+            tcpSocket:
+              port: 9380
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 20
+          volumeMounts:
+            - name: ragflow-conf
+              mountPath: /ragflow/conf/service_conf.yaml.template
+              subPath: service_conf.yaml.template
+            # 覆寫 upstream nginx 靜態服務（修缺檔 chunk 回退 index.html 的白屏根因）。
+            # 掛在「來源變體」ragflow.conf.python（未設 API_PROXY_SCHEME → entrypoint 預設
+            # `cp -f ragflow.conf.python ragflow.conf`）。不可掛目的檔 ragflow.conf：那是
+            # entrypoint 開機 cp 的目標，掛載點會讓 cp 失敗（Device or resource busy）而 CrashLoop。
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d/ragflow.conf.python
+              subPath: ragflow.conf
+      volumes:
+        - name: ragflow-db-preconditions
+          configMap:
+            name: ragflow-db-preconditions
+        - name: ragflow-conf
+          configMap:
+            name: ragflow-service-conf
+            items:
+              - key: service_conf.yaml.template
+                path: service_conf.yaml.template
+        - name: nginx-conf
+          configMap:
+            name: ragflow-web-nginx
+            items:
+              - key: ragflow.conf
+                path: ragflow.conf
+        - name: token-sync-tmp
+          emptyDir:
+            sizeLimit: 16Mi

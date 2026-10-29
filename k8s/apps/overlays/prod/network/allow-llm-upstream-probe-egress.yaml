@@ -1,0 +1,26 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-llm-upstream-probe-egress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      app: llm-upstream-probe
+  policyTypes:
+    - Egress
+  egress:
+    # 探測上游 LLM（api.ithu.tw:443）。與 allow-litellm-egress 同一套 carve-out：
+    # 只通公網 HTTPS，不通叢集內部服務。DNS 由 namespace-wide allow-dns 涵蓋。
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 443

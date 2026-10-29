@@ -1,0 +1,34 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: hpa-ragflow-web
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-ragflow-web
+  # minReplicas:2/maxReplicas:4 比照 chepb-backend（hpa.yaml）既有模式：deployment.yaml
+  # 已把基準值從 1 調到 2（見該檔案 2026-07-21 稽核註解），這裡是同一次修復的 HPA 半段——
+  # 沒有 HPA，node 維護/單 pod 重啟時仍會退化回單 pod 承接全部查詢流量，HPA 讓真正的
+  # 負載尖峰也能撐開而非只靠固定的 2 個 replica。
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    # 只用 CPU：與 chepb-backend 不同，目前沒有 ragflow-web 記憶體壓力／OOMKill 的實測
+    # 依據可校準 AverageValue 門檻（backend 的 1400Mi 是 30 天實測基準線校準出來的，
+    # 這裡沒有對應資料），不要沒有依據就加一個門檻——之後若觀察到記憶體驅動的降級再補。
+    #
+    # CPU 用絕對值（AverageValue）而不是相對 request 的百分比：ragflow 容器 request 200m，
+    # 70% 只等於 140m，落在閒置雜訊裡——2026-10-01 查兩區 Prometheus 近 7 天：1 分鐘均值
+    # p99 為 307m（prod）／164m（staging），desired replicas 7 天變動 349 次（prod）／
+    # 193 次（staging）。門檻取 1 核＝容器 CPU limit（2 核）的一半；7 天內 5 分鐘均值
+    # 最高 430m，不會觸發。scaleUp 穩定窗理由同 backend/hpa.yaml（1 分鐘尖峰最高 1.02 核）。
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: AverageValue
+          averageValue: "1"
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 180

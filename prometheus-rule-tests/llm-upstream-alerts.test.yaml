@@ -1,0 +1,152 @@
+# llm-upstream-alerts.yaml 的單元測試。
+# 執行：uv run --no-project --with pyyaml sh infra/prometheus-rule-tests/run.sh（CI：promtool-rules job）
+#
+# 時間軸：interval 1m，第 N 個樣本在第 N 分鐘。
+#   * LLMUpstreamUnreachable：探針連續失敗 3 分鐘才響；單次失敗、恢復後不響；正常期不響。
+#   * LLMUpstreamProbeMissing：序列消失 15 分鐘才響。
+#   * LLMUpstreamBreakerOpen：斷路 2 分鐘才響；gauge 為 0（關閉）不響；非 backend job 不算。
+#   * LiteLLMUpstreamTimeoutBurst：用 2026-10-22 事故的形狀（計數器在 30 分鐘內從 6 增加到 36）；
+#     非 408、非 default／structured 群組、正常低量逾時（30 分鐘增 1~2 次）都不響。
+rule_files:
+  - llm-upstream-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # ── LLMUpstreamUnreachable ──────────────────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      # prod：第 10 分鐘起探針持續失敗（事故形狀）。
+      - series: 'probe_success{job="llm-upstream-probe",namespace="chepb",instance="https://api.ithu.tw/v1/models"}'
+        values: '1x9 0x30'
+      # staging：只有單次失敗，下一分鐘就恢復——不響。
+      - series: 'probe_success{job="llm-upstream-probe",namespace="chepb-staging",instance="https://api.ithu.tw/v1/models"}'
+        values: '1x9 0 1x30'
+      # 別的 job 的 probe_success 失敗不相干。
+      - series: 'probe_success{job="other-probe",namespace="chepb",instance="x"}'
+        values: '0x40'
+    alert_rule_test:
+      # 剛失敗 2 分鐘：還在 for 之內。
+      - eval_time: 12m
+        alertname: LLMUpstreamUnreachable
+        exp_alerts: []
+      # 連續失敗滿 3 分鐘：prod 響。
+      - eval_time: 14m
+        alertname: LLMUpstreamUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: llm-upstream-probe
+              namespace: chepb
+              instance: https://api.ithu.tw/v1/models
+            exp_annotations:
+              summary: "上游 LLM 無法連線（chepb）"
+              description: "從 chepb 叢集內對 https://api.ithu.tw/v1/models 的主動探測已連續失敗 3 分鐘以上 （TCP／TLS／HTTP 任一層不通或回 5xx）。這與使用者流量無關：此時所有走 LLM 的諮詢都會降級。 處置：從 prod 節點測 140.128.97.212:443（curl -v --connect-timeout 10 https://api.ithu.tw/v1/models， 正常回 401）；對照 staging 與外部探測點（不同出口 IP 都不通＝上游掛了，只有某一區不通＝ 出口 IP 被擋，2026-10-22 即此型）；聯絡東海網管確認防火牆／黑名單。 探針 pod 與 litellm-proxy 同節點同出口，結果可直接代表 LiteLLM 的處境。"
+      # 事故進行中（持續失敗）仍在響。
+      - eval_time: 38m
+        alertname: LLMUpstreamUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: llm-upstream-probe
+              namespace: chepb
+              instance: https://api.ithu.tw/v1/models
+            exp_annotations:
+              summary: "上游 LLM 無法連線（chepb）"
+              description: "從 chepb 叢集內對 https://api.ithu.tw/v1/models 的主動探測已連續失敗 3 分鐘以上 （TCP／TLS／HTTP 任一層不通或回 5xx）。這與使用者流量無關：此時所有走 LLM 的諮詢都會降級。 處置：從 prod 節點測 140.128.97.212:443（curl -v --connect-timeout 10 https://api.ithu.tw/v1/models， 正常回 401）；對照 staging 與外部探測點（不同出口 IP 都不通＝上游掛了，只有某一區不通＝ 出口 IP 被擋，2026-10-22 即此型）；聯絡東海網管確認防火牆／黑名單。 探針 pod 與 litellm-proxy 同節點同出口，結果可直接代表 LiteLLM 的處境。"
+      # 正常期（第 5 分鐘）：兩區都不響；單次失敗的 staging 在第 10~12 分鐘也不響。
+      - eval_time: 5m
+        alertname: LLMUpstreamUnreachable
+        exp_alerts: []
+
+  # ── LLMUpstreamProbeMissing ─────────────────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      # 探針序列只活到第 5 分鐘，之後消失（pod 掛掉／NetworkPolicy 擋掉）。
+      - series: 'probe_success{job="llm-upstream-probe",namespace="chepb"}'
+        values: '1x5'
+    alert_rule_test:
+      # 序列消失才幾分鐘（有 5 分鐘 staleness 緩衝）：不響。
+      - eval_time: 12m
+        alertname: LLMUpstreamProbeMissing
+        exp_alerts: []
+      # 消失超過 15 分鐘：warning。
+      - eval_time: 30m
+        alertname: LLMUpstreamProbeMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: llm-upstream-probe
+            exp_annotations:
+              summary: "上游 LLM 探針沒有資料"
+              description: "probe_success{job=\"llm-upstream-probe\"} 已 15 分鐘沒有任何序列：llm-upstream-probe Deployment、 ServiceMonitor（label release=kube-prometheus-stack）、或 allow-prometheus-scrape 的 9115 埠 出了問題。在它恢復前，LLMUpstreamUnreachable 不會響。 （prod 的 apps 要等手動 promote 才會有這支探針，promote 前此告警會亮，屬預期。）"
+
+  # 探針正常時不響。
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="llm-upstream-probe",namespace="chepb"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: LLMUpstreamProbeMissing
+        exp_alerts: []
+
+  # ── LLMUpstreamBreakerOpen ──────────────────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      # prod backend 兩個 replica：一個斷路（1）、一個還沒碰到失敗（0）→ max 為 1，響。
+      - series: 'chepb_llm_upstream_breaker_open{job="chepb-backend-active",namespace="chepb",pod="b-1"}'
+        values: '0x9 1x30'
+      - series: 'chepb_llm_upstream_breaker_open{job="chepb-backend-active",namespace="chepb",pod="b-2"}'
+        values: '0x40'
+      # staging：全程 0（關閉）。
+      - series: 'chepb_llm_upstream_breaker_open{job="chepb-backend-active",namespace="chepb-staging",pod="s-1"}'
+        values: '0x40'
+      # CLI／評測 Job 的 process 斷路器不算（不是使用者路徑）。
+      - series: 'chepb_llm_upstream_breaker_open{job="chepb-run-golden-eval",namespace="chepb-staging",pod="g-1"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LLMUpstreamBreakerOpen
+        exp_alerts: []
+      # 斷路才 1 分鐘：還在 for 內。
+      - eval_time: 10m
+        alertname: LLMUpstreamBreakerOpen
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: LLMUpstreamBreakerOpen
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: chepb
+            exp_annotations:
+              summary: "backend 上游 LLM 斷路器已開（chepb）"
+              description: "chepb 的 backend 連續遇到上游 LLM 不可用類失敗（逾時／連線失敗／5xx）而斷路， 新的諮詢會立刻回「llm_unavailable」。若 LLMUpstreamUnreachable 同時亮，成因是上游不通； 若探針正常卻斷路，查 litellm-proxy 本身（Pod、設定、供應商金鑰／配額）。 處置：從 prod 節點測 140.128.97.212:443；對照 staging 與外部探測點；聯絡東海網管。 已恢復但仍亮：等下一輪諮詢讓半開探測成功即會關閉（見規則註解）。"
+
+  # ── LiteLLMUpstreamTimeoutBurst ─────────────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      # 事故形狀（prod）：default 群組 408 計數器 6 → 36（30 分鐘內增加 30 次）。
+      - series: 'litellm_deployment_failure_responses_total{namespace="chepb",exception_status="408",requested_model="default"}'
+        values: '6x9 6+3x10 36x30'
+      # 正常低量逾時（staging）：30 分鐘內只增加 1 次——不響。
+      - series: 'litellm_deployment_failure_responses_total{namespace="chepb-staging",exception_status="408",requested_model="default"}'
+        values: '3x20 4x40'
+      # 502 與 batch／gpt-oss-120b 群組不算：即使大量增加也不響。
+      - series: 'litellm_deployment_failure_responses_total{namespace="chepb-staging",exception_status="502",requested_model="structured"}'
+        values: '0+5x60'
+      - series: 'litellm_deployment_failure_responses_total{namespace="chepb-staging",exception_status="408",requested_model="batch"}'
+        values: '0+5x60'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: LiteLLMUpstreamTimeoutBurst
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: LiteLLMUpstreamTimeoutBurst
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+            exp_annotations:
+              summary: "LiteLLM 上游逾時累積（chepb）"
+              description: "過去 30 分鐘 LiteLLM 回報約 30.6 次上游逾時（408）。可能是上游變慢或封包被丟棄； 看 LLMUpstreamUnreachable 與 LLMUpstreamBreakerOpen 是否同時亮。 處置：從 prod 節點測 140.128.97.212:443；對照 staging 與外部探測點；聯絡東海網管。"

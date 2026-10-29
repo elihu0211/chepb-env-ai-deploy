@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-keycloak-realm-env
+data:
+  KC_REALM_NAME: "chepb-staging"
+  KC_REALM_DISPLAY_NAME: "彰化縣環境保護局（Staging）"
+  KC_CLIENT_ID: "chepb-staging-platform"
+  KC_ADMIN_CLIENT_ID: "chepb-staging-admin"
+  KC_SERVICE_ACCOUNT_USER: "service-account-chepb-staging-admin"
+  KC_DAST_CLIENT_ID: "chepb-staging-dast-scanner"
+  KC_DAST_SERVICE_ACCOUNT_USER: "service-account-chepb-staging-dast-scanner"
+  KC_SESSION_IDLE_TIMEOUT: "604800"    # staging 與 prod 同步為 7 天（純滑動）
+  KC_SESSION_MAX_LIFESPAN: "604800"   # staging 與 prod 同步為 7 天
+  # KC_REDIRECT_URIS / KC_POST_LOGOUT_URIS（staging：自身 host + localhost）改由 cluster-domain
+  # component 經 kustomization.yaml replacements 注入（單一真相，去除此處字面值重複）。

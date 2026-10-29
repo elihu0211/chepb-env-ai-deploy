@@ -1,0 +1,29 @@
+# staging 覆寫 seed Job：KC :8080 + bootstrap/secret 來源改 staging-keycloak-secret
+# （與 config-cli job 的 staging patch 同模式；base 預設指向 prod 的 chepb-infra-secret）。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chepb-keycloak-seed-config-cli-client
+spec:
+  template:
+    spec:
+      containers:
+      - name: seed
+        env:
+          - name: KEYCLOAK_URL
+            value: http://chepb-keycloak:8080
+          - name: KC_BOOTSTRAP_USER
+            valueFrom:
+              secretKeyRef:
+                name: staging-keycloak-secret
+                key: KC_BOOTSTRAP_ADMIN_USERNAME
+          - name: KC_BOOTSTRAP_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: staging-keycloak-secret
+                key: KC_BOOTSTRAP_ADMIN_PASSWORD
+          - name: KC_CONFIG_CLI_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: staging-keycloak-secret
+                key: KC_CONFIG_CLI_CLIENT_SECRET

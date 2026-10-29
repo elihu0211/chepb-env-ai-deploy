@@ -1,0 +1,135 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: staging-seaweedfs
+  namespace: chepb-staging
+  annotations:
+    argocd.argoproj.io/compare-options: ServerSideDiff=false
+spec:
+  podManagementPolicy: OrderedReady
+  serviceName: staging-seaweedfs
+  replicas: 1
+  selector:
+    matchLabels:
+      app: staging-seaweedfs
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      partition: 0
+  template:
+    metadata:
+      labels:
+        app: staging-seaweedfs
+    spec:
+      # CIS 5.1.6 — pure datastore, no k8s API access; don't mount the SA token.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: "OnRootMismatch"
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: seaweedfs
+        image: chrislusf/seaweedfs:4.39@sha256:c7d6c721b30ae711db766bbbfd40192776e263d4e51e22f57baef7bef93c12c6
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        command:
+        - sh
+        - /entrypoint.sh
+        ports:
+        - containerPort: 9333
+          protocol: TCP
+        - containerPort: 8333
+          protocol: TCP
+        - containerPort: 8080
+          protocol: TCP
+        env:
+        - name: S3_BUCKET
+          value: chepb-docs
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sleep", "5"]
+        # startupProbe 涵蓋冷啟動，避免 liveness 過早誤殺。比照 base seaweedfs。
+        startupProbe:
+          httpGet:
+            path: /cluster/status
+            port: 9333
+          failureThreshold: 30
+          periodSeconds: 10
+          timeoutSeconds: 1
+        livenessProbe:
+          httpGet:
+            path: /cluster/status
+            port: 9333
+          initialDelaySeconds: 40
+          periodSeconds: 15
+          failureThreshold: 3
+          timeoutSeconds: 1
+        readinessProbe:
+          httpGet:
+            path: /cluster/status
+            port: 9333
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 1
+        resources:
+          # mem 1Gi 在大檔批次併發 PUT 下被 OOMKill（10× 實測，SIGKILL 跳過 preStop flush →
+          # 未落盤 blob 永久遺失 → parse 期 "can not find file from minio"）。
+          # limit 提到 4Gi 杜絕 OOMKill；requests 1Gi 給足實際保留（node 有餘裕）。
+          limits:
+            cpu: 500m
+            memory: 4Gi
+            ephemeral-storage: 4Gi
+          requests:
+            cpu: 100m
+            memory: 1Gi
+            ephemeral-storage: 1Gi
+        volumeMounts:
+        - mountPath: /data
+          name: seaweedfs-data
+        - mountPath: /entrypoint.sh
+          name: config
+          subPath: entrypoint.sh
+        - mountPath: /etc/seaweedfs-s3
+          name: s3-secret
+          readOnly: true
+        - mountPath: /tmp
+          name: tmp
+      volumes:
+      - name: config
+        configMap:
+          name: staging-seaweedfs-config
+          defaultMode: 0755
+      - name: s3-secret
+        secret:
+          secretName: staging-seaweedfs-s3-identities
+      - name: tmp
+        emptyDir:
+          sizeLimit: 100Mi
+  volumeClaimTemplates:
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: seaweedfs-data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: chepb-ssd
+      volumeMode: Filesystem
+      resources:
+        requests:
+          storage: 20Gi
+    status: {phase: Pending}

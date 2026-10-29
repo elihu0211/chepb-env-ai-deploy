@@ -1,0 +1,389 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: chepb
+# chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）與
+# chepb-frontend-config 名稱帶內容 hash，理由見 ../../base/backend/kustomization.yaml 開頭。
+configMapGenerator:
+  - name: chepb-cluster-config
+    envs:
+      - cluster-config.env
+  - name: chepb-frontend-config
+    envs:
+      - frontend/frontend-config.env
+resources:
+  # 繼承 base 共同服務（backend / frontend / keycloak / embedding / litellm / kg-extraction）
+  - ../../base
+  # RAGFlow：shared（configmaps / service / elasticsearch）+ 拆分的 web / worker Deployment
+  - ../../base/ragflow
+  - ../../base/ragflow-web
+  - ../../base/ragflow-worker
+  - ../../base/ragflow-datasync
+  # Cluster-scoped PriorityClasses (chepb-prod / chepb-staging) — prod overlay 單一擁有者，刻意不放 base。
+  - ../../base/priorityclasses
+  - default-sa-no-automount.yaml
+  # CronJob（每 10 分鐘）：空 DB 時自動跑 moj-laws + interpretations + moenv-rules 全量同步。
+  # 原為 ArgoCD PostSync hook，2026-08-07 遷移為 Kubernetes-native CronJob，見該檔頭註解。
+  - cronjob-prod-data-init.yaml
+  - sealed-secrets/
+  # 2026-08-03：gateway/ 曾整個移除（HTTPRoute/Certificate 全數耦合
+  # envkm.thu.edu.tw，正式區網域還沒申請下來）。2026-08-05 重建：改走固定
+  # IP + 自簽憑證，不耦合網域。2026-08-12：網域確定是 ai.chepb.gov.tw，
+  # Certificate 改走 letsencrypt-prod ACME（內容見 gateway/ 底下各檔頭
+  # 註解）；HTTPRoute 暫維持不耦合網域（見下方 replacements 區塊說明）。
+  - gateway/
+  - network/
+  # HPA（backend/frontend 皆 min:2/max:4，CPU 70%＋backend 額外記憶體 metric）。backend
+  # HPA 已收斂進 base/backend/hpa.yaml（prod/staging 共用同一份定義，replicas 基準值見
+  # components/backend-ha）；這裡的 hpa/ 只剩
+  # frontend HPA（prod 專屬——staging frontend 維持固定 replicas:1，即 component 預設值，
+  # 2026-07-20 那次事故是 backend
+  # 記憶體問題，frontend 沒有對應症狀，範圍刻意不涵蓋 frontend 的 HA）。
+  - hpa/
+components:
+  - ../../components/plain-deployment-backend
+  - ../../components/plain-deployment-frontend
+  # 對外網域唯一真相來源（infra/k8s/components/cluster-domain）。
+  - ../../../components/cluster-domain
+  # Surge-first rollout strategy 單一定義來源，跟 staging overlay 共用同一份。
+  - ../../components/rollout-surge-first
+  # chepb-backend replicas 基準值 2 — 單一定義來源，跟 staging overlay 共用同一份
+  # （見該 component 檔頭，說明為何不能直接放進 base/kustomization.yaml 的 patches:）。
+  - ../../components/backend-ha
+  # golden eval 一次性 Job 範本（CronJob suspend＋Service／ServiceMonitor），兩區共用；
+  # 與 chepb-backend 同源的部分由下方 replacements 帶入。觸發用 scripts/ops/run-golden-eval.sh。
+  - ../../components/golden-eval
+patches:
+  # keycloak/patch-kc-hostname.yaml 恢復（2026-08-05 commit 5953bf702 曾移除，理由
+  # 是當時 external-url 指向沒有 HTTPRoute 的佔位 IP，動態解析被當成暫時的權宜
+  # 之計；沒考慮到「瀏覽器走外部網域登入 vs backend 走內部 ClusterIP refresh」這個
+  # issuer 分裂場景——KC_HOSTNAME_STRICT=false 讓 issuer 依請求 Host 動態飄動，
+  # 造成 backend refresh_token 被 KC 判定 issuer mismatch 拒絕，是「很容易被強制
+  # 登出」的根因，2026-08-12 診斷）。這次固定 KC_HOSTNAME 之外，額外補齊
+  # KC_HOSTNAME_BACKCHANNEL_DYNAMIC（backend 內部呼叫仍可動態解析，issuer 不受
+  # 影響）與 KC_HOSTNAME_ADMIN（admin console 走獨立 hostname）兩個 hostname:v2
+  # 官方選項——admin console 瀏覽器 UI 仍有已知限制（session 檢查 iframe 不受
+  # KC_HOSTNAME_ADMIN 影響），已記載於 handbook README，日常維運改用 kcadm.sh。
+  - path: keycloak/patch-kc-hostname.yaml
+    target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: chepb-keycloak
+  # fix: base component sets environment: staging in pod template labels.
+  # Override to prod for the prod overlay.
+  # replicas 1→2：stateless 靜態前端，實測僅 25Mi/replica，prod 擴 2 取得真 pod 級 HA
+  # （擋 crash/OOM/rollout 中斷；單節點下擋不了節點故障）。staging 維持 1（overlay 預設）。
+  - target: {kind: Deployment, name: chepb-frontend}
+    patch: |
+      - op: replace
+        path: /spec/template/metadata/labels/environment
+        value: prod
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  # basemap（自架底圖）replicas 2：地圖載入要先拿到它的樣式，單一 pod 重啟或換版就整張地圖出不來。
+  # 靜態 nginx，每個 replica 只要 10m CPU／32Mi request。staging 維持 1（base 預設）。
+  - target: {kind: Deployment, name: chepb-basemap}
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  # Langfuse OTLP：注入 prod endpoint + auth header 至 prod backend pod
+  - path: patches/backend-deployment.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: chepb-backend
+  # RAGFlow：base 寫死 staging host/secret，prod 注入 chepb namespace datastore + 按角色調整資源
+  - path: patches/ragflow-web-deployment.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: chepb-ragflow-web
+  - path: patches/ragflow-worker-statefulset.yaml
+    target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: chepb-ragflow-worker
+  - path: patches/ragflow-datasync-deployment.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: chepb-ragflow-datasync
+  - path: patches/ragflow-elasticsearch.yaml
+    target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: chepb-elasticsearch
+  # Embedding：TWCC 8 核容量下壓回 replicas=1 + 釘死執行緒預算，見 patch 檔內註解 / handbook A05
+  - path: patches/patch-embedding-deployment.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: chepb-embedding
+  # 執行緒預算（EMBEDDING_THREAD_BUDGET）跟排程資源脫鉤，走獨立 ConfigMap patch，見
+  # patch 檔內註解與 base embedding/runtime-config.env 的設計說明（比照 staging 既有做法）。
+  - path: patches/patch-embedding-runtime-config.yaml
+    target:
+      version: v1
+      kind: ConfigMap
+      name: chepb-embedding-runtime-config
+  # litellm store_model_in_db：base 預設 staging 密鑰名稱，prod 覆寫成 cnpg-litellm-secret
+  - path: patches/litellm-deployment.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: litellm-proxy
+  # Remove base keycloak SA from prod — chepb-infrastructure-prod owns it (infra/k8s/infrastructure/base/rbac/serviceaccounts.yaml).
+  # Two ArgoCD apps owning the same SA would fight over the tracking-id annotation.
+  - patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: chepb-keycloak
+    target:
+      version: v1
+      kind: ServiceAccount
+      name: chepb-keycloak
+  # PriorityClass injection — every prod workload gets chepb-prod so it survives
+  # node memory pressure ahead of staging. One patch per kind (template paths differ).
+  - target: {kind: Deployment}
+    patch: |
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: chepb-prod
+  - target: {kind: StatefulSet}
+    patch: |
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: chepb-prod
+  # CronJob 走批次 class：ResourceQuota 以 class 分成服務／批次兩份預算，手動
+  # `kubectl create job --from=cronjob`（golden eval 等）會繼承它。清單裡宣告的 kind: Job
+  # （ArgoCD sync hook 等）刻意留在服務層：批次被手動 Job 塞滿時 hook 若被配額擋下，
+  # sync operation 會跟著卡住——同一類故障換個位置。
+  - target: {kind: CronJob}
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/priorityClassName
+        value: chepb-prod-batch
+  - target: {kind: Job}
+    patch: |
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: chepb-prod
+  # RAGFlow OCR worker → bulk（低於 chepb-prod=100）；見 ragflow-worker-qos-priority。
+  # base 已改 StatefulSet（fix-ragflow-worker-statefulset-stable-identity），target kind 同步更新。
+  - target: {kind: StatefulSet, name: chepb-ragflow-worker}
+    patch: |
+      - op: replace
+        path: /spec/template/spec/priorityClassName
+        value: chepb-prod-bulk
+# 2026-08-03 曾整個移除對外網域 replacements 區塊——正式區網域當時還沒
+# 申請下來，跟測試區 envkm.thu.edu.tw 完全解耦。2026-08-12 網域確定是
+# ai.chepb.gov.tw（DNS 已生效），比照 staging（overlays/staging/
+# kustomization.yaml）的寫法重新接回，唯一差異：HTTPRoute hostnames 刻意
+# 不在此注入（見 gateway/httproute-*.yaml 現況——省略 hostnames＝比對任意
+# Host），網域+ACME 憑證端到端驗證穩定前，裸 IP 仍可當退路；等穩定後才
+# 補上 hostnames 這段（屆時裸 IP 存取會直接斷，需另開 MR）。
+replacements:
+  # ── golden eval Job 與 chepb-backend 同源（components/golden-eval，兩區此區塊相同）──
+  # 在 overlay 做而不在 component 做：replacements 在本檔 patches 之後執行，複製到的是
+  # 已套上本 overlay 後端 patch 的最終值。整組複製後再以 golden-eval-overrides 覆蓋／補上
+  # 評測專屬值。scripts/ci/check-golden-eval-derives-from-backend.py 驗證 render 結果。
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: spec.template.metadata.labels}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: [spec.jobTemplate.spec.template.metadata.labels]
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.containers.[name=backend].env"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].env"]
+        options: {create: true}
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.containers.[name=backend].envFrom"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].envFrom"]
+        options: {create: true}
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.containers.[name=backend].volumeMounts"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].volumeMounts"]
+        options: {create: true}
+  # volumes 逐項複製主容器掛載用到的那幾個（ConfigMap 名稱帶 hash，隨後端一起換）；後端
+  # 其餘 volume 只給它的 init container 用，整組搬來會變成沒人掛的 volume。後端主容器新增
+  # 掛載而這裡漏列時，check-golden-eval-derives-from-backend.py 會擋下。
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=law-category-mapping]"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=law-category-mapping]"]
+        options: {create: true}
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=tmp]"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=tmp]"]
+        options: {create: true}
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=rbac-roles]"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=rbac-roles]"]
+        options: {create: true}
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=scoring-weights]"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=scoring-weights]"]
+        options: {create: true}
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=rag-config]"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=rag-config]"]
+        options: {create: true}
+  # 掛載跟著主容器的 volumeMounts 整組複製過來才需要這條；golden eval 是單 process、不設
+  # PROMETHEUS_MULTIPROC_DIR（那是 backend/Dockerfile CMD 自己 export 的），這個 volume 不會被寫入。
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=prometheus-multiproc]"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=prometheus-multiproc]"]
+        options: {create: true}
+  # 文件鏡像（OpenSpec source-document-mirror）：掛載隨主容器 volumeMounts 整組複製過來，golden eval 本身
+  # 不讀鏡像；同節點的 RWO PVC 可被多個 pod 掛載，所以直接複製 claim，不另建 emptyDir。
+  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=document-mirror]"}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=document-mirror]"]
+        options: {create: true}
+  - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.app}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths:
+          - spec.jobTemplate.spec.template.metadata.labels.app
+          - "spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].env.[name=OTEL_SERVICE_NAME].value"
+        options: {create: true}
+  - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.LANGFUSE_TRACING_ENVIRONMENT}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].env.[name=LANGFUSE_TRACING_ENVIRONMENT].value"]
+        options: {create: true}
+  - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.OTEL_EXPORTER_OTLP_ENDPOINT}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].env.[name=OTEL_EXPORTER_OTLP_ENDPOINT].value"]
+        options: {create: true}
+  # held-out 封存題庫的 age 私鑰（見 golden-eval-overrides.yaml）。整個 env 項目逐欄位建立：env 清單是從
+  # chepb-backend 整組複製來的，component 裡預先寫的項目會被它蓋掉，只有 replacements 能在複製之後補上。
+  - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.heldout-key-secret-name}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].env.[name=GOLDEN_EVAL_HELDOUT_AGE_IDENTITY].valueFrom.secretKeyRef.name"]
+        options: {create: true}
+  - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.heldout-key-secret-key}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].env.[name=GOLDEN_EVAL_HELDOUT_AGE_IDENTITY].valueFrom.secretKeyRef.key"]
+        options: {create: true}
+  - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.heldout-key-optional}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].env.[name=GOLDEN_EVAL_HELDOUT_AGE_IDENTITY].valueFrom.secretKeyRef.optional"]
+        options: {create: true}
+  - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.eval-output-mount-path}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.containers.[name=run-golden-eval].volumeMounts.[name=eval-output].mountPath"]
+        options: {create: true}
+  - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.eval-output-size-limit}
+    targets:
+      - select: {kind: CronJob, name: chepb-run-golden-eval}
+        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=eval-output].emptyDir.sizeLimit"]
+        options: {create: true}
+  - source:
+      kind: ConfigMap
+      name: cluster-domain
+      fieldPath: data.url-prod
+    targets:
+      - select:
+          kind: ConfigMap
+          name: chepb-cluster-config
+        fieldPaths:
+          - data.external-url
+      - select:
+          kind: ConfigMap
+          name: chepb-frontend-config
+        fieldPaths:
+          - data.VITE_API_URL
+  - source:
+      kind: ConfigMap
+      name: cluster-domain
+      fieldPath: data.hostname-prod
+    targets:
+      - select:
+          kind: Certificate
+          name: chepb-prod-tls
+        fieldPaths:
+          - spec.dnsNames.0
+      # chepb-prod-http-redirect：明確指定 301 的目標主機，避免 RequestRedirect
+      # 把攻擊者控制的 Host 反射進 Location。注入到 filter 的 hostname 欄位而
+      # 非 route 的 spec.hostnames——後者會讓 route 從 acme-http01 的 server
+      # block 消失而導致轉址 404，理由見 gateway/httproute-http-redirect.yaml。
+      - select:
+          kind: HTTPRoute
+          name: chepb-prod-http-redirect
+        fieldPaths:
+          - spec.rules.0.filters.0.requestRedirect.hostname
+  - source:
+      kind: ConfigMap
+      name: cluster-domain
+      fieldPath: data.kc-redirect-uris-prod
+    targets:
+      - select:
+          kind: ConfigMap
+          name: chepb-keycloak-realm-env
+        fieldPaths:
+          - data.KC_REDIRECT_URIS
+  - source:
+      kind: ConfigMap
+      name: cluster-domain
+      fieldPath: data.kc-post-logout-uris-prod
+    targets:
+      - select:
+          kind: ConfigMap
+          name: chepb-keycloak-realm-env
+        fieldPaths:
+          - data.KC_POST_LOGOUT_URIS
+
+# 2026-08-05：專案已從 gitlab.com/thuaisse-group 遷移到自架
+# registry.envdev.thu.edu.tw/thuaisse-lab（CI 現在用 $CI_REGISTRY_IMAGE 推送，見
+# scripts/ci/build-app-image.sh）。原本這三個 newName 刻意維持舊 host，等下一次
+# promote-to-prod 真的成功執行、產出新 tag 後再一併更新——但那次 promote（本次修
+# CI_JOB_TOKEN 認證問題後跑成功的第一次）只更新了 newTag（該流程設計本來就不動
+# newName，見 scripts/ci/set-image-tag.sh 開頭註解），沒有跟著補這一步，導致新
+# tag 對到舊 host、直接讓 prod backend/frontend/embedding/ragflow-web 全部
+# ImagePullBackOff（deploy-token-13295470 隨舊架構淘汰已失效，跟 staging 同一天
+# 撞到的問題一致，見 overlays/staging/kustomization.yaml 同一天的對應記錄）。
+# 2026-08-21：專案第二次遷移，registry 從自架 registry.envdev.thu.edu.tw 切回
+# registry.gitlab.com（第一次遷移 2026-08-20 因建置 pipeline 尚未真的能在
+# gitlab.com 上產出 image 而緊急回滾，見 MR!11；本次已完成 Buildah 本機建置遷移
+# 並實際驗證 image 存在於新 registry 才重新切換，非重蹉當時同一個錯誤）。三個
+# tag 已核對確實存在於新 registry（GET projects/:id/registry/repositories/
+# {id}/tags/<tag>），跟 staging 對齊；對應的 pull 憑證見
+# sealed-secrets/chepb-registry-secret.yaml。
+images:
+  - name: backend
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
+    newTag: bk-f53c97dfcfa8e066
+  - name: frontend
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
+    newTag: fe-de58d0d33f13c0b2
+  - name: embedding
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
+    newTag: emb-d7b0af173643f76e
+  - name: basemap
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
+    newTag: bm-9cd687bc3b8995bf

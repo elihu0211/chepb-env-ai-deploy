@@ -1,0 +1,200 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: langfuse-prod-helm
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: chepb
+  sources:
+  - repoURL: https://gitlab.com/thuaisse-lab/chepb-1150011621.git
+    targetRevision: main
+    path: infra/k8s/apps/base/langfuse-prod
+  - repoURL: https://langfuse.github.io/langfuse-k8s
+    chart: langfuse
+    targetRevision: "1.5.32"
+    helm:
+      releaseName: langfuse
+      valuesObject:
+        langfuse:
+          features:
+            # chart 預設 true，langfuse-web 會對外回報遙測；正式區 egress 由 NetworkPolicy 管制，
+            # 這條連線每次都被擋（HubblePolicyDeniedDrops 持續亮）。不能與 additionalEnv 的
+            # TELEMETRY_ENABLED 並存（chart validations 會 fail）。
+            telemetryEnabled: false
+          web:
+            resources:
+              requests:
+                cpu: 100m
+                memory: 512Mi
+              limits:
+                cpu: 1000m
+                memory: 2Gi
+          worker:
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: 500m
+                memory: 1Gi
+          nextauth:
+            # 2026-08-03：正式區網域還沒申請下來，跟測試區 envkm.thu.edu.tw
+            # 完全解耦（對外 HTTPRoute/Certificate 已移除，見
+            # apps/base/langfuse-prod/kustomization.yaml）。改用
+            # cluster-internal DNS，目前只能靠 kubectl port-forward 存取。
+            url: "http://langfuse-web.langfuse-prod.svc.cluster.local:3000"
+            secret:
+              secretKeyRef:
+                name: langfuse-secrets
+                key: NEXTAUTH_SECRET
+          salt:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: SALT
+          encryptionKey:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: ENCRYPTION_KEY
+          additionalEnv:
+            - name: LANGFUSE_INIT_ORG_ID
+              value: "8aff2f5c-33cf-4f75-a7de-9743478474a7"
+            - name: LANGFUSE_INIT_ORG_NAME
+              value: "chepb"
+            - name: LANGFUSE_INIT_PROJECT_ID
+              value: "84a9fda4-1bfb-4dab-9ac9-1cfa04e4518b"
+            - name: LANGFUSE_INIT_PROJECT_NAME
+              value: "chepb-prod"
+            - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-secrets
+                  key: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
+            - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-secrets
+                  key: LANGFUSE_INIT_PROJECT_SECRET_KEY
+            - name: LANGFUSE_INIT_USER_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-secrets
+                  key: LANGFUSE_INIT_USER_EMAIL
+            - name: LANGFUSE_INIT_USER_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-secrets
+                  key: LANGFUSE_INIT_USER_NAME
+            - name: LANGFUSE_INIT_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-secrets
+                  key: LANGFUSE_INIT_USER_PASSWORD
+        s3:
+          deploy: false
+          bucket: langfuse
+          region: us-east-1
+          endpoint: http://chepb-seaweedfs.chepb.svc.cluster.local:8333
+          forcePathStyle: true
+          accessKeyId:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID
+          secretAccessKey:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY
+          eventUpload:
+            prefix: "events/"
+
+        postgresql:
+          deploy: false
+          host: langfuse-prod-postgres-rw.langfuse-prod.svc.cluster.local
+          port: 5432
+          directConnection: true
+          auth:
+            username: langfuse
+            database: langfuse
+            existingSecret: langfuse-postgres-app
+            secretKeys:
+              userPasswordKey: password
+
+        clickhouse:
+          deploy: true
+          shards: 1
+          replicaCount: 1
+          persistence:
+            size: 50Gi
+          auth:
+            existingSecret: langfuse-secrets
+            existingSecretKey: LANGFUSE_CLICKHOUSE_PASSWORD
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 6Gi
+          # ZooKeeper 與系統日誌表兩段的依據、根因與人工收尾事項同測試區
+          # application-langfuse-helm.yaml（兩份 Application 各自獨立、值須保持一致）。
+          # 單一 replica、CLICKHOUSE_CLUSTER_ENABLED=false、無 Replicated* 表 → 不需要 ZK。
+          zookeeper:
+            enabled: false
+          # 2026-09-02 曾用 usersExtraOverrides 關掉 query_profiler_{real,cpu}_time，但 trace_log
+          # 之後仍以 Memory／MemoryPeak 取樣（memory profiler，不歸那兩個設定管）長回約 20GiB，
+          # 來源是 metric_log merge 超出記憶體上限的無限重試。改為依 Langfuse 官方移除
+          # trace_log：沒有 trace_log 時 ClickHouse 不初始化 TraceCollector，所有 profiler
+          # 一併停擺，原本那段設定已無作用，故移除。
+          extraOverrides: |
+            <clickhouse>
+              <trace_log remove="1"/>
+              <text_log remove="1"/>
+              <opentelemetry_span_log remove="1"/>
+              <asynchronous_metric_log remove="1"/>
+              <metric_log remove="1"/>
+              <latency_log remove="1"/>
+              <query_metric_log remove="1"/>
+              <query_log>
+                <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+              </query_log>
+              <part_log>
+                <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+              </part_log>
+              <error_log>
+                <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+              </error_log>
+            </clickhouse>
+
+        redis:
+          deploy: true
+          architecture: standalone
+          auth:
+            enabled: true
+            existingSecret: langfuse-secrets
+            existingSecretPasswordKey: LANGFUSE_VALKEY_PASSWORD
+          primary:
+            extraFlags:
+              - "--maxmemory-policy noeviction"
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: langfuse-prod
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - ServerSideDiff=true
+      - PruneLast=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

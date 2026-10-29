@@ -1,0 +1,42 @@
+# HPAScalingInactive（chepb-alerts.yaml）的單元測試：ScalingActive=False 持續 10 分鐘才報，
+# 吸收滾動更新時新 pod 尚無 metrics 的短暫空窗；只看 chepb／chepb-staging。
+# 執行：uv run --no-project --with pyyaml sh infra/prometheus-rule-tests/run.sh（CI：promtool-rules job）
+rule_files:
+  - chepb-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # 持續失效 20 分鐘 → 必須觸發
+      - series: 'kube_horizontalpodautoscaler_status_condition{namespace="chepb",horizontalpodautoscaler="hpa-stuck",condition="ScalingActive",status="false"}'
+        values: '1x20'
+      # 滾動更新的 2 分鐘空窗後恢復 → 不得觸發
+      - series: 'kube_horizontalpodautoscaler_status_condition{namespace="chepb",horizontalpodautoscaler="hpa-blip",condition="ScalingActive",status="false"}'
+        values: '1 1 0x20'
+      # 範圍外的 namespace → 不得觸發
+      - series: 'kube_horizontalpodautoscaler_status_condition{namespace="other",horizontalpodautoscaler="hpa-elsewhere",condition="ScalingActive",status="false"}'
+        values: '1x20'
+      # 其他 condition 為 False（例如 ScalingLimited）不是失效 → 不得觸發
+      - series: 'kube_horizontalpodautoscaler_status_condition{namespace="chepb",horizontalpodautoscaler="hpa-limited",condition="ScalingLimited",status="false"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HPAScalingInactive
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HPAScalingInactive
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              horizontalpodautoscaler: hpa-stuck
+              condition: ScalingActive
+              status: "false"
+            exp_annotations:
+              summary: "HPA chepb/hpa-stuck 失去伸縮能力"
+              description: >-
+                HPA chepb/hpa-stuck 的 ScalingActive 已持續
+                10 分鐘為 False（取不到 metrics 或目標不存在），負載變化時不會自動擴縮。
+                先查 metrics-server 與目標 Deployment 的 pod 是否 Ready。

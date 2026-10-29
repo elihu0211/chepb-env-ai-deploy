@@ -1,0 +1,221 @@
+# GoldenEvalNightlyFailed／GoldenEvalNightlyStale（golden-eval-alerts.yaml）的單元測試。
+# 執行：uv run --no-project --with pyyaml sh infra/prometheus-rule-tests/run.sh（CI：promtool-rules job）
+#
+# 重點是「排程產生的 nightly」與「手動 Job」的區分，以及暫停期間不告警：
+#   * 手動 Job 失敗（即使 owner 是 CronJob——`kubectl create job --from` 會掛上）不告警；
+#   * 暫停中的排程、剛解除暫停的頭 36 小時不告警；
+#   * 成功完成的 Job 被 TTL 清掉後，往回看 36 小時仍算有成功（指標序列消失不等於沒成功）；
+#   * 只有手動 Job 成功不算 nightly 還活著。
+#   * 排程剛解除暫停、尚無任何成功紀錄（staging 2026-10-02 解除暫停時的實況）：頭 36 小時不告警，過了才亮。
+#
+# 時間軸：每筆測試 interval 1h，第 N 個樣本在 N 小時。completion_time 的值是 unix 秒，與時間軸同尺度
+# （Nh = N × 3600 秒），所以「某樣本值 = 89h 的秒數」就是「在 89 小時完成」。
+rule_files:
+  - golden-eval-alerts.yaml
+
+evaluation_interval: 1h
+
+tests:
+  # ── GoldenEvalNightlyFailed ──────────────────────────────────────────────────────
+  - interval: 1h
+    input_series:
+      # 排程產生、失敗：告警。
+      - series: 'kube_job_failed{namespace="chepb-staging",condition="true",job_name="chepb-run-golden-eval-29850000"}'
+        values: '1x30'
+      - series: 'kube_job_owner{namespace="chepb-staging",job_name="chepb-run-golden-eval-29850000",owner_kind="CronJob",owner_name="chepb-run-golden-eval",owner_is_controller="true"}'
+        values: '1x30'
+      # 手動 Job：直接 kubectl create job --from 的 owner 同樣是該 CronJob（staging 實測），但名字不是排程命名——不告警。
+      - series: 'kube_job_failed{namespace="chepb-staging",condition="true",job_name="golden-eval-20261002-101010"}'
+        values: '1x30'
+      - series: 'kube_job_owner{namespace="chepb-staging",job_name="golden-eval-20261002-101010",owner_kind="CronJob",owner_name="chepb-run-golden-eval",owner_is_controller="true"}'
+        values: '1x30'
+      # 名字以 CronJob 名開頭但後綴不是排程的純數字（手動取名）——不告警。
+      - series: 'kube_job_failed{namespace="chepb-staging",condition="true",job_name="chepb-run-golden-eval-adhoc"}'
+        values: '1x30'
+      - series: 'kube_job_owner{namespace="chepb-staging",job_name="chepb-run-golden-eval-adhoc",owner_kind="CronJob",owner_name="chepb-run-golden-eval",owner_is_controller="true"}'
+        values: '1x30'
+      # 排程命名但 owner 不是這支 CronJob（別的 CronJob 的 Job，名字碰巧相似）——不告警。
+      - series: 'kube_job_failed{namespace="chepb-staging",condition="true",job_name="chepb-run-golden-eval-29850001"}'
+        values: '1x30'
+      - series: 'kube_job_owner{namespace="chepb-staging",job_name="chepb-run-golden-eval-29850001",owner_kind="CronJob",owner_name="something-else",owner_is_controller="true"}'
+        values: '1x30'
+      # 排程產生、成功（condition="true" 的 failed 為 0）——不告警。
+      - series: 'kube_job_failed{namespace="chepb-staging",condition="true",job_name="chepb-run-golden-eval-29848560"}'
+        values: '0x30'
+      - series: 'kube_job_owner{namespace="chepb-staging",job_name="chepb-run-golden-eval-29848560",owner_kind="CronJob",owner_name="chepb-run-golden-eval",owner_is_controller="true"}'
+        values: '1x30'
+      # 範圍外 namespace——不告警。
+      - series: 'kube_job_failed{namespace="other",condition="true",job_name="chepb-run-golden-eval-29850002"}'
+        values: '1x30'
+      - series: 'kube_job_owner{namespace="other",job_name="chepb-run-golden-eval-29850002",owner_kind="CronJob",owner_name="chepb-run-golden-eval",owner_is_controller="true"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: GoldenEvalNightlyFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: chepb-staging
+              job_name: chepb-run-golden-eval-29850000
+              condition: "true"
+            exp_annotations:
+              summary: "golden eval nightly 失敗（chepb-staging）"
+              description: "排程產生的 chepb-staging/chepb-run-golden-eval-29850000 失敗：分桶門檻沒過、上游降級超標、 與上一夜比顯著退步、封存集沒跑成、寫庫失敗或程式崩潰皆是。手動 Job 不會觸發這條。 結果在 evaluation.golden_eval_runs 與 Loki（報告以 ===GOLDEN_EVAL_REPORT_JSON_START=== 包夾； 崩潰查 `| json | level=\"error\"` 的 eval_cli.crashed、寫庫失敗查 golden_eval.persist_failed）。 先看報告頂層 gate.verdicts 哪一項是 FAIL，再區分是品質退步還是基礎設施問題。 Pod 被殺（OOMKilled）且重試用盡的情形沒有報告：看 evaluation.golden_eval_item_progress 跑到第幾題 （進度保留 6 小時，期間重建 Job 會從斷點續跑），以及 Loki 的 golden_eval.previous_attempt_died。"
+
+  # ── GoldenEvalNightlyStale：每個情境獨立一筆，各自最多一個告警 ─────────────────────
+  # 啟用中、最近一次排程成功在 89h（21 小時前），Job 一天後被 TTL 清掉所以序列在 103h 結束：
+  # 規則靠 max_over_time 往回看，而不是看當下的序列——不亮。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '0x120'
+      - series: 'kube_job_status_completion_time{namespace="chepb-staging",job_name="chepb-run-golden-eval-29850000"}'
+        values: '_x89 320400x14 stale'
+    alert_rule_test:
+      - eval_time: 110h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 119h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+
+  # 啟用中、最近一次排程成功在 70h：100h（30 小時前）不亮，110h（40 小時前）亮。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '0x120'
+      - series: 'kube_job_status_completion_time{namespace="chepb-staging",job_name="chepb-run-golden-eval-29850000"}'
+        values: '_x70 252000x14 stale'
+    alert_rule_test:
+      - eval_time: 100h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 110h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: &stale_alert
+          - exp_labels:
+              severity: critical
+              namespace: chepb-staging
+              cronjob: chepb-run-golden-eval
+            exp_annotations:
+              summary: "golden eval nightly 已超過 36 小時沒有成功完成（chepb-staging）"
+              description: "chepb-staging/chepb-run-golden-eval 排程啟用中，但 36 小時內沒有任何一次排程產生的 nightly 成功完成。可能是排程沒有觸發、Job 卡住（concurrencyPolicy: Forbid 下卡住的 Job 會讓之後每夜 都被跳過，且 Job 沒有牆鐘上限）、或連續失敗（GoldenEvalNightlyFailed 只亮一天）。 `kubectl -n chepb-staging get cronjob,job -l app=chepb-run-golden-eval`， 再看最近一次 Job 的 Pod log；已回收則查 Loki 與 evaluation.golden_eval_runs 最近一列。"
+
+  # 啟用中，但 36 小時內只有手動 Job 成功（名字不是排程命名）——不算 nightly 還活著，亮。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '0x120'
+      - series: 'kube_job_status_completion_time{namespace="chepb-staging",job_name="golden-eval-20261002-101010"}'
+        values: '_x100 360000x10'
+    alert_rule_test:
+      - eval_time: 110h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: *stale_alert
+
+  # 啟用滿 36 小時、從來沒有任何排程成功——亮（沒有右式序列就沒有東西可 unless）。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '1x10 0x110'
+    alert_rule_test:
+      - eval_time: 110h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: *stale_alert
+
+  # 暫停期間（prod；staging 於 2026-10-02 起啟用）：什麼都不告警，不論多久沒成功。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '1x120'
+      - series: 'kube_job_status_completion_time{namespace="chepb-staging",job_name="chepb-run-golden-eval-29840000"}'
+        values: '3600x120'
+    alert_rule_test:
+      - eval_time: 110h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+
+  # 剛解除暫停（100h 才解除）：頭 36 小時給第一個 nightly 開跑與完成的時間，不亮，即使上次成功是很久以前。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '1x100 0x20'
+      - series: 'kube_job_status_completion_time{namespace="chepb-staging",job_name="chepb-run-golden-eval-29840000"}'
+        values: '3600x120'
+    alert_rule_test:
+      - eval_time: 105h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 119h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+
+  # 剛解除暫停（101h 起 suspend 為 0）、**尚無任何成功紀錄**（沒有任何 completion_time 序列）：
+  # 左式 `max_over_time(suspend[36h]) == 0` 在解除後 36 小時內仍含暫停的樣本（值 1）而不成立，所以第一個 nightly
+  # 開跑、完成之前不會寄 critical；36 小時後還沒有排程成功才亮。不依賴 kube_cronjob_status_last_successful_time——
+  # 規則只看排程命名的 Job 的 completion_time，沒有序列就由 unless 的缺席讓左式決定。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '1x100 0x60'
+    alert_rule_test:
+      - eval_time: 101h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 110h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 130h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 140h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: *stale_alert
+
+  # 同上，但帶 staging 解除暫停前的真實狀態：手動 Job 才剛成功過（名字不是排程命名、不算 nightly），沒有任何
+  # 排程產生的 Job。手動 Job 的新近成功不得讓規則誤以為 nightly 還活著而晚亮，也不得讓它在解除當下提早亮。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '1x100 0x60'
+      - series: 'kube_job_status_completion_time{namespace="chepb-staging",job_name="golden-eval-20261002-101010"}'
+        values: '_x95 342000x66'
+    alert_rule_test:
+      - eval_time: 101h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 130h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 140h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: *stale_alert
+
+  # 第一個 nightly 在解除暫停後的寬限內成功完成（110h，完成時間值＝110 小時的秒數）：之後 36 小時內（到 146h）
+  # 都不亮；之後下一個 nightly 沒來才亮。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb-staging",cronjob="chepb-run-golden-eval"}'
+        values: '1x100 0x60'
+      - series: 'kube_job_status_completion_time{namespace="chepb-staging",job_name="chepb-run-golden-eval-29850000"}'
+        values: '_x110 396000x50'
+    alert_rule_test:
+      - eval_time: 130h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 140h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []
+      - eval_time: 155h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: *stale_alert
+
+  # 範圍外 namespace：不告警。
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_spec_suspend{namespace="other",cronjob="chepb-run-golden-eval"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 110h
+        alertname: GoldenEvalNightlyStale
+        exp_alerts: []

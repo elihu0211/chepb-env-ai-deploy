@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-valkey-access-egress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      valkey-access: "true"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-valkey
+      ports:
+        - protocol: TCP
+          port: 6379

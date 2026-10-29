@@ -1,0 +1,117 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-audit-moenv-rule-freshness
+spec:
+  # 唯讀稽核：重抓 MOENV 官網、與 PostgreSQL 已存點次逐篇比對，把「內容不一致」分成
+  # upstream_amended（上游修法我方沒跟上）與 extraction_gap（我方擷取不全）兩類。
+  # 不寫入任何系統。排在 sync-moenv-rules（週日 14:00 UTC）之後一天，稽核的是同步
+  # 剛跑完的結果——若同步機制有缺口，這裡會在數天內看見，而不是像先前兩起事故那樣
+  # 卡住舊內容數年才被人工全量稽核發現（見 audit_moenv_rule_freshness 模組 docstring）。
+  # 2026-08-31 錯峰調優：移至週一 14:00 UTC（台北 週一 22:00）
+  schedule: "0 14 * * 1"           # 週一 14:00 UTC（台北 週一 22:00）
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。對齊 kg-extraction。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 878 篇 × MOENV 禮貌限速（0.5s 間隔、4 併發）約 5-10 分鐘；1h 上限留足餘裕給
+      # PDF 附件較多的批次，同時避免卡住整晚。
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-audit-moenv-rule-freshness
+            postgres-access: "true"
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: audit-moenv-rule-freshness
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.audit_moenv_rule_freshness"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            # 跟 chepb-backend 一致引用同一個 regulations flags ConfigMap：sync 與 API 讀到的
+            # REGULATIONS_* 設定才不會分岔（env 只掛在 Deployment 時，CronJob pod 會靜默吃 config.py 預設值）。
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            resources:
+              # 無本地模型載入，但**不是**輕量爬蟲：這支要重抓 879 篇 MOENV 全文並與 PostgreSQL 已存全文逐篇比對，記憶體吃在同時持有的文件內容上，跟 sync-moenv-
+              # interpretations 那種「抓一篇寫一篇」的流式同步不是同一個量級。原本沿用
+              # 後者的 512Mi 上限，實測就差那麼一點：
+              #   2026-08-31 排程那次 OOMKilled（kube_pod_container_status_last_terminated_reason），
+              #   working set 峰值 505.3 MiB / limit 512Mi；backoffLimit: 2 三次嘗試全部
+              #   撞同一面牆，Job 判 BackoffLimitExceeded。staging 與 prod 同一天、同一個
+              #   原因一起失敗，兩區的 lastSuccessfulTime 都停在 08-24。
+              #   2026-09-02 以 1Gi 重跑同一份 jobTemplate：8 分 56 秒跑完，峰值 518.6 MiB
+              #   （限額的 51%），確認 1Gi 有實際餘裕、不是勉強擦邊。
+              # requests 一併從 256Mi 提到 512Mi 對齊實測穩態用量——Burstable QoS 下
+              # requests 遠低於實際用量的 Pod 在節點記憶體壓力時會被優先驅逐。兩區 quota
+              # 都容得下（staging 33.3/40Gi、prod 27.9/38Gi，且這支一週只跑一次）。
+              #
+              # 姊妹支 chepb-audit-interpretation-ragflow-parity 維持 384Mi 不動：那支是
+              # 一次資料庫查詢 + RAGFlow 分頁的集合對帳（只比對 document_no 集合，不抓網站、
+              # 不持有全文），工作負載性質不同，沒有證據顯示它有同樣的壓力。
+              requests:
+                cpu: "100m"
+                memory: "512Mi"
+              limits:
+                cpu: "500m"
+                memory: "1Gi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 100Mi
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+              - key: law_category_mapping.yaml
+                path: law_category_mapping.yaml

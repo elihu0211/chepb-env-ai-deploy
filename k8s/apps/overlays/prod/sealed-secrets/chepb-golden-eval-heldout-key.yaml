@@ -1,0 +1,13 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: chepb-golden-eval-heldout-key
+  namespace: chepb
+spec:
+  encryptedData:
+    age-identity: AgBdL3jEncVbVogb0UjWmTuMbAwMXlajlHKnIaMGDe+Mfk1ZtGKturytfO2v9mv3clgy5aKE7DEbVNqGcK0C+YeQfBZA+aKdGfjquXsbjfdZTcJH78tboJ8eA2H/FReDoq/4VeSK5x792xoSEc5ieoQ4vAdT6prW0dIJgKYghsIWW9WDLmUT3gz3V5psaOYr80TMmxmbN64IW0Ugqg+//nxhlgZFanFh3sqzECRfroonjBpF1Nah05+OsG4Kj2leHHj/ax5SaPU3qWA8L7IKIgVq7tmz1kPWTRstJs1dWwen7FfPRl1vrEJ9X6lUCFdZmrhohxXTmkqbkXTvFQkJG9FNov8RxTm9l1VkoN8pnChtY5PPcWVYsjZGp3wT8G3stJcnefpc4wwaSxgAAsLpt/DePpagjyEX8KsiLg9aaTFPN9M6m7Zi94JQe48HsxDxYubnKvMN1TpyxQ6JJOBUu6RvNfroEsp7KaAOrf6xTNmS1eOwZ69qjrpjoFQTYcX6F8T2iGkjIKLrcfN9zMPGZcxbgqGcBzVwrIlunX2HUcN0iGV1KnJVcC9zDzb+GYJViW29QbcDZoT8uV+iZ/a84uM07c2vGjD2SQmlVYvQg4HN9ILC8tRZtnfZ3lWCg0t9UlttPu9f2w9G/4UauP4g7ARobtag09WKY5TAmOqCnIE+bPStNa0uRPloTAKL8gFa8mzrmMq/XtbALenkLruZIls37B+L7Twi6tPsj7lgTNHNUHqH4r/tPt1SdVvXgVXeHXhQquWm3cnjGAq7FFxd8U22XJTF8SP/iAAIEh/q4eX/6BdZ2Ue4vVawAP+r8qnV+E6REnamV43T1mxtw10+DGU0UHbMne8k34BN98UoIZaOrtOpa9g0LiYe3ACJjd9ua6opmwl/X5OMeQZDNEHBxTFqS91e7YRHvnI6p0tVLRgvaAI/v3rXNNIFbLfc6d4=
+  template:
+    metadata:
+      name: chepb-golden-eval-heldout-key
+      namespace: chepb

@@ -1,0 +1,120 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-classify-concept-facets
+spec:
+  # 對既有 `Concept` 標記語域分面（`cli/classify_concept_facets.py`）。分面決定一個概念
+  # 能不能當檢索的橋樑——指稱類（行為／物質／設施／主體場所）可以，組織類（法律效果／
+  # 程序機關）不行。判準與實測見 `domain/concept_facet.py`。
+  #
+  # 為什麼需要排程，而不是跑一次就算完：`chepb-kg-extraction` 每天產出新概念（2026-09
+  # 實測日增 1,111～6,626），沒有排程的話新概念永遠是未分面。而未分面依
+  # `is_indexing` 的保守方向一律視為可作橋樑——也就是說「忘了跑」不會報錯、不會變紅，
+  # 只會讓污染慢慢長回來。「要有人記得跑」等同於不存在。
+  #
+  # 為什麼每小時：kg-extraction 的結束時刻
+  # 在 18:00～02:00 之間浮動，「排在它之後」無法定義；而閒置成本趨近於零（沒有待辦時
+  # 只有一次 SQL 查詢就結束，不呼叫 LLM）。穩態每輪只需標記前一小時新增的概念，攤到
+  # 每小時是數十至數百個、每 20 個一次呼叫。
+  #
+  # :15 而非整點——`chepb-synonym-term-generation` 在 `0 * * * *`，錯開避免同時搶推論資源。
+  schedule: "15 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # backoffLimit: 0——重試由「下一個 :15」負責。續跑狀態在
+      # reg.skos_concepts 的 facet／facet_classified_at，等下一輪與立刻重試拿到的是同一件事。
+      backoffLimit: 0
+      # 軟預算 1800s ＜ 硬上限 2100s ＜ 排程間隔 3600s：硬上限前優雅停止、不與下一輪重疊。首輪要標記全庫約三萬個概念，會分數輪收斂——那正是
+      # 軟預算的用途（合作式、只在批次邊界檢查，中斷時已寫入的分面留在 PostgreSQL）。
+      activeDeadlineSeconds: 2100
+      template:
+        metadata:
+          # 直連 chepb-postgres-app，不經 PgBouncer。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-classify-concept-facets
+            # 詞彙與分面在 PostgreSQL；判準走 LiteLLM。
+            postgres-access: "true"
+            litellm-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: classify-concept-facets
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - python
+            - -m
+            - chepb.cli.classify_concept_facets
+            - --yes
+            - --time-budget-seconds
+            - "1800"
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            # LLM 路由設定（LLM_BASE_URL／LLM_BATCH_MODEL／LLM_PROVIDER…）的單一真相。
+            # 少了它，settings.llm_batch_model / llm_structured_model / llm_model 三者
+            # 都停在預設空字串，get_batch_structured_llm() 會拿空模型名去建 client——
+            # 2026-09-09 實測後果：兩區每一批都拋
+            # `_init_chat_model_helper() missing 1 required positional argument: 'model'`，
+            # 1503／1537 批全滅，Job 卻回 exit 0 標記 Complete。已在 CLI 端補上「全滅要
+            # 回非零」與「連續失敗即中止」，本行則是不讓它先發生。
+            - configMapRef:
+                name: chepb-llm-config
+            # IDP_* 等本腳本不用，但 Settings.validate_production_secrets 在
+            # ENVIRONMENT=production 下要求存在（見 config.py），同既有 CronJob 慣例。
+            - secretRef:
+                name: chepb-app-secret
+            # LLM_API_KEY（已從 chepb-app-secret 拆出；見 scripts/ops/reseal-secrets.sh）。
+            # 少了它，模型名解析得出來、client 也建得起來，但第一次呼叫才會拋
+            # `OpenAIError: Missing credentials`——同樣是每批一次、整輪全滅。
+            - secretRef:
+                name: litellm-api-key-secret
+            # 這個 pod 撈詞彙、組 prompt、對齊，再把分面寫回 reg.skos_concepts。
+            # 記憶體吃在一次撈回的 iri、標籤與法規名（不含條文全文）。
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "500m"
+                memory: "1Gi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 10Mi

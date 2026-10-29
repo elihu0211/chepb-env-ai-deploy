@@ -1,0 +1,33 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cilium-hubble-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: cilium.hubble
+      rules:
+        # 曾發生 NetworkPolicy egress 白名單缺漏潛伏約 41h、pod 重啟才引爆全站中斷的
+        # 事故,主因是叢集對 policy drop 零可觀測性。此告警在「任一 namespace 來源流量
+        # 持續被 NetworkPolicy 拒絕(POLICY_DENIED)」時提早示警,並以 source_namespace
+        # 標示是哪個 namespace。
+        #
+        # 門檻刻意保守:rate>0 需持續 30m 才觸發(避免偶發 blip 誤報)。先觀察 baseline
+        # (各 namespace 可能有正常的零星 deny),確認穩態後再依實況收緊 for / 改用絕對
+        # 速率門檻 / 排除已知會 deny 的 namespace。
+        - alert: HubblePolicyDeniedDrops
+          expr: |
+            sum by (source_namespace) (rate(hubble_drop_total{reason="POLICY_DENIED"}[5m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.source_namespace }} 來源流量持續被 NetworkPolicy 拒絕 (POLICY_DENIED)"
+            description: >-
+              namespace {{ $labels.source_namespace }} 來源流量在過去 30m 持續被 Cilium
+              NetworkPolicy 拒絕(reason=POLICY_DENIED),當前 5m 平均 drop rate
+              {{ $value | printf "%.3f" }} flows/s。可能是 egress 白名單缺漏(參考 41h
+              潛伏全站中斷事故)。請於 Hubble dashboard 依 destination_workload 定位被拒
+              目的地,補上對應 egress 規則。

@@ -1,0 +1,65 @@
+# 2026-08-25：DAST（api_security CI job）只對 staging 跑，這個 service account
+# client 只該存在於 staging realm——原本放在 base 的 chepb-keycloak-import 會讓
+# prod 也無條件建立同一個 client（role=staff，可拿 client credentials 換
+# token），對 prod 完全用不到，純粹多餘的攻擊面。
+#
+# 用 keycloak-config-cli 官方支援的多檔案合併匯入（見 job-config-cli.yaml 的
+# IMPORT_FILES_LOCATIONS 說明）：這是同一個 chepb-keycloak-import ConfigMap 的
+# strategic-merge patch，只新增一個 data key（chepb-realm-dast-client.json），
+# 不動既有的 chepb-realm-export.json——data 是 map，Kustomize 對 map 的 patch
+# 是逐 key 合併，不會整份覆寫掉 base 的內容。
+#
+# 這份 partial realm import 只宣告 clients／users 兩個欄位（其餘 realm 層級
+# 設定完全不提），配合 import.remote-state.enabled=true（官方預設值，未覆寫）
+# ——只新增/更新這裡列出的資源，不觸碰其他未提及的 realm 設定。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-keycloak-import
+data:
+  chepb-realm-dast-client.json: |-
+    {
+        "realm":  "$(env:KC_REALM_NAME)",
+        "clients":  [
+                        {
+                            "clientId":  "$(env:KC_DAST_CLIENT_ID)",
+                            "name":  "DAST 自動化掃描 Service Account",
+                            "description":  "CI api_security job 透過 Client Credentials 取得 bearer token 掃描已登入 API 表面，非真人帳號",
+                            "enabled":  true,
+                            "protocol":  "openid-connect",
+                            "publicClient":  false,
+                            "serviceAccountsEnabled":  true,
+                            "clientAuthenticatorType":  "client-secret",
+                            "secret":  "$(env:KEYCLOAK_DAST_CLIENT_SECRET)",
+                            "standardFlowEnabled":  false,
+                            "implicitFlowEnabled":  false,
+                            "directAccessGrantsEnabled":  false,
+                            "protocolMappers":  [
+                                                    {
+                                                        "name":  "realm-roles",
+                                                        "protocol":  "openid-connect",
+                                                        "protocolMapper":  "oidc-usermodel-realm-role-mapper",
+                                                        "config":  {
+                                                                       "introspection.token.claim":  "true",
+                                                                       "userinfo.token.claim":  "true",
+                                                                       "multivalued":  "true",
+                                                                       "id.token.claim":  "true",
+                                                                       "access.token.claim":  "true",
+                                                                       "claim.name":  "roles",
+                                                                       "jsonType.label":  "String"
+                                                                   }
+                                                    }
+                                                ]
+                        }
+                    ],
+        "users":  [
+                      {
+                          "username":  "$(env:KC_DAST_SERVICE_ACCOUNT_USER)",
+                          "enabled":  true,
+                          "serviceAccountClientId":  "$(env:KC_DAST_CLIENT_ID)",
+                          "realmRoles":  [
+                                             "staff"
+                                         ]
+                      }
+                  ]
+    }

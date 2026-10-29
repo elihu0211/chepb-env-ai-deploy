@@ -1,0 +1,236 @@
+# WAF：Apache + ModSecurity v2 + OWASP CRS（官方 reference implementation），
+# 僅 staging。整體拓撲、涵蓋範圍與 DetectionOnly 起手理由見 security/README.md
+# 〈WAF（ModSecurity v2 + Apache + OWASP CRS，僅 staging）〉。
+#
+# 擺在既有 cluster-gateway **後面**當純內部反向代理，不是擋在它前面：
+#     Client → cluster-gateway（LoadBalancer，TLS 終止）
+#            → chepb-waf（ClusterIP，本 Deployment）
+#            → chepb-backend-active:8000
+# 這是 ingress + WAF 的業界標準擺法，也是這座單節點 k3s 唯一走得通的：Klipper
+# ServiceLB 用 hostPort 佔住機器唯一公網 IP 的 80/443，不可能有第二個對外
+# LoadBalancer，故 WAF 不需要、也拿不到自己的對外 IP。
+#
+# 流量進到 Apache 時 NGF 已經解密完畢，所以這裡**不做 TLS 終止**（沒有 SSL_*
+# 設定、不掛憑證），往 backend 也走叢集內明文 HTTP（沒有 PROXY_SSL）——client
+# 面向的信任邊界在 cluster-gateway 那一層，見 infrastructure/overlays/staging/
+# nginx-gateway-fabric/gateway.yaml 的 listener tls.options。
+#
+# PROXY_PRESERVE_HOST: on（官方映像預設值，這裡顯式宣告）把原始 Host 標頭原樣
+# 轉發，backend 看到的仍是對外網域。
+#
+# 只有 /api 這條路由指向這裡（見 ../gateway/httproute-api.yaml）；frontend 與
+# keycloak 刻意不經過 WAF，理由見 security/README.md 該小節。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-waf
+  labels:
+    app: chepb-waf
+  annotations:
+    ignore-check.kube-linter.io/no-read-only-root-fs: "官方 owasp/modsecurity-crs Apache 變體不支援唯讀根檔案系統（coreruleset.org 文件明載唯讀變體 currently only available for images based on nginx），需寫入 /tmp/modsecurity、/var/log 等內建路徑。以 runAsNonRoot、allowPrivilegeEscalation=false、capabilities drop ALL 補償。"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chepb-waf
+  template:
+    metadata:
+      labels:
+        app: chepb-waf
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        # runAsNonRoot 必須搭配數字 runAsUser 才會生效。這個映像的 USER 是名稱
+        # （config blob 的 `User` 欄位為字串 "httpd"），kubelet 無法把名稱解析成
+        # UID、也就無法證明它不是 root，於是拒絕建立容器：
+        #   CreateContainerConfigError: container has runAsNonRoot and image has
+        #   non-numeric user (httpd), cannot verify user is not root
+        # 「映像本來就跑 unprivileged user」是對的，但那不能取代這裡的宣告——
+        # kubelet 只看得到名稱，看不進映像的 /etc/passwd。
+        #
+        # 999 取自映像內 /etc/passwd 的 `httpd:x:999:999`（從 registry 取
+        # amd64 manifest → config blob → layer 解出，非推測）。換 image digest
+        # 時要一併確認這個 UID 沒變。
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        # chepb-staging 的 PodSecurity 是 enforce=baseline、warn/audit=restricted：
+        # 少了這行不會被擋下，但會永久留一筆 restricted 稽核違規。本 repo 其他
+        # 工作負載（cronjob-run-golden-eval 等）皆已宣告，這裡對齊。
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: modsecurity-crs
+          # 這個 repo 的第三方 image 一律 digest pin（同 gotenberg/gotenberg:8@sha256:…）。
+          # 用的是 manifest-list digest 而非 platform-specific digest，讓 runtime
+          # 自行挑平台。
+          #
+          # ⚠ owasp/modsecurity-crs 沒有不帶日期的 rolling tag：官方 tag 一律是
+          # `<CRS版本>-apache-<date>`，`4-apache` 這種字面值不存在，寫了會
+          # ImagePullBackOff。升版時到 Docker Hub 取新的帶日期 tag 與其 digest。
+          image: docker.io/owasp/modsecurity-crs:4.28.0-apache-202608131208@sha256:a7aff2f12712f10248e8de7ac675466e9ddf8c999df09328bd5b4ad8df50223d
+          env:
+            - name: SERVERNAME
+              value: chepb-staging-waf
+            # 反向代理目標，見檔頭註解。明文 HTTP：NGF 已在前面解密。
+            - name: BACKEND
+              value: http://chepb-backend-active.chepb-staging.svc.cluster.local:8000
+            - name: PROXY_PRESERVE_HOST
+              value: "on"
+            # 映像預設是 on——Apache 會把 backend 回的 4xx/5xx **整個 body 丟掉**，
+            # 換成自己的 HTML 錯誤頁（mod_proxy 的 ProxyErrorOverride，官方定位是
+            # 「reverse proxy 想讓錯誤頁有一致外觀」）。這對靜態站合理，對 JSON API
+            # 是破壞性的：backend 的 `{"detail": …, "request_id": …}` 信封全數蒸發，
+            # 前端與呼叫端拿到的是 `text/html; charset=iso-8859-1` 的 Apache 頁面。
+            #
+            # 2026-09-08 實測到後果：法規諮詢的 AG-UI 查詢在 access token 過期後
+            # 收到 401，`@ag-ui/client` 把回應 body 嵌進例外訊息，整頁 Apache
+            # 401 錯誤頁被顯示在使用者的對話框裡。prod 沒有這層 WAF，同一個 401
+            # 回的是後端原本的 JSON——也就是說這個 override 讓 staging 的錯誤語意
+            # 與 prod 不一致，staging 反而測不到 prod 真正的行為。
+            #
+            # 關掉沒有資訊洩漏疑慮：backend 的 unhandled_exception_handler
+            # （platform/exceptions.py）對 500 一律只回固定的
+            # `{"detail": "Internal server error", "request_id": …}`，堆疊只進 log
+            # 不進回應；4xx 的 detail 本來就是要給呼叫端看的。ModSecurity 自己在
+            # Blocking 模式產生的 403 是 Apache **本地**產生的回應，不經 mod_proxy，
+            # 不受本設定影響——日後切 SecRuleEngine On 時這一格不用回頭改。
+            - name: PROXY_ERROR_OVERRIDE
+              value: "off"
+            # 映像預設 On（`SecDisableBackendCompression`）：ModSecurity 轉給 backend 前先把
+            # Accept-Encoding 拿掉，backend 看到的永遠是「不接受壓縮」，回應一律原樣。prod 沒有這層
+            # WAF，backend 的回應壓縮（starlette-compress，zstd／br／gzip 協商）在 prod 照常生效，
+            # staging 卻永遠測不到——2026-10-02 驗證時，經 gateway 的 24 個平行請求全是原樣，直接打
+            # backend pod 則回 zstd。與上一格同一類：這層 WAF 讓 staging 的行為與 prod 不一致。
+            #
+            # 關掉的代價很小：ModSecurity 只檢查 text/plain、text/html、text/xml 的回應本文
+            # （映像預設的 MODSEC_RESP_BODY_MIMETYPE），API 的 JSON、SSE、PDF 本來就不在內；
+            # CRS 的 RESPONSE 規則對帶 Content-Encoding 的回應本來就整組略過（RESPONSE-950 等檔的
+            # 「Skip all rules if RESPONSE_BODY is compressed」）。引擎目前是 DetectionOnly，日後切 On
+            # 時這一格同樣不必回頭改。
+            - name: MODSEC_DISABLE_BACKEND_COMPRESSION
+              value: "Off"
+            # 這一格不設的話，映像預設是 10.1.0.0/16——跟本叢集的 pod 網段
+            # （staging 10.42.1.0/24、TWCC prod 10.42.0.0/24）完全不相交，
+            # 於是 mod_remoteip 從來不把 NGF 當成受信任的 proxy，後果是 backend
+            # 拿到的 client IP 全部變成 NGF 的 pod IP。
+            #
+            # 為什麼會一路壞到 backend：Apache 的 ProxyAddHeaders 預設 On，會把
+            # 它認定的 useragent_ip 附加到 X-Forwarded-For 尾端；而 backend 的
+            # get_client_ip（shared/presentation/dependencies.py）**只信任最後
+            # 一段**——那個設計（2026-07-14 稽核修復）的前提是「NGF 是唯一受信任
+            # 的 proxy，它寫在最後一段」，WAF 插進路徑後前提就破了。
+            # 該函式的 docstring 自己預言過這個後果：所有公民共用同一個 rate
+            # limit bucket，稽核紀錄的來源 IP 全數失真。
+            #
+            # 2026-09-05 用同一顆 digest 的映像實測 A/B（一次性 Job，已清除），
+            # 後端實際收到的標頭：
+            #   REMOTEIP_INT_PROXY=10.1.0.0/16 → XFF=[203.0.113.9, 127.0.0.1]
+            #                                     parts[-1] 是 proxy 的 IP ✗
+            #   REMOTEIP_INT_PROXY=127.0.0.0/8 → XFF=[203.0.113.9]
+            #                                     parts[-1] 是真實 client ✓
+            # （測試在單一 pod 內進行，peer 是 127.0.0.1；真實環境的 peer 是 NGF
+            #  的 pod IP，機制相同。）
+            #
+            # 用 /16 而非各叢集的 /24：這份 overlay 目前只部署到 staging，但
+            # 10.42.0.0/16 同時涵蓋兩座叢集的 pod 網段，日後 WAF 若要上正式區
+            # 不必再改一次這個值。信任整個 pod 網段是安全的——NetworkPolicy 已
+            # 限制只有 nginx-gateway namespace 連得到 chepb-waf。
+            - name: REMOTEIP_INT_PROXY
+              value: "10.42.0.0/16"
+            # 2026-09-17 實機測試回報：智慧對話式查詢連續於約 70-74 秒後前端顯示
+            # 「無法連線到伺服器」，但後端其實仍在處理（同對話串追加訊息回覆「這個
+            # 對話目前有其他查詢正在進行中」）——後端自己承諾的請求預算是
+            # smart_query_request_budget_s=120s（backend/src/chepb/config.py），
+            # 而這一格原本只有 60 秒：AG-UI SSE 串流在檢索／分類／生成任一階段可能
+            # 合法地有 55-60+ 秒零位元組送達（見 smart_query/application/graph/
+            # nodes/delegate_legal.py 的 SSE 進度事件依 step 去重機制），一旦撞上
+            # 剛好卡在這一格的門檻上，Apache 判定連線閒置逾時、主動斷線，前端誤報
+            # 連線失敗；prod 沒有這層 WAF，故此落差只在 staging 重現。
+            #
+            # 改為對齊後端自己的節點防當機逾時上限
+            # smart_query_node_run_timeout_s=130s（同檔 smart_query_request_budget_s
+            # + 10.0 的既有慣例），讓這一層 proxy 的容忍窗口不小於後端自己承諾的
+            # 處理時間，而非各自認定不同的「合理逾時」。
+            - name: PROXY_TIMEOUT
+              value: "130"
+            # Apache 唯一的監聽埠：Service 的 targetPort 與下方 healthz probe 都
+            # 打這裡（見 service.yaml）。用 >1024 非特權埠，配合 runAsNonRoot
+            # 不需要額外 capability。
+            - name: PORT
+              value: "8080"
+            # ── ModSecurity / CRS ──────────────────────────────────────────
+            # 純觀察不攔截，見 security/README.md 該小節理由（2.5 週時間預算
+            # 下的刻意漸進式上線）。
+            - name: MODSEC_RULE_ENGINE
+              value: DetectionOnly
+            - name: BLOCKING_PARANOIA
+              value: "1"
+            - name: DETECTION_PARANOIA
+              value: "1"
+            # 三份 log 皆導向 stdout/stderr，比照本專案其餘服務走 k8s-native
+            # logging（Loki 既有 pipeline 直接撈得到，不需要額外 log-shipping
+            # 設定）。ACCESSLOG／MODSEC_AUDIT_LOG 官方預設是檔案路徑，這裡覆寫；
+            # ERRORLOG 官方預設本來就是 /proc/self/fd/2，這裡顯式宣告對齊。
+            - name: ACCESSLOG
+              value: /dev/stdout
+            - name: ERRORLOG
+              value: /proc/self/fd/2
+            - name: MODSEC_AUDIT_LOG
+              value: /dev/stdout
+            - name: MODSEC_AUDIT_LOG_FORMAT
+              value: JSON
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            # 不設 readOnlyRootFilesystem：官方文件明載唯讀根檔案系統變體
+            # 「currently only available for images based on nginx」，Apache
+            # 變體需要可寫入 /tmp/modsecurity、/var/log 等內建路徑。
+          volumeMounts:
+            - name: modsecurity-tuning
+              mountPath: /etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+              subPath: REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+              readOnly: true
+          resources:
+            requests:
+              # ⚠️ memory 刻意取範圍下限（256-512Mi 的下限）：實測
+              # `python3 scripts/ci/check-staging-quota-headroom.py` 在落地當下
+              # 384Mi 會讓 requests.memory 的 steady_hpa_max+CHANGE_BUDGET 觸頂
+              # （40.03Gi > hard 40Gi，實測數字），256Mi 才勉強在 hard=40Gi 內
+              # （headroom 只剩約 94Mi，margin 極薄）。這代表 staging 這顆單節點
+              # 叢集目前的真實餘裕遠比這次計畫原先假設的緊——見
+              # infra/k8s/capacity/staging-server.yaml 檔頭另一段獨立、更保守
+              # 的節點層級試算（扣掉 chepb-dast-ephemeral 命名空間未被這支
+              # script 追蹤到的 3Gi 保留後，全節點真實餘裕約 0.87Gi，這裡加進
+              # 去後只剩約 0.6Gi）。加大 requests.memory hard 是另一個需要人工
+              # 明確決策的動作（牽動 infra/k8s/capacity/staging-server.yaml 這份
+              # SSOT），不在這次 MR 範圍內擅自調整。
+              cpu: 150m
+              memory: 256Mi
+            # 不設 cpu limit：延遲敏感的 proxy 設 CPU limit 會 CFS 節流，業界
+            # 慣例只設 request（同本 repo nginx-gateway-proxy-config 的既有
+            # 決策，見 base/nginx-gateway-fabric/deploy.yaml 該處註解）。
+            limits:
+              memory: 1536Mi
+          # 官方映像內建 /healthz，回 200，見 coreruleset.org 說明。
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: modsecurity-tuning
+          configMap:
+            name: chepb-waf-modsecurity-tuning

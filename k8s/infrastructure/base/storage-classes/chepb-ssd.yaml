@@ -1,0 +1,11 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: chepb-ssd
+  annotations:
+    chepb.envkm.thu.edu.tw/description: High-performance storage for DB (postgres), tei-embedding model cache, prometheus
+    chepb.envkm.thu.edu.tw/gcp-mapping: pd-ssd
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: false

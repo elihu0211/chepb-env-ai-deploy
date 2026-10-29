@@ -1,0 +1,5 @@
+# 虛擬化平台擴大 virtio 區塊裝置時，核心會送一個帶 RESIZE=1 的 change uevent
+# （Linux 3.9 起，見 https://lkml.iu.edu/hypermail/linux/kernel/1302.2/02900.html）。
+# 立刻交給 systemd 跑一次檢查，不用等 timer；事件漏掉時 chepb-grow-fs.timer 會補上。
+# 走 SYSTEMD_WANTS 而不是 RUN+=：udev 的 RUN 在事件處理期間執行，resize2fs 會拖住事件佇列。
+ACTION=="change", SUBSYSTEM=="block", ENV{RESIZE}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="chepb-grow-fs.service"

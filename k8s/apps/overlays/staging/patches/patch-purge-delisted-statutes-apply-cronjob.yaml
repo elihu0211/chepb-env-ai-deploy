@@ -1,0 +1,15 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-purge-delisted-statutes-apply
+spec:
+  # base env 寫死 ENVIRONMENT=production；staging 覆蓋回 staging（見 check-staging-environment-override.py）。
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: purge-delisted-statutes
+              env:
+                - name: ENVIRONMENT
+                  value: staging

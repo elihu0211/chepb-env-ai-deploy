@@ -1,0 +1,45 @@
+# Scrape Argo CD 自身的 metrics（application-controller／server／repo-server／
+# applicationset-controller／notifications-controller），讓 Application 的
+# health／sync 狀態（argocd_app_info 等）進得了 Prometheus。
+#
+# 2026-09-04 追「兩區 ArgoCD 偶發亮紅」時發現的觀測缺口：staging 的 monitoring
+# namespace 裡有一份同名 ServiceMonitor，但它的 tracking-id 是
+# `ionex-infrastructure`——從 ionex-platform 移植過來時留下的孤兒物件，那個
+# Application 在兩個叢集都已不存在；prod 則從來沒有這份物件，所以正式區的
+# ArgoCD 健康狀態完全不進 Prometheus，任何告警規則都覆蓋不到它（實查：prod
+# Prometheus 對 `count(argocd_app_info) by (health_status)` 回空集合，staging
+# 回 Healthy=26）。
+#
+# 為什麼收回本 repo，而不是照 kustomization.yaml 原註解交給 platform tier：
+# 那段「servicemonitors/ 多數是 cluster-wide，移交 platform tier」是 ionex-platform
+# 的分層假設，在 chepb 不成立。2026-09-04 實查兩個叢集全部 Application 的
+# repoURL，只有本 repo 與上游 Helm chart（grafana／prometheus-community／
+# cilium／cnpg／jetstack…），沒有任何外部 platform-tier repo 在管這兩座叢集。
+# 既然無人管，argocd SM 就跟 servicemonitor-cert-manager.yaml 一樣留在這裡。
+#
+# 抓取的先決條件本來就都齊了，缺的只有這份物件本身：argocd namespace 兩區都有
+# allow-prometheus-scrape NetworkPolicy，argocd-* Service 都帶
+# app.kubernetes.io/part-of: argocd 與名為 metrics 的 port，Prometheus 也是
+# serviceMonitorNamespaceSelector={} 全叢集選取、只以 release 標籤過濾。
+#
+# spec 逐欄對齊 staging 現存那份孤兒物件，ArgoCD 接管（adopt）後不會產生
+# 持續的 OutOfSync diff。prod 沒有 dex（staging 有 argocd-dex-server），但
+# selector 走標籤而非固定名單，兩區共用同一份即可。
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: argocd
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - argocd
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: argocd
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

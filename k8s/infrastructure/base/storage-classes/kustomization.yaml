@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Two-tier StorageClass for chepb workloads, all backed by rancher.io/local-path provisioner.
+# Tier mapping:
+#   chepb-ssd      → DB (postgres), prometheus             reclaim=Retain  (data preserved on PVC delete)
+#   chepb-standard → redis, grafana, loki, seaweedfs       reclaim=Delete
+# Storage tier definitions (chepb-* naming, project-level rename per transplant convention).
+resources:
+  - chepb-ssd.yaml
+  - chepb-standard.yaml

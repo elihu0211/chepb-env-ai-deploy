@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chepb-staging
+  labels:
+    # Required by the Gateway namespace selector for staging listeners.
+    kubernetes.io/metadata.name: chepb-staging
+    environment: staging
+    # Pod Security Admission (K8s v1.25 GA) — observation mode.
+    # Mirror chepb prod (infra/k8s/infrastructure/base/namespace/namespace.yaml):
+    # warn + audit only, no enforce yet. Once chepb prod's enforce ramp
+    # completes (Phase 5), staging follows. Reference:
+    # https://kubernetes.io/docs/concepts/security/pod-security-admission/
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.34
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.34

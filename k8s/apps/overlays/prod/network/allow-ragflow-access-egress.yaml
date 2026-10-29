@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ragflow-access-egress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      ragflow-access: "true"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-ragflow
+      ports:
+        - protocol: TCP
+          port: 80

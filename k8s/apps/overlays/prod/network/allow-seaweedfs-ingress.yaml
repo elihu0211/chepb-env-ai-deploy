@@ -1,0 +1,48 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-seaweedfs-ingress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-seaweedfs
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              seaweedfs-access: "true"
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: chepb-postgres
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: langfuse-prod
+      ports:
+        - protocol: TCP
+          port: 8333
+        - protocol: TCP
+          port: 9333
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: etcd-backup
+      ports:
+        - protocol: TCP
+          port: 8333
+    # kube-system 的 internal-access-proxy（內網直連）。單獨 podSelector
+    # 只比對同 namespace，proxy pod 在 kube-system、不在 chepb，貼 seaweedfs-access
+    # label 沒有用，必須明確搭配 namespaceSelector 才跨得了 namespace
+    # （2026-08-07 實測踩到：只貼 label 時連線卡死逾時，NetworkPolicy 默默擋掉）。
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app: internal-access-proxy
+      ports:
+        - protocol: TCP
+          port: 8333

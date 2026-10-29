@@ -1,0 +1,69 @@
+# ── cert-manager namespace NetworkPolicy ─────────────────────────────────────
+# cert-manager 含 admission webhook（port 10250），需接受來自 k8s API server 的呼叫。
+#
+# 允許的入站流量：
+#   1. 同 namespace 內互通（controller / webhook / cainjector）
+#   2. k8s API server webhook 呼叫 → cert-manager-webhook:10250
+#   3. Prometheus 指標抓取 → :9402（monitoring namespace）
+---
+# 拒絕所有來自其他 namespace 的入站（預設拒絕，後續 rule 選擇性放行）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-external-ingress
+  namespace: cert-manager
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+---
+# k8s API server → cert-manager-webhook（admission webhook, port 10250）
+# CiliumNetworkPolicy fromEntities: kube-apiserver 動態追蹤 apiserver endpoint，
+# 不綁定節點 IP，遷移叢集時 manifest 不需改動。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-apiserver-webhook
+  namespace: cert-manager
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: webhook
+  ingress:
+    - fromEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+          - port: "10250"
+            protocol: TCP
+---
+# Prometheus（monitoring namespace）→ :9402（metrics）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: cert-manager
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9402

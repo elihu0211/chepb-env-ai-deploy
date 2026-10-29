@@ -1,0 +1,28 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# chepb-keycloak-import 名稱帶內容 hash，理由見 ../backend/kustomization.yaml 開頭。
+#
+# chepb-realm-export.json：
+#   EPA ADFS IdP (alias: adfs) 目前 enabled: false，需補填後再啟用：
+#     singleSignOnServiceUrl / singleLogoutServiceUrl：聯絡 EPA IT 取得正確 ADFS endpoint
+#     signingCertificate：以 Base64 DER 格式填入 EPA ADFS token-signing 憑證
+#   requiredActions 的 UPDATE_PASSWORD（openspec/changes/password-change-aia/design.md D5）：
+#     defaultAction 固定 false——只能透過 kc_action=UPDATE_PASSWORD 顯式觸發，不強制所有使用者。
+#     config 刻意留空，沿用 KC 官方文件記載的 Maximum Authentication Age 預設值（5 分鐘），
+#     不對齊本 realm 7 天的 ssoSessionIdleTimeout；若之後真的要覆寫這個值，需先對一個測試 realm
+#     打 GET /admin/realms/{realm}/authentication/required-actions/UPDATE_PASSWORD/config-description
+#     查證確切的 config key 名稱，不要用未驗證過的 key 名稱去猜。
+configMapGenerator:
+  - name: chepb-keycloak-import
+    files:
+      - chepb-realm-export.json
+resources:
+  - serviceaccount.yaml
+  - statefulset.yaml
+  - service.yaml
+  - servicemonitor.yaml
+  - configmap-realm-env.yaml
+  - job-seed-config-cli-client.yaml
+  - job-config-cli.yaml
+components:
+  - ../../components/keycloak-theme

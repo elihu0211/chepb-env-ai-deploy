@@ -1,0 +1,14 @@
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ProxySettingsPolicy
+metadata:
+  name: staging-api-proxy-settings
+  namespace: chepb-staging
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: chepb-staging-api
+  buffering:
+    disable: true
+  timeout:
+    read: 1h

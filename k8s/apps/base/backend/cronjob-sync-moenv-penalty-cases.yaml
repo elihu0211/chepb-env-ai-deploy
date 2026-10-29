@@ -1,0 +1,120 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-sync-moenv-penalty-cases
+spec:
+  # 每日 23:00 UTC+8（台北）。CLI 預設 --mode auto：日常增量（裁處日回看窗，約十餘次呼叫），距上次成功的
+  # 全量滿 30 天或從沒成功過才全量（約 860 次呼叫，修剪被上游撤銷的列）。上游沒有更新時間欄位，舊案件被修正
+  # 或撤銷只能靠全量發現，所以全量降頻、不取消；上游約半個月發布一批，每日增量讓新案件最晚隔天進來。
+  # 決策依據是 reg.penalty_sync_runs 裡該環境最近一次成功的全量；全量失敗不更新它，隔天排程自然再試。
+  # 原 03:00 UTC＝台北 11:00 落在上班時段，--enrich 階段佔用 litellm-access 最長可達數小時，會與線上使用者的
+  # RAG/AI 對話搶同一個 litellm-proxy 後端；固定在台北 23:00（機關下班後）。
+  # 兩區共用同一把 data.moenv.gov.tw 會員金鑰（每日 5000 次）：首次部署後兩區可能同日各跑一次全量，
+  # 最壞 2 區 × (1 + backoffLimit) × 860 ≈ 3440 次，仍在額度內；其後兩區的全量日各自漂移，增量可忽略。
+  schedule: "0 15 * * *"             # 每日 15:00 UTC（台北 23:00）
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。對齊 kg-extraction。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # backoffLimit 是重試次數。全量一次雙掃約 860 次，增量約十餘次。1 = 最多再試一次：全量最壞約 1720 次，
+      # 離每日 5000 還有手動補跑的餘裕。2026-10-02 的超額是兩區同一天、又各重試兩次。
+      # 退出碼 75 不走這條，由下方 podFailurePolicy 立即失敗。
+      backoffLimit: 1
+      # 退出碼 75（EXIT_UPSTREAM_UNAVAILABLE，見 backend/src/chepb/cli/_exit_codes.py）＝MOENV 每日呼叫額度
+      # 用盡：天級的上游壞窗，重試只會再耗額度、且必然落在同一個窗內，所以 Job 立即判失敗、不重試
+      # （CronJobFailed 仍會出訊號），隔天排程接續。其他失敗（exit 1）照 backoffLimit 重試一次。
+      # podFailurePolicy 只支援 restartPolicy: Never（見下方 pod spec）。
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗，不吃 backoffLimit（批次 class 在節點上最低，常被搶佔）。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+        - action: FailJob
+          onExitCodes:
+            containerName: sync-moenv-penalty-cases
+            operator: In
+            values: [75]
+      # 8h ceiling: sync + enrich normally 2-4h; 28800s prevents hung pod
+      # without risk of cutting off a large pending_review backlog.
+      activeDeadlineSeconds: 28800
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
+          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-sync-moenv-penalty-cases
+            postgres-access: "true"
+            litellm-access: "true"
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sync-moenv-penalty-cases
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.sync_moenv_penalty_cases", "--enrich"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            # 跟 chepb-backend 一致引用同一個 regulations flags ConfigMap：sync 與 API 讀到的
+            # REGULATIONS_* 設定才不會分岔（env 只掛在 Deployment 時，CronJob pod 會靜默吃 config.py 預設值）。
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
+            - secretRef:
+                name: litellm-api-key-secret
+            # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "500m"
+                memory: "1Gi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 200Mi

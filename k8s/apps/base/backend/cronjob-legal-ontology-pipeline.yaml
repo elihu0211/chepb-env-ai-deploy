@@ -1,0 +1,123 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-legal-ontology-pipeline
+spec:
+  # 週五 14:00 UTC 起依序跑完六階段（見 chepb.cli.cron_runner legal-ontology-pipeline）。
+  # 舊的五支週 CronJob 已 suspend，避免同一週雙寫。sync-moenv-rules 仍是每日獨立 Job。
+  # 階段失敗即停：cron_runner 回非零，本 Job 失敗，後面的階段不會在這次排程裡補跑。
+  schedule: "0 14 * * 5"           # 週五 14:00 UTC（台北週五 22:00），對齊原 sync-moj-laws
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # 各階段原 activeDeadline 加總後再留編譯餘裕：
+      # moj 14400 + 函釋 7200 + 罰鍰附表 3600 + sanctions 7200 + 金額對帳 1800 + normative units 14400
+      # = 48600，取 50400（14h）。重啟會從第一階段重跑，各階段本身冪等。
+      activeDeadlineSeconds: 50400
+      template:
+        metadata:
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-legal-ontology-pipeline
+            embedding-access: "true"
+            postgres-access: "true"
+            litellm-access: "true"
+            internet-egress: "true"
+            valkey-cache-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: legal-ontology-pipeline
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.cron_runner", "--group=legal-ontology-pipeline"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: LAW_CATEGORY_MAPPING_PATH
+              value: /app/config/law_category_mapping.yaml
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: litellm-api-key-secret
+            resources:
+              # 六階段共用一個容器，上限必須蓋過最吃記憶體的那一階：compile-normative-units
+              # 在記憶體持有約 3 萬組向量，staging 手動編譯以 5Gi 上限跑完；1536Mi 只夠函釋同步。
+              requests:
+                cpu: "200m"
+                memory: "1Gi"
+              limits:
+                cpu: "1000m"
+                memory: "5Gi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /etc/chepb/rag-config.yaml
+              name: rag-config
+              subPath: rag-config.yaml
+              readOnly: true
+            - mountPath: /etc/chepb/moenv-config.yaml
+              name: moenv-config
+              subPath: moenv-config.yaml
+              readOnly: true
+            - mountPath: /app/config/law_category_mapping.yaml
+              name: law-category-mapping
+              subPath: law_category_mapping.yaml
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 200Mi
+          - name: rag-config
+            configMap:
+              name: chepb-rag-config
+              items:
+              - key: rag-config.yaml
+                path: rag-config.yaml
+          - name: moenv-config
+            configMap:
+              name: chepb-moenv-config
+              items:
+              - key: moenv-config.yaml
+                path: moenv-config.yaml
+          - name: law-category-mapping
+            configMap:
+              name: chepb-law-category-mapping
+              items:
+              - key: law_category_mapping.yaml
+                path: law_category_mapping.yaml

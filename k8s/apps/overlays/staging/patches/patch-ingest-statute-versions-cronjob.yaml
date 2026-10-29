@@ -1,0 +1,25 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-ingest-statute-versions
+spec:
+  # staging 亦自動排程；schedule 不 override，直接繼承 base（單一真相來源，永不與 prod 分歧）。
+  suspend: false
+  # base env 寫死 ENVIRONMENT=production（k8s env 優先於 envFrom）；staging 覆蓋回 staging。
+  # initContainer 與 container **都**要覆蓋：YAML anchor 展開後是兩份各自獨立的 env，
+  # 只改 containers 會讓 discovery 那一步仍以 production 身分跑（config.py 的正式環境
+  # 嚴格驗證會對 staging 缺的欄位直接 ValueError）。
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          initContainers:
+            - name: discover-moenv-law-ids
+              env:
+                - name: ENVIRONMENT
+                  value: staging
+          containers:
+            - name: ingest-statute-versions
+              env:
+                - name: ENVIRONMENT
+                  value: staging

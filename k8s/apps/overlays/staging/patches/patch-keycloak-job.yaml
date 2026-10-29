@@ -1,0 +1,42 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chepb-keycloak-config-cli
+spec:
+  template:
+    spec:
+      initContainers:
+      - name: wait-for-keycloak
+        command:
+          - sh
+          - -c
+          - |
+            until wget -qO- http://chepb-keycloak:9000/health/started >/dev/null 2>&1; do
+              echo "Waiting for Keycloak health/started..."; sleep 5;
+            done
+            echo "Keycloak is ready"
+      containers:
+      - name: keycloak-config-cli
+        # client_credentials 認證在 base 宣告（KC #4）；staging 僅覆寫 KC :8080 與
+        # CLIENTSECRET 的來源 secret（staging-keycloak-secret）。
+        env:
+          - name: KEYCLOAK_URL
+            value: http://chepb-keycloak:8080
+          - name: KEYCLOAK_CLIENTSECRET
+            valueFrom:
+              secretKeyRef:
+                name: staging-keycloak-secret
+                key: KC_CONFIG_CLI_CLIENT_SECRET
+      volumes:
+        # 多掛 chepb-realm-dast-client.json（見 patch-keycloak-import-dast-client.yaml）：
+        # 只有 staging 這裡才需要 DAST client，base 的 job-config-cli.yaml 已改用
+        # IMPORT_FILES_LOCATIONS glob 匯入 /config/ 底下所有 .json 檔案，prod 沒有
+        # 這份 patch，/config/ 下仍只有 chepb-realm-export.json 一份。
+        - name: realm-config
+          configMap:
+            name: chepb-keycloak-import
+            items:
+              - key: chepb-realm-export.json
+                path: chepb-realm-export.json
+              - key: chepb-realm-dast-client.json
+                path: chepb-realm-dast-client.json

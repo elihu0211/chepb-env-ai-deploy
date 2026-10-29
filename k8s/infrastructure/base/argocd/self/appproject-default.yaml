@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+  # ─────────────────────────────────────────────────────────────────────────
+  # default project — purpose: bootstrap chepb-root only.
+  #
+  # `chepb-root` (infra/k8s/argocd/application-chepb-root.yaml) is the
+  # app-of-apps that syncs every other Application + AppProject. It MUST stay
+  # on `default` (not `chepb`) to avoid bootstrap deadlock — if chepb-root
+  # used the chepb project, but the chepb project itself is sync'd by
+  # chepb-root, deleting the chepb project would orphan chepb-root.
+  #
+  # Therefore default exists ONLY to host chepb-root. It is NOT a catch-all.
+  # No other Application/ApplicationSet should target `project: default`.
+  # See: runbooks/01-Engineering-工程建置/01-1-Infra-基礎設施/01-1-34-*.md
+  # See: openspec change align-with-k8s-gitops-mainstream Decision 1.1
+  # ─────────────────────────────────────────────────────────────────────────
+spec:
+  description: 【引導控制】叢集根引導 Application 專用專案（受限唯讀，僅供初次載入）
+  sourceRepos:
+    - https://gitlab.envdev.thu.edu.tw/thuaisse-lab/chepb-1150011621.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  # No cluster-scoped resources: chepb-root only manages Application /
+  # ApplicationSet / AppProject CRs plus one SealedSecret (the repo
+  # credential), all of which are namespace-scoped.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet
+    - group: argoproj.io
+      kind: AppProject
+    # gitlab-chepb-repo-sealedsecret.yaml — repo credential for ArgoCD,
+    # encrypted at rest via sealed-secrets controller.
+    - group: bitnami.com
+      kind: SealedSecret
+  sourceNamespaces:
+    - argocd

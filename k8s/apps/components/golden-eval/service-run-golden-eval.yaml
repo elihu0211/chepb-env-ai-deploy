@@ -1,0 +1,44 @@
+# golden eval Job 的 scrape 目標。Job 沒有 Service，Prometheus 也就發現不到它——
+# 而 chepb-backend 的 ServiceMonitor 選的是 `app: chepb-backend-active`，選不中本 Job，
+# 導致 eval 期間 in-process 遞增的每一個指標（如 chepb_degradation_recorded_total）
+# 在儀表板上恆為零，只能從 container log 數。
+#
+# 用 Service + ServiceMonitor 而不是 PodMonitor：PodMonitor 不在 appproject-chepb.yaml
+# 的白名單內（已隨 kube-prometheus-stack 搬到 appproject-chepb-observability），加進來
+# 會撞 "resource ... is not permitted in project chepb" 卡住 automated sync 重試迴圈——
+# 該檔案的註解記載了 PrometheusRule 漏拿掉時正是這個結果。ServiceMonitor 有白名單，
+# 且與 backend／embedding／三支 controller 同一套慣例。
+#
+# 沒有 Job 在跑時這個 Service 沒有 endpoint，Prometheus 就沒有 target。
+#
+# 但原本這裡寫的「Job 完成後 pod 轉 Completed（非 Ready），endpoint 自動消失，不會
+# 產生 TargetDown 之類的噪音」已被實測推翻（2026-09-02）：diag-tiered-4dg5s 在
+# 08:45:30 container 結束、metrics server 隨 process 消失後，Prometheus 的
+# scrape_samples_scraped 每 30 秒仍有樣本、值為 0，一路到 09:14:30 Pod 物件被刪除
+# 才停——29 分鐘，遠超過 TargetDown 的 for: 10m，於是寄出「25% of targets are down」。
+# endpoint 並非「自動消失」，它跟著 Pod 物件的存活時間走。當時手動觸發的評估 Job 多半
+# 沒有 ttlSecondsAfterFinished，Pod 會留著；現在 CronJob 範本帶一天的 TTL，Pod 仍會留到
+# 腳本刪 Job 或 TTL 到期。
+#
+# 止住噪音的是 Alertmanager 對 TargetDown + job=chepb-run-golden-eval 不通知（見
+# argocd/application-kube-prometheus-stack.yaml，該處有完整理由）。
+# servicemonitor-run-golden-eval.yaml 也加了 ready 過濾，但後續的直接觀察證實終態
+# Pod 是被直接移出 Endpoints、不會先標成 not-ready，所以那一層在這個情境沒有作用
+# ——理由與觀察數據記在該檔註解裡，不要把它當成這個問題的防護。
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-run-golden-eval
+  labels:
+    app: chepb-run-golden-eval
+spec:
+  type: ClusterIP
+  # 純 scrape 目標，不需要負載平衡用的 cluster IP。
+  clusterIP: None
+  selector:
+    app: chepb-run-golden-eval
+  ports:
+    - name: metrics
+      port: 9100
+      targetPort: metrics
+      protocol: TCP

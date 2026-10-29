@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - statefulset.yaml
+  - service-headless.yaml
+# 探針腳本（probe/）：名稱帶內容 hash，腳本一改就觸發 worker rollout（kubelet 雖會同步 volume，
+# 但存活探針與 preStop 是 exec 新行程，改了檔案本來就即時生效；帶 hash 是為了讓「探針變了」
+# 在 git 與 ArgoCD 上是一次可見、可回滾的 rollout，不是靜默漂移）。
+configMapGenerator:
+  - name: chepb-ragflow-worker-probe
+    files:
+      - probe/_resp.py
+      - probe/liveness.py
+      - probe/prestop.py
+  # 辨字換成 rapidocr（PP-OCRv5 偵測＋PP-OCRv6 辨識），不載入版面／表格模型：內容 hash 一變就 rollout。掛進 worker 的 PYTHONPATH，不進 web／datasync。
+  - name: chepb-ragflow-text-only
+    files:
+      - text_only/sitecustomize.py
+      - text_only/chepb_text_only_pdf.py
+      - text_only/simplified_only_chars.txt

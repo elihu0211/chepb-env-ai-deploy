@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-keycloak
+  labels:
+    app: chepb-keycloak
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8180
+      targetPort: 8180
+      protocol: TCP
+    # 9000 = Keycloak management interface (health/started, metrics).
+    # Required by chepb-keycloak-config-cli Job's wait-for-keycloak init
+    # container which probes /health/started before running realm import.
+    - name: management
+      port: 9000
+      targetPort: 9000
+      protocol: TCP
+  selector:
+    app: chepb-keycloak
+---
+# Headless service required by StatefulSet serviceName field.
+# Provides stable DNS entries: chepb-keycloak-0.chepb-keycloak-headless.chepb.svc.cluster.local
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-keycloak-headless
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports:
+    - name: http
+      port: 8180
+      targetPort: 8180
+      protocol: TCP
+  selector:
+    app: chepb-keycloak

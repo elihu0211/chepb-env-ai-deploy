@@ -1,0 +1,61 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-embedding-runtime-config
+data:
+  # staging（staging-server）28 核，base 的 8（TWCC 8 vCPU 安全值）太保守。
+  #
+  # 2026-08-06 從 10 降到 6：EMBEDDING_GATE_CAPACITY_MAX 這次跟著開到 2（見下），
+  # capacity_max(2) × thread_budget 必須留在當時 resources.limits.cpu(14) 的安全邊際內
+  # （check-embedding-gate-capacity-cpu-budget.py 驗算：2×6=12 ≤ 14×90%=12.6）。10 是
+  # capacity=1 時代的數字，容量上限打開後沒有跟著調降，就是 2026-08-05 那次事故的根因
+  # 本身——這次刻意先降預算、換取容量上限的空間，不是先開容量上限再回頭補。
+  # 代價：單次 forward pass 執行緒變少，單筆請求延遲可能略增，換取 controller 真的有
+  # 空間可以往上探索到 2。非正式壓測數字，上線後應持續用 Prometheus 觀察調整。
+  #
+  # 2026-08-08：6→4，同時 EMBEDDING_GATE_CAPACITY_MAX 2→3（見下）。乘積維持 12（
+  # 3×4=12，跟原本 2×6=12 相同），CPU/記憶體 limit 完全不動、CI 不變量檢查照舊過。
+  # 動機：診斷 staging 文件解析長期卡住問題時發現，interactive tier 過去 6 小時
+  # saturated 比例 ~40%（chepb_embedding_gate_acquire_total），但同時間 node 實測
+  # CPU 使用率僅 ~29%（kubectl top node）——瓶頸是 gate 本身的併發格數,不是物理 CPU
+  # 不足。interactive tier 的真實流量以大量短請求為主（query embed ~0.15s，rerank
+  # 才是長的 2.6-4.6s），slot 切小切多理論上比切少切大更貼合這個流量型態，讓更多
+  # 短請求能同時獲准而非排隊等單一大 slot 釋出。rerank 單次執行緒變少、延遲可能拉長
+  # 是明確代價，非未預期副作用。是否真的改善飽和率，部署後仍要用同一套 Prometheus
+  # 查詢方式（chepb_embedding_gate_acquire_total 的 ok/saturated 比例）實測驗證。
+  # 4→12（2026-09-24，全域執行緒池）：embed 與 rerank 兩個 ONNX session 改共用一個全域池
+  # （backend/src/chepb/embedding/onnx_threads.py）。staging 實測（fp32 reranker、6 對
+  # 512 token 為一單元）：各 session 4 條 單獨 1.42s／三個同時 3.17s；全域池 12 條
+  # 0.89s／2.54s；開到 14（＝CPU 上限）反而 1.02s／2.79s（撞 CFS 限流）。
+  #
+  # 12→10（2026-09-28）：12 是用「推論執行緒總數＝本值」算的，那個前提錯了。ORT 大小 N
+  # 的池只建 N−1 條 worker，每個併發 run() 的呼叫執行緒各自參與平行區段（ORT 1.26
+  # threadpool.cc「uses the caller as one of the threads」、EigenNonBlockingThreadPool.h
+  # 「multiple main threads」），同時可運行的推論執行緒是 (本值 − 1) + 閘門容量上限：
+  # 12 時 11 + 3 = 14 > limits.cpu(14) × 90% = 12.6。符合的最大整數是 10：9 + 3 = 12。
+  # check-embedding-gate-capacity-cpu-budget.py 以這條公式硬性把關。rerank 延遲要部署後
+  # 重量（先前 14 篇長條文 1.6s @12 執行緒）。
+  #
+  # 10→12（2026-09-28，與 prod 同步）：limits.cpu 14→16（見 patch-embedding-deployment.yaml），
+  # (12 − 1) + 3 = 14 ≤ 16 × 90% = 14.4。
+  EMBEDDING_THREAD_BUDGET: "12"
+  # 與 base 同構：互動優先於 batch，禁止再把單一 wait 拉到 60s。
+  EMBEDDING_GATE_WAIT_INTERACTIVE_MAX_S: "4.0"
+  EMBEDDING_GATE_WAIT_BATCH_MAX_S: "2.0"
+  # ⚠ EMBEDDING_GATE_CAPACITY 曾在 2026-08-05 開到 2（同時撐 limits.memory 12Gi +
+  # vpa maxAllowed 12Gi），90 秒內把這台 node CPU 從基準 ~39% 衝到 ~80%、node_load1
+  # 從 ~11 持續爬升到 22+ 不收斂（其他服務因 embedding 變慢開始重試，級聯放大負載），
+  # 最終整台機器對 SSH/ping 完全沒反應，需強制重開機。根因：容量從 1 打開時沒有同步
+  # 幫 embedding container 加 resources.limits.cpu。之後的做法是 container 一律帶
+  # limits.cpu（見 patch-embedding-deployment.yaml），容量與執行緒預算一起過
+  # check-embedding-gate-capacity-cpu-budget.py（公式見上方 EMBEDDING_THREAD_BUDGET）。
+  #
+  # 容量上限沿革：2026-08-06 開到 2、2026-08-08 開到 3，當時由 AIMD 控制器在上限內調整；
+  # 控制器已於 2026-09-02 移除，容量改為下方的靜態值。
+  EMBEDDING_GATE_CAPACITY_MAX: "3"
+  # 2026-09-02：容量改為靜態（AIMD 控制器已移除，見 embedding/app.py 的「Gate capacity」）。
+  # 明確設成 3 而非沿用程式碼預設 1——被移除的控制器實際就收斂在 3（Prometheus
+  # chepb_embedding_gate_capacity_current 實測），這裡只是把它變成宣告值而不是探索結果。
+  # CPU 安全性由 (EMBEDDING_THREAD_BUDGET − 1) + 容量上限 ≤ limits.cpu × 90% 的 CI 不變量
+  # 背書（見上），容量是該式的一項，改它要一起過檢查。
+  EMBEDDING_GATE_CAPACITY: "3"

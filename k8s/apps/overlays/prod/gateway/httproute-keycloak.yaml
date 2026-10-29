@@ -1,0 +1,133 @@
+# 對稱 overlays/staging/gateway/httproute-keycloak.yaml。KC service port 是
+# 8180（prod 專屬，見 base/keycloak/service.yaml），非 staging 的 8080。
+# 下方安全標頭兩區同步；完整理由留在這一份，staging 那份只記差異點。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chepb-prod-keycloak
+  namespace: chepb
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+      namespace: nginx-gateway
+      sectionName: chepb-prod-websecure
+  rules:
+    # master realm 與 admin console 收回內部限定 — 對外一律 404，僅供
+    # kubectl port-forward svc/chepb-keycloak 8180:8180 存取。
+    #
+    # 這兩條沒掛下方的 ResponseHeaderModifier。SnippetsFilter 與
+    # ResponseHeaderModifier 同 rule 並存會被接受，2026-09-29 已在 staging 實測
+    # （下方 /realms rule 就是這樣掛）；尚未驗證的是 block-internal-404 的
+    # `return 404;` 會不會吃到 set 的標頭。掃描器對 404 回應是否列缺標頭視工具
+    # 而定，真要補再單獨驗證後加。
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /realms/master
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: block-internal-404
+      backendRefs:
+        - name: chepb-keycloak
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8180
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /admin
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: block-internal-404
+      backendRefs:
+        - name: chepb-keycloak
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8180
+    # /realms、/resources、/js 合併成同一個 rule：三者 backendRef 完全相同，
+    # 差別只在 path，matches 是 OR 語意，合併後安全標頭只需維護一份而不是三份。
+    # 不影響上面兩條 block 規則的優先權——Gateway API 的匹配順序是最長前綴優先，
+    # 與 rule 的排列順序無關，/realms/master 仍然比 /realms 先命中。
+    # 也不影響 ratelimitpolicy-keycloak.yaml：它 targetRef 整條 HTTPRoute，
+    # 沒有指到個別 rule。
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /realms
+        - path:
+            type: PathPrefix
+            value: /resources
+        - path:
+            type: PathPrefix
+            value: /js
+      filters:
+        # Keycloak 寫死不帶 HttpOnly 的兩個 cookie，理由見
+        # snippetsfilter-keycloak-cookie-httponly.yaml。
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: keycloak-cookie-httponly
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            # 為什麼加在這裡而不是 realm 的 browserSecurityHeaders：與
+            # httproute-api.yaml 同構（見該檔 set 區塊的註解）。Keycloak 的
+            # base/keycloak/chepb-realm-export.json 已經設了 xFrameOptions／
+            # contentSecurityPolicy／xContentTypeOptions／strictTransportSecurity，
+            # 那一層保留，當繞過 Gateway 的叢集內存取的防線；Gateway 這一層
+            # 用 set 成為對外的唯一權威值。
+            #
+            # set 而非 add：2026-09-05 對正式區實測，Keycloak 自己已經送出
+            # Strict-Transport-Security、X-Content-Type-Options、
+            # X-Frame-Options: SAMEORIGIN、Referrer-Policy: no-referrer
+            # （後者是 Keycloak 硬編碼，不在 browserSecurityHeaders 裡）。
+            # 用 add 會讓每個回應各送兩份，重複的安全標頭本身就是弱點掃描的
+            # 命中項，且瀏覽器對重複 CSP 取交集，日後只放寬一側會變成
+            # 「改了卻沒效」的難查故障。
+            set:
+              - name: X-Content-Type-Options
+                value: nosniff
+              # 收嚴：Keycloak 原本送 SAMEORIGIN。前端 identity/infrastructure/
+              # authProvider.ts 的登入／登出／refresh 失敗全部是
+              # window.location.replace 的整頁轉址，沒有任何 iframe 嵌
+              # Keycloak（全 repo 無 checkLoginIframe／silentCheckSso／
+              # prompt=none；僅有的 <iframe> 在 source-preview 用 blob URL 顯示
+              # PDF，與 Keycloak 無關），DENY 不會擋掉任何既有流程。
+              - name: X-Frame-Options
+                value: DENY
+              # 刻意不照抄 httproute-frontend.yaml／httproute-api.yaml 的 CSP。
+              # Keycloak 的登入頁自帶 inline script 與 inline style，加上
+              # default-src／script-src 這類指令會直接把登入頁打壞。這裡維持
+              # Keycloak 原本的語意（frame-src 'self'; object-src 'none'），
+              # 只補上它從來沒有過的 frame-ancestors——chepb-realm-export.json
+              # 的 contentSecurityPolicy 自 d758136a9 建立以來就沒有這個指令
+              # （git log -S frame-ancestors 對該目錄無任何結果），屬原始缺口
+              # 而非刻意決策。frame-ancestors 'none' 與上面的 DENY 一致。
+              - name: Content-Security-Policy
+                value: "frame-src 'self'; frame-ancestors 'none'; object-src 'none'"
+              - name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              # no-referrer 而非其他兩條路由用的 strict-origin-when-cross-origin：
+              # Keycloak 本來就送 no-referrer，這是更嚴格的值。統一寫法而把它
+              # 放寬，等於為了形式一致降低安全性，沒有道理。
+              - name: Referrer-Policy
+                value: no-referrer
+              # Keycloak 完全沒送這個標頭，是這條路由相對另外兩條真正缺的那一個。
+              - name: Permissions-Policy
+                value: "geolocation=(), microphone=(), camera=()"
+      backendRefs:
+        - name: chepb-keycloak
+          group: ""
+          kind: Service
+          weight: 1
+          port: 8180

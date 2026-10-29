@@ -1,0 +1,40 @@
+# 對稱 overlays/staging/gateway/httproute-http-redirect.yaml：port 80 一律 301 到 https。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chepb-prod-http-redirect
+  namespace: chepb
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+      namespace: nginx-gateway
+      sectionName: chepb-prod-web
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            # 明確指定重導目標主機，不從請求的 Host 標頭取。CRD 對這個欄位寫得
+            # 很清楚：「When empty, the hostname in the `Host` header of the
+            # request is used」——空著就是把攻擊者控制的 Host 反射進 Location
+            # （實測 `Host: evil.example.com` → `301 https://evil.example.com/`，
+            # 掃描器判為 Open Redirect / Host Header Injection）。
+            #
+            # !956 曾嘗試改用 route 層 `hostnames:` 來收，那是錯的做法且造成
+            # 正式區回歸：port 80 上有兩個 listener，acme-http01 的 hostname 是
+            # ai.chepb.gov.tw，NGF 會為它建一個獨立的 server block；該 block
+            # attachedRoutes=0。route 一旦宣告 hostname 就只留在 hostname-less
+            # 的 chepb-prod-web（default server），正常 Host 的請求反而落進 acme
+            # 那個空 block → 404，HTTP→HTTPS 轉址整個壞掉。
+            #
+            # 正確做法是 route 維持不宣告 hostnames（才會出現在所有 port-80
+            # server block、包含 ai.chepb.gov.tw 那個），把「不要反射」這件事
+            # 收在 filter 自己的 hostname 欄位上。兩件事本來就該分開。
+            hostname: ai.chepb.gov.tw # kustomize replacements 注入，見 ../kustomization.yaml
+            statusCode: 301

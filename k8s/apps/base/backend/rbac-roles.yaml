@@ -1,0 +1,30 @@
+# RBAC 業務角色權限（API 啟動時由 lifespan 載入 RoleRegistry）。
+# 唯一來源：kustomization.yaml 以 configMapGenerator 產生 ConfigMap chepb-rbac-roles，
+# 掛載到 /app/config/roles.yaml（ROLES_YAML_PATH）；映像內不含此檔。
+# 本機開發與測試直接讀這份檔案（Settings.roles_yaml_path 預設值）。
+#
+# system_admin 硬編碼於 RoleRegistry（wildcard *），不在此定義；public 只存在於前端。
+# users:* 與 system_settings:manage 刻意不指派給任何角色，只有 system_admin 能通過。
+
+roles:
+  staff:
+    permissions:
+      - regulations:read
+      - petitions:read
+      - petitions:write
+      - chat:read
+      - chat:write
+      - reports:read
+      - knowledge:read
+
+  uploader:
+    inherits: staff
+    permissions:
+      - knowledge:upload
+
+  supervisor:
+    inherits: uploader
+    permissions:
+      - analytics:read
+      - audit_log:read
+      - knowledge:delete

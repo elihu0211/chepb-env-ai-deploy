@@ -1,0 +1,41 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - sealedsecret-langfuse.yaml
+  - sealedsecret-langfuse-pg-superuser.yaml
+  - sealedsecret-langfuse-pg-app.yaml
+  - cnpg-cluster.yaml
+  - certificate.yaml
+  - referencegrant.yaml
+  - httproute.yaml
+  - networkpolicy.yaml
+  - allow-backend-otlp-ingress.yaml
+  - resourcequota.yaml
+  - configmap-retention.yaml
+  - job-clickhouse-ttl-apply.yaml
+  - job-s3-lifecycle-apply.yaml
+  - cronjob-clickhouse-optimize-ttl.yaml
+
+# 對外網域唯一真相來源（infra/k8s/components/cluster-domain）。
+components:
+  - ../../../components/cluster-domain
+
+# llm-obs.chepb-staging 由 cluster-domain 注入 Certificate + HTTPRoute。
+replacements:
+  - source:
+      kind: ConfigMap
+      name: cluster-domain
+      fieldPath: data.hostname-langfuse-staging
+    targets:
+      - select:
+          kind: Certificate
+          name: langfuse-staging-tls
+        fieldPaths:
+          - spec.dnsNames.0
+      - select:
+          kind: HTTPRoute
+          name: langfuse-staging
+        fieldPaths:
+          - spec.hostnames.0

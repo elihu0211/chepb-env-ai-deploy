@@ -1,0 +1,388 @@
+# Alerts for cluster-level components whose failure causes a SYSTEMIC outage
+# (not a single app). These had NO alerting before — silent systemic failures.
+#
+# ── Why this exists ───────────────────────────────────────────────────────────
+# A systemic-crash audit (2026-06-04) found the existing rules only cover app
+# pods (chepb|chepb-staging) + nginx-gateway. Cluster infrastructure — DNS, CNI,
+# the secret/cert/DB operators, ResourceQuota saturation, node pressure — could
+# fail silently. On a single-node k3s any of these = whole-platform impact.
+#
+# All metrics are standard kube-state-metrics / node-exporter series already
+# scraped by this cluster (chepb-alerts.yaml relies on the same exporters).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cluster-critical-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: cluster.networking
+      rules:
+        # coredns is a k3s addon (not GitOps-managed) and runs single-replica:
+        # if it goes down, every in-cluster name lookup fails → systemic outage.
+        - alert: CoreDNSDown
+          expr: |
+            kube_deployment_status_replicas_available{namespace="kube-system", deployment="coredns"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "CoreDNS has 0 available replicas"
+            description: "kube-system/coredns is down — cluster-wide DNS resolution failure imminent (all service discovery breaks)."
+
+        # Cilium is the CNI. Agent down on the (single) node = pod networking dead.
+        - alert: CiliumAgentDown
+          expr: |
+            kube_daemonset_status_number_unavailable{namespace="kube-system", daemonset="cilium"} > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Cilium agent unavailable on a node"
+            description: "kube-system/cilium DaemonSet has {{ $value }} unavailable pod(s) — CNI degraded, pod-to-pod networking at risk."
+
+        - alert: CiliumOperatorDown
+          expr: |
+            kube_deployment_status_replicas_available{namespace="kube-system", deployment="cilium-operator"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Cilium operator down"
+            description: "kube-system/cilium-operator has 0 available replicas — identity allocation / policy reconciliation stalled."
+
+    - name: cluster.controllers
+      rules:
+        # The secret / cert / DB operators. Each one down silently breaks a whole
+        # capability (TLS renewal, SealedSecret decryption, Postgres reconcile).
+        # SealedSecretsControllerDown is the detection half of the "key loss"
+        # risk; on staging the keys themselves are captured in the daily etcd
+        # backup (etcd-backup CronJob → SeaweedFS S3, guarded by EtcdBackupStale).
+        # Prod has no etcd-backup (argocd-clusters/twcc deletes that Application, so
+        # EtcdBackupStale never fires there — no data, not "healthy"); prod's key is
+        # protected by the off-machine sealed-secrets key backup instead.
+        - alert: CriticalControllerDown
+          expr: |
+            kube_deployment_status_replicas_available{namespace="cert-manager", deployment=~"cert-manager|cert-manager-webhook"} == 0
+              or
+            kube_deployment_status_replicas_available{namespace="sealed-secrets", deployment="sealed-secrets-controller"} == 0
+              or
+            kube_deployment_status_replicas_available{namespace="cnpg-system", deployment="cnpg-operator-cloudnative-pg"} == 0
+              or
+            kube_deployment_status_replicas_available{namespace="argocd", deployment="argocd-repo-server"} == 0
+              or
+            kube_deployment_status_replicas_available{namespace="kube-system", deployment="metrics-server"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Critical controller {{ $labels.namespace }}/{{ $labels.deployment }} down"
+            description: "{{ $labels.namespace }}/{{ $labels.deployment }} has 0 available replicas for 5m — its capability (TLS / secrets / database reconciliation / GitOps manifest rendering / HPA metrics + k8s API aggregation) is offline."
+
+        # 2026-08-11 現場事故：argocd-repo-server 因 copyutil init container OOM
+        # crash-loop 22 小時、metrics-server readiness 卡死 20+ 小時（後者還連帶
+        # 拖垮全叢集 /apis discovery），期間完全沒有告警——CriticalControllerDown
+        # 當時只涵蓋 cert-manager/sealed-secrets/cnpg-operator，兩者都不在列。
+        # argocd-application-controller 是 StatefulSet（非 Deployment），
+        # kube-state-metrics 輸出的 metric 名稱不同，獨立成一條規則，理由同
+        # RAGFlowParseExecutorDown（chepb-alerts.yaml）處的說明，避免共用
+        # description 模板裡的 {{ $labels.deployment }} 對 StatefulSet 目標印出空值。
+        - alert: ArgoCDApplicationControllerDown
+          expr: |
+            kube_statefulset_status_replicas_ready{namespace="argocd", statefulset="argocd-application-controller"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "argocd-application-controller has 0 ready replicas"
+            description: >
+              argocd-application-controller (StatefulSet) 掛了 5m 以上——GitOps
+              reconcile／sync 全面停擺，所有 Application 的 sync/health 狀態不再更新
+              （即使底層 K8s 資源仍正常運作，ArgoCD 也無法感知或套用新的 git 變更）。
+
+    - name: cluster.resources
+      rules:
+        # ResourceQuota limits.memory saturation: when the sum of container memory
+        # LIMITS approaches the hard cap, the next rollout's surge pod is rejected
+        # and critical pods cannot be (re)created — observed 2026-06-04
+        # (chepb-quota hit 64Gi for ~25m). This is the early warning.
+        - alert: ResourceQuotaMemoryNearExhaustion
+          expr: |
+            kube_resourcequota{type="used", resource="limits.memory"}
+              / ignoring(type) kube_resourcequota{type="hard", resource="limits.memory"}
+              > 0.85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ResourceQuota {{ $labels.namespace }}/{{ $labels.resourcequota }} limits.memory > 85%"
+            description: "limits.memory usage is {{ $value | humanizePercentage }} of the hard cap — a rollout surge may be rejected, blocking critical pod (re)creation."
+
+        # ResourceQuota requests.memory saturation: the scheduler/admission floor.
+        # Batch quotas (*-batch-quota) are excluded: they are sized to the CronJob peak
+        # and filling them only queues batch work — it never blocks a rollout.
+        # When used/hard approaches 1.0, the next surge/CronJob/hook is rejected
+        # (FailedCreate: exceeded quota) even if node MemAvailable looks fine.
+        # Root-cause fix pairs this with CI headroom formula (CHANGE_BUDGET ≥ 6Gi).
+        - alert: ResourceQuotaRequestsMemoryNearExhaustion
+          expr: |
+            kube_resourcequota{type="used", resource="requests.memory", resourcequota!~".+-batch-quota"}
+              / ignoring(type) kube_resourcequota{type="hard", resource="requests.memory"}
+              > 0.85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ResourceQuota {{ $labels.namespace }}/{{ $labels.resourcequota }} requests.memory > 85%"
+            description: "requests.memory usage is {{ $value | humanizePercentage }} of the hard cap — raise hard via the headroom formula or reduce workload requests before the next rollout."
+
+        - alert: ResourceQuotaRequestsMemoryCritical
+          expr: |
+            kube_resourcequota{type="used", resource="requests.memory", resourcequota!~".+-batch-quota"}
+              / ignoring(type) kube_resourcequota{type="hard", resource="requests.memory"}
+              > 0.95
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ResourceQuota {{ $labels.namespace }}/{{ $labels.resourcequota }} requests.memory > 95%"
+            description: "requests.memory is {{ $value | humanizePercentage }} of hard — FailedCreate/exceeded quota is imminent. Apply hard ≥ steady_hpa_max + changeBudget (staging: check-staging-quota-headroom.py; prod: check-prod-quota-headroom.py + infra/k8s/capacity/)."
+
+    - name: cluster.node
+      rules:
+        # Shared-node ledger early warning (before MemoryPressure=True / hard hang).
+        - alert: NodeMemoryRequestsNearAllocatable
+          # 2026-08-17：加 phase="Running" join，修掉會誤報的算法。
+          # kube_pod_container_resource_requests 對所有 phase 的 pod 都會回報
+          # （含 Succeeded/Failed），只要 pod 物件還沒被刪除，它原本宣告的
+          # request 就會一直被算進 sum 裡，即使 container 早就結束、沒有真的
+          # 佔用任何記憶體。這台 staging-server 跑非常多高頻 CronJob（cleanup-
+          # sessions、prune-checkpoint-history、dept-pdf-page-warm 等），
+          # successfulJobsHistoryLimit 會保留好幾個 Completed pod，實測過一次
+          # 這條規則誤報 102%（46 個 Succeeded pod 的殘留 request 被算進去），
+          # 排除掉非 Running pod 後真實用量只有 71.7%，跟 `kubectl describe
+          # node` 的 Allocated resources 完全吻合。加 on(namespace,pod)
+          # group_left() 對到 kube_pod_status_phase{phase="Running"}==1 之後
+          # 只留真的在跑、真的佔記憶體的 pod。
+          expr: |
+            (
+              sum(
+                kube_pod_container_resource_requests{resource="memory"}
+                * on(namespace,pod) group_left()
+                (kube_pod_status_phase{phase="Running"} == 1)
+              )
+              /
+              sum(kube_node_status_allocatable{resource="memory"})
+            ) > 0.90
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Node memory requests > 90% of allocatable"
+            description: "Requested memory is {{ $value | humanizePercentage }} of allocatable — deploy surge may FailedScheduling or hang the shared node. Rightsize staging via infra/k8s/capacity/staging-server.yaml (single-node only)."
+
+        - alert: NodeMemoryAvailableLow
+          expr: |
+            node_memory_MemAvailable_bytes < 6 * 1024 * 1024 * 1024
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node MemAvailable < 6Gi on {{ $labels.instance }}"
+            description: "MemAvailable is {{ $value | humanize1024 }} — near kubelet soft-eviction territory on the shared node. Cancel non-essential CI; do not bump concurrent/quota hard."
+
+        # Single-node cluster: any node pressure condition = whole-platform impact
+        # (eviction storms, scheduling failures, disk-full → etcd/all pods die).
+        - alert: NodeConditionPressure
+          expr: |
+            kube_node_status_condition{condition=~"MemoryPressure|DiskPressure|PIDPressure", status="true"} == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node {{ $labels.node }} under {{ $labels.condition }}"
+            description: "Node {{ $labels.node }} reports {{ $labels.condition }}=true for 5m — eviction / scheduling failure risk on this single-node cluster."
+
+        # PSI (Linux kernel Pressure Stall Information, node_exporter-scraped, already
+        # present — see node_pressure_cpu_waiting_seconds_total) measures time tasks
+        # spent STALLED waiting for CPU, not raw utilization — it rises before plain
+        # "%busy" gives a clear signal, and stays near 0 under healthy contention-free
+        # load even at high %busy. 2026-08-05 postmortem (chepb-embedding
+        # EMBEDDING_GATE_CAPACITY 1→2 without a matching cgroup CPU limit): node CPU
+        # 39%→80% and PSI-visible stall climbed for ~3 minutes with NO alert firing,
+        # ending in a full SSH/ping-unresponsive freeze requiring a forced reboot. This
+        # pair is the early-warning half of that incident's fix — see
+        # patch-embedding-runtime-config.yaml (staging overlay) for the admission-control
+        # (adaptive concurrency) half, tracked separately, not rushed same-day.
+        # Thresholds are an initial guess (not load-tested), same caveat as this repo's
+        # other %-based alerts — revisit against real `rate()` values once this has run
+        # for a while.
+        #
+        # 2026-10-08 false positive (Critical fired 19:04, resolved 19:34, staging):
+        # node PSI is polluted by CFS bandwidth throttling — the kernel counts a task
+        # that is throttled by its cgroup cpu.max as "runnable, waiting for CPU", so one
+        # busy container sitting at its limit (langfuse-clickhouse at limit 2, the
+        # keycloak-config-cli Job at 200m) drives node PSI to 0.3–0.7 while the node
+        # itself is ~10% busy (≈3 of 28 cores, load1 ≈ 3, no steal/iowait). Over 27h
+        # on staging PSI correlated 0.89 with total container throttling, and every
+        # PSI > 0.30 episode there was a throttled container, none a saturated node;
+        # prod showed the same 0.30-crossings and the busy gate below removes them all.
+        # The 2026-08-05 pattern is the opposite: node CPU 39%→80% with unthrottled
+        # contention. So PSI only counts when the node is also really busy; the 25%
+        # floor sits between the false positives (peak ≈13% busy) and the incident
+        # (starts at 39%). Per-container throttling is the job of the upstream
+        # CPUThrottlingHigh alert, not this node-level freeze alarm.
+        - alert: NodeCPUPressureHigh
+          expr: |
+            rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.10
+            and on(instance)
+            (1 - avg by(instance)(rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 0.25
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Node {{ $labels.instance }} CPU pressure (PSI) > 10%"
+            description: "Tasks on {{ $labels.instance }} spent {{ $value | humanizePercentage }} of the last 5m stalled waiting for CPU (not just busy — genuinely queued) — early sign of oversubscription before it cascades. Check for a recent deploy/config change raising concurrency without a matching resources.limits.cpu."
+
+        - alert: NodeCPUPressureCritical
+          expr: |
+            rate(node_pressure_cpu_waiting_seconds_total[2m]) > 0.30
+            and on(instance)
+            (1 - avg by(instance)(rate(node_cpu_seconds_total{mode="idle"}[2m]))) > 0.25
+          for: 3m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node {{ $labels.instance }} CPU pressure (PSI) > 30% — freeze risk"
+            description: "Tasks on {{ $labels.instance }} spent {{ $value | humanizePercentage }} of the last 2m stalled waiting for CPU — this is the pattern observed ~3 minutes before the 2026-08-05 forced-reboot incident. Identify and roll back whatever raised CPU demand (check recently-restarted pods / recent deploys) before the node becomes fully unresponsive."
+
+    # ── k3s control-plane certificates (2026-09-15) ────────────────────────────
+    # Before this there was no expiry alerting for the k3s-generated certs
+    # (kube-apiserver serving cert, etcd, controller/scheduler, kubelet client…):
+    # the upstream KubeClientCertificateExpiration only sees client certs presented
+    # to the apiserver, and Kubelet*CertificateExpiration reads
+    # kubelet_certificate_manager_* which k3s' kubelet does not export (series
+    # absent on both clusters).
+    #
+    # k3s itself exports k3s_certificate_expiration_seconds{subject,usages}
+    # (seconds REMAINING, not a timestamp) on the apiserver and kubelet endpoints;
+    # the same set appears on both jobs, so only job="apiserver" is used.
+    #
+    # k3s behaviour (docs.k3s.io/cli/certificate): leaf client/server certs are
+    # valid 365d; on k3s START, any cert expired or within 120 days of expiry is
+    # renewed, and a CertificateExpirationWarning Event is emitted in that window.
+    # There is no renewal without a restart. CA certs (usages="CertSign", 10y) are
+    # never auto-renewed — they need `k3s certificate rotate-ca`.
+    - name: cluster.k3s-certificates
+      rules:
+        # Inside k3s' own 120d renewal window: the next k3s restart (e.g. a
+        # system-upgrade-controller upgrade) renews it. Informational.
+        - alert: K3sCertificateInRenewalWindow
+          expr: |
+            min by (instance, subject, usages) (k3s_certificate_expiration_seconds{job="apiserver", usages!="CertSign"}) < 120 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "k3s certificate {{ $labels.subject }} on {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
+            description: "k3s certificate {{ $labels.subject }} ({{ $labels.usages }}) on {{ $labels.instance }} is inside k3s' 120-day renewal window. It is renewed the next time k3s starts; no action needed if a restart/upgrade is planned before it becomes critical at 30 days."
+            runbook: "On the node: `k3s certificate check --output table`. A planned k3s restart (or upgrade) renews it."
+
+        # 90 days inside the renewal window and still not renewed: k3s has not been
+        # restarted since, or renewal on start failed. Needs a human (restarting k3s
+        # on a shared host is an ask-first action).
+        - alert: K3sCertificateRenewalOverdue
+          expr: |
+            min by (instance, subject, usages) (k3s_certificate_expiration_seconds{job="apiserver", usages!="CertSign"}) < 30 * 86400
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: "k3s certificate {{ $labels.subject }} on {{ $labels.instance }} expires in {{ $value | humanizeDuration }} and was not renewed"
+            description: "k3s certificate {{ $labels.subject }} ({{ $labels.usages }}) on {{ $labels.instance }} expires in {{ $value | humanizeDuration }}. k3s only renews on start (within 120 days), so either k3s has not restarted in the last 90 days or renewal on start failed. At expiry the apiserver/etcd/kubelet handshakes fail — whole-cluster outage."
+            runbook: "Schedule a k3s restart in a maintenance window (confirm with the owner first; the host is shared), then verify with `k3s certificate check --output table`. If still not renewed: `k3s certificate rotate` (stop k3s first) per docs.k3s.io/cli/certificate."
+
+        # CAs are not auto-renewed and rotating them is a planned operation
+        # (`k3s certificate rotate-ca`), so both thresholds are far earlier.
+        - alert: K3sCACertificateExpiring
+          expr: |
+            min by (instance, subject, usages) (k3s_certificate_expiration_seconds{job="apiserver", usages="CertSign"}) < 365 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "k3s CA {{ $labels.subject }} on {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
+            description: "k3s CA {{ $labels.subject }} on {{ $labels.instance }} expires in {{ $value | humanizeDuration }}. k3s never renews CAs automatically; plan a CA rotation."
+            runbook: "docs.k3s.io/cli/certificate → Rotating Custom CA Certificates / `k3s certificate rotate-ca`."
+
+        - alert: K3sCACertificateExpiryCritical
+          expr: |
+            min by (instance, subject, usages) (k3s_certificate_expiration_seconds{job="apiserver", usages="CertSign"}) < 180 * 86400
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: "k3s CA {{ $labels.subject }} on {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
+            description: "k3s CA {{ $labels.subject }} on {{ $labels.instance }} expires in {{ $value | humanizeDuration }} and has not been rotated. When it expires every certificate it signed becomes invalid — whole-cluster outage."
+            runbook: "docs.k3s.io/cli/certificate → `k3s certificate rotate-ca`. Schedule now; rotation requires restarting k3s and re-distributing the CA to clients (kubeconfigs, agents)."
+
+    # ── 容器記憶體逼近 limit ──────────────────────────────────────────────────
+    # 動態偵測，不靠預測：limit 是手填的邊界（後端 3Gi、gateway nginx 1Gi…），實際用量會隨功能、流量、
+    # 上傳檔案大小漂移。比值直接讀 cAdvisor 的實際用量與 kube-state-metrics 的實際 limit，所以 limit 改了
+    # 這裡不用跟著改；新增的工作負載只要有 memory limit 就自動涵蓋。
+    # 用 RSS（不可回收）而非 working set：working set 含可回收的 page cache，資料庫與搜尋引擎常態很高
+    # 卻不會被殺；OOM killer 看的是回收不掉的那一份。14 天回測（2026-10-09）：兩區只有 staging 的 gateway
+    # nginx 超過 90%（95%，離被殺差 12 MiB），沒有其他容器誤報。
+    - name: cluster.container-memory
+      rules:
+        - alert: ContainerMemoryNearLimit
+          expr: |
+            max by (namespace, pod, container) (container_memory_rss{namespace=~"chepb|chepb-staging|nginx-gateway", container!="", container!="POD"})
+              / on (namespace, pod, container)
+            max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory", namespace=~"chepb|chepb-staging|nginx-gateway"})
+              > 0.85
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) 記憶體用到 limit 的 {{ $value | humanizePercentage }}"
+            description: "RSS 持續 15 分鐘超過 memory limit 的 85%。再多一點就會被 OOM 殺掉；先看是否為上傳大檔或流量尖峰造成，必要時調高 limit。"
+
+        - alert: ContainerMemoryAtLimit
+          expr: |
+            max by (namespace, pod, container) (container_memory_rss{namespace=~"chepb|chepb-staging|nginx-gateway", container!="", container!="POD"})
+              / on (namespace, pod, container)
+            max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory", namespace=~"chepb|chepb-staging|nginx-gateway"})
+              > 0.95
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) 記憶體已達 limit 的 {{ $value | humanizePercentage }}"
+            description: "RSS 超過 memory limit 的 95% 已 5 分鐘，隨時會被 OOM 殺掉（gateway nginx 被殺＝整個 ingress 中斷）。"
+
+        # 通用的 OOM 事件：RAGFlow worker 與 embedding 各有自己的告警（見 chepb-alerts.yaml、apps overlays），
+        # 這裡排除它們避免同一件事寄兩封信；後端、gateway、keycloak、資料庫等其餘容器原本沒有任何 OOM 告警。
+        - alert: ContainerOOMKilled
+          expr: |
+            increase(container_oom_events_total{namespace=~"chepb|chepb-staging|nginx-gateway", pod!~"chepb-ragflow-worker.*|chepb-embedding.*"}[10m]) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) 被 OOM 殺掉"
+            description: "最近 10 分鐘內該容器發生 OOM 事件。查 `kubectl describe pod` 的 Last State 與當時的上傳／流量，並評估調高 memory limit。"
+
+        # Evicted 的 pod 會留在 Failed 狀態很久（k8s 預設不太回收），所以只對「最近 1 小時內才變成 Evicted」的告警，
+        # 不然同一個舊事件會一直響。驅逐是 kubelet 在節點磁碟或記憶體壓力下做的決定，進行中的上傳會一起失敗。
+        - alert: PodEvicted
+          expr: |
+            kube_pod_status_reason{reason="Evicted", namespace=~"chepb|chepb-staging|nginx-gateway"} == 1
+              unless
+            kube_pod_status_reason{reason="Evicted", namespace=~"chepb|chepb-staging|nginx-gateway"} offset 1h == 1
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} 被 kubelet 驅逐"
+            description: "節點資源壓力（磁碟或記憶體）或 emptyDir 超過 sizeLimit。看 `kubectl describe pod` 的 Message 欄，進行中的上傳會一起失敗。"

@@ -1,0 +1,119 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chepb-keycloak
+spec:
+  template:
+    metadata:
+      labels:
+        environment: staging
+    spec:
+      initContainers:
+      - name: wait-for-postgres
+        image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi
+        command:
+          - sh
+          - -c
+          - |
+            until nc -z chepb-postgres-rw.chepb-staging.svc.cluster.local 5432; do
+              echo "Waiting for chepb-postgres-rw..."; sleep 5;
+            done
+            echo "chepb-postgres-rw is ready"
+      containers:
+      - name: keycloak
+        ports:
+          - $patch: replace
+          - containerPort: 8080
+            protocol: TCP
+          - containerPort: 9000
+            protocol: TCP
+        env:
+          - $patch: replace
+          - name: KC_DB
+            value: postgres
+          - name: KC_DB_URL
+            value: jdbc:postgresql://chepb-postgres-rw.chepb-staging.svc.cluster.local:5432/keycloak
+          - name: KC_DB_USERNAME
+            value: keycloak
+          - name: KC_DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: cnpg-staging-keycloak-secret
+                key: password
+          # Postgres keycloak role 的 rolconnlimit 是 10（見 pg_roles）；Keycloak
+          # 自己的 db-pool-max-size 官方預設 100，遠超這個上限，登入尖峰時 Agroal
+          # 會嘗試撐大連線池被 Postgres 拒絕（2026-07-16 稽核）。留 2 條給 admin/psql。
+          - name: KC_DB_POOL_MAX_SIZE
+            value: "8"
+          - name: KC_HTTP_PORT
+            value: "8080"
+          - name: KC_BOOTSTRAP_ADMIN_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: staging-keycloak-secret
+                key: KC_BOOTSTRAP_ADMIN_USERNAME
+          - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: staging-keycloak-secret
+                key: KC_BOOTSTRAP_ADMIN_PASSWORD
+          - name: KC_HEALTH_ENABLED
+            value: "true"
+          # KC_HOSTNAME: configMapKeyRef（單一真相 chepb-cluster-config.external-url）。
+          # 注意：此 env list 用 `- $patch: replace` 完整替換 base 的 env，故 base 的
+          # KC_HOSTNAME_STRICT/KC_PROXY_HEADERS/TZ + 事件 webhook + token leeway 皆
+          # 不會繼承，必須在此逐一顯式宣告（與 base statefulset.yaml 一致）。
+          - name: KC_HOSTNAME
+            valueFrom:
+              configMapKeyRef:
+                name: chepb-cluster-config
+                key: external-url
+          # hostname:v2 provider（KC 25+ 預設）。KC_HOSTNAME_STRICT=true 才會真正
+          # enforce 用上面固定的 KC_HOSTNAME 當 issuer，不會依請求 Host 動態飄動；
+          # 之前 false 在 prod 曾造成瀏覽器（走外部網域）登入 vs backend（走內部
+          # chepb-keycloak:8180）refresh 兩條路徑各自拿到不同 issuer，backend
+          # refresh_token 被 KC 判定 issuer mismatch 拒絕（2026-08-12 診斷）。staging
+          # 一直是固定 KC_HOSTNAME，理論上未受影響，這裡補 strict=true 是補齊官方
+          # prod 建議值、跟 prod 修法一致，非重現 bug 後修復。
+          - name: KC_HOSTNAME_STRICT
+            value: "true"
+          # backend 對 KC 的 refresh/token exchange 呼叫繼續走叢集內部
+          # chepb-keycloak:8080（oidc.py 刻意不繞外部 ingress），此選項讓這類
+          # backchannel 請求動態解析內部 URL，同時 issuer 仍鎖定上面固定的
+          # KC_HOSTNAME，兩者不衝突（Keycloak hostname:v2 官方選項，非自製繞路）。
+          - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
+            value: "true"
+          # admin console 對外一律 404（見 gateway/httproute-keycloak.yaml），僅供
+          # kubectl port-forward svc/chepb-keycloak 8280:8080 存取（見 handbook
+          # README）。KC_HOSTNAME_STRICT=true 後這個獨立路徑需要自己的固定
+          # hostname，否則會被導去跟前端一樣的固定 KC_HOSTNAME，port-forward 進來
+          # 的 localhost 存取會撞 CORS/CSP。
+          - name: KC_HOSTNAME_ADMIN
+            value: "http://localhost:8280"
+          - name: KC_PROXY_HEADERS
+            value: xforwarded
+          - name: TZ
+            value: Asia/Taipei
+          # token leeway（時鐘偏移容忍，秒）
+          - name: KC_TOKEN_ISSUER_VALIDATION_LEEWAY
+            value: "30"
+          - name: KC_TOKEN_EXP_LEEWAY
+            value: "30"
+          - name: KC_TOKEN_NOT_BEFORE_LEEWAY
+            value: "30"
+        resources:
+          limits:
+            cpu: "2"
+            memory: 2Gi

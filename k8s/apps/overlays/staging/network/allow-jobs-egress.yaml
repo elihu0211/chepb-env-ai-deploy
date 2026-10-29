@@ -1,0 +1,39 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-jobs-egress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      internet-egress: "true"
+  policyTypes:
+    - Egress
+  egress:
+    # External APIs (MOJ law.moj.gov.tw, MOENV Open Data) — RFC1918 + CGNAT carve-out
+    # prevents lateral movement to other k8s namespaces via plain IP.
+    # Internal service access is governed by per-capability egress NPs (allow-*-access-egress).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+    # DNS (kube-system only)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

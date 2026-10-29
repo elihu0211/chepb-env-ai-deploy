@@ -1,0 +1,23 @@
+# argocd Egress 白名單 2：k8s API server（Cilium kube-apiserver entity + ClusterIP CIDR）
+# toEntities: kube-apiserver 匹配 node IP（140.128.122.19:6443）。
+# kubeProxyReplacement: false 時 Cilium ipcache 將 ClusterIP 10.43.0.1 標記為 world
+# 而非 kube-apiserver entity；需額外加 toCIDR 覆蓋 pod 直連 ClusterIP 的路徑。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-egress-k8s-apiserver
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  endpointSelector: {}
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toCIDR:
+        - 10.43.0.1/32
+      toPorts:
+        - ports:
+          - port: "443"
+            protocol: TCP

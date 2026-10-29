@@ -1,0 +1,95 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: chepb-infrastructure
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - list:
+        elements:
+          - env: prod
+            namespace: chepb
+            path: infra/k8s/infrastructure/overlays/prod
+            server: https://kubernetes.default.svc
+          - env: staging
+            namespace: chepb-staging
+            path: infra/k8s/infrastructure/overlays/staging
+            server: https://kubernetes.default.svc
+  # RollingSync: 同 chepb-apps — 僅同叢集多 env 時排序；TWCC 無跨叢集 canary。
+  # 跨環境 gate = update-infra-prod manual（A05）。
+  strategy:
+    type: RollingSync
+    rollingSync:
+      steps:
+        - matchExpressions:
+            - key: env
+              operator: In
+              values: [staging]
+        - matchExpressions:
+            - key: env
+              operator: In
+              values: [prod]
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      name: "chepb-infrastructure-{{.env}}"
+      namespace: argocd
+      labels:
+        env: "{{.env}}"
+    spec:
+      project: chepb
+      source:
+        repoURL: https://gitlab.com/thuaisse-lab/chepb-1150011621.git
+        targetRevision: main
+        path: "{{.path}}"
+      destination:
+        server: "{{.server}}"
+        namespace: "{{.namespace}}"
+      revisionHistoryLimit: 10
+      ignoreDifferences:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+          jsonPointers:
+            - /metadata/annotations/argocd.argoproj.io~1tracking-id
+        - group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+          jsonPointers:
+            - /spec/preserveUnknownFields
+      syncPolicy:
+        # managedNamespaceMetadata：由 ArgoCD（而非 kustomize Namespace resource）管理
+        # namespace metadata，避免與 chepb-apps-* 的 CreateNamespace=true 產生
+        # SharedResourceWarning。PSA labels 透過此機制注入，無需獨立 Namespace yaml。
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: baseline
+            pod-security.kubernetes.io/enforce-version: v1.34
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: v1.34
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/audit-version: v1.34
+        automated:
+          selfHeal: true
+          prune: true
+        syncOptions:
+          - CreateNamespace=true
+          # ServerSideApply 是大 CRD（nginxproxies.gateway.nginx.org ~663KB）唯一可行的 apply
+          # 方式：client-side apply 會把整個物件塞進 last-applied-configuration annotation
+          # → 超過 262144 byte 上限 → SyncFailed。SSA 不寫該 annotation、預設 force-conflicts
+          # 取得 field ownership（涵蓋原本想用 Force 解決的 kubectl drift），故毋須 Force。
+          # ⚠ 勿加 Force=true：它是 conflict 時 delete/recreate 的 destructive client-side 選項，
+          #   會關閉 SSA（所有資源退回 client-side）→ 大 CRD 再次 SyncFailed（2026-06-04 事故）。
+          #   對齊 application-cert-manager.yaml（同樣大 CRD，SSA 無 Force，運作正常）。
+          - ServerSideApply=true
+          - ServerSideDiff=true
+          - PruneLast=true
+          - ApplyOutOfSyncOnly=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m

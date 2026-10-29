@@ -1,0 +1,76 @@
+# Prod patch for ragflow-web（webserver + datasync）：
+# - 注入 chepb namespace datastore host + prod secrets
+# - 資源限制：web 不跑 OCR，但扛 145MB multipart 上傳 + datasync；4Gi 上限；worker 另行設定
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-ragflow-web
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: wait-for-postgres
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z chepb-postgres-rw 5432; do
+                echo "waiting for postgres..."
+                sleep 3
+              done
+              echo "postgres ready"
+        - name: sync-ragflow-token
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: username
+        - name: ensure-db-preconditions
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: username
+      containers:
+        - name: ragflow
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          env:
+            - name: POSTGRES_HOST
+              value: chepb-postgres-rw
+            - name: REDIS_HOST
+              value: chepb-valkey
+            - name: MINIO_HOST
+              value: chepb-seaweedfs:8333
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: password
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-ragflow-secret
+                  key: username
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-infra-secret
+                  key: VALKEY_PASSWORD

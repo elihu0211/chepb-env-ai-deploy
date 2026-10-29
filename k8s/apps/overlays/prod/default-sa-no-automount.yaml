@@ -1,0 +1,12 @@
+# Disable default ServiceAccount token automount for the chepb namespace.
+# Every application workload already has an explicit serviceAccountName pointing
+# to a dedicated SA with automountServiceAccountToken: false. Setting this on
+# the default SA closes the gap: any pod that somehow ends up without an explicit
+# SA won't receive an API token it doesn't need.
+# CIS Benchmark 5.1.5 / NSA "Automatic mapping of service account".
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chepb
+automountServiceAccountToken: false

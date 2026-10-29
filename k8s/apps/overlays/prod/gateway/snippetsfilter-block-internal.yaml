@@ -1,0 +1,13 @@
+# 對稱 overlays/staging/gateway/snippetsfilter-block-internal.yaml：內部端點
+# （/api/v1/internal、KC master realm/admin console）經公網一律 404，
+# 不對外洩漏存在與否。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: block-internal-404
+  namespace: chepb
+spec:
+  snippets:
+    - context: http.server.location
+      value: |
+        return 404;

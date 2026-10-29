@@ -1,0 +1,51 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-ingress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-gateway
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - nginx-gateway
+                  - cluster-gateway-nginx
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Allow frontend pod health-check probes (same namespace)
+    - from:
+        - podSelector:
+            matchLabels:
+              app: chepb-frontend
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Allow WAF → backend（/api 走 cluster-gateway → chepb-waf → 這裡，見
+    # ../gateway/httproute-api.yaml；對稱 allow-waf-egress）
+    - from:
+        - podSelector:
+            matchLabels:
+              app: chepb-waf
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Allow Keycloak → backend webhook（phasetwo HttpSender /api/v1/internal/kc-event；對稱 allow-keycloak-egress）
+    - from:
+        - podSelector:
+            matchLabels:
+              app: chepb-keycloak
+      ports:
+        - protocol: TCP
+          port: 8000

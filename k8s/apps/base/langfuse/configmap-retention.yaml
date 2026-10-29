@@ -1,0 +1,13 @@
+# 保留天數單一設定來源：ClickHouse TTL apply Job、OPTIMIZE CronJob、S3 lifecycle Job
+# 皆讀這個值，改天數只需改這裡一處。見 openspec/changes/langfuse-clickhouse-retention/。
+#
+# TABLE_COLUMNS 同理：table:時間欄位 逗號分隔清單，job-clickhouse-ttl-apply.yaml
+# 與 cronjob-clickhouse-optimize-ttl.yaml 都解析這個值，避免兩邊各自硬編一份表
+# 清單、增刪表時漏改其中一邊（2026-07-16 曾因此漏了 blob_storage_file_log）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langfuse-retention-config
+data:
+  RETENTION_DAYS: "90"
+  TABLE_COLUMNS: "traces:timestamp,observations:start_time,scores:timestamp,blob_storage_file_log:created_at"

@@ -1,0 +1,31 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cnpg-egress
+  namespace: chepb
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: chepb-postgres
+  policyTypes:
+    - Egress
+  egress:
+    # kube-apiserver — handled by CiliumNetworkPolicy allow-cnpg-apiserver (allow-cnpg-apiserver-cilium.yaml)
+    # DNS
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+    # SeaweedFS S3 for WAL archiving and base backups
+    - ports:
+        - protocol: TCP
+          port: 8333
+      to:
+        - podSelector:
+            matchLabels:
+              app: chepb-seaweedfs

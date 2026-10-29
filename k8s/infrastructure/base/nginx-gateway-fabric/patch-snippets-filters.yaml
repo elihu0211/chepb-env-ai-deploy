@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-gateway
+  namespace: nginx-gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: nginx-gateway
+          args:
+            - controller
+            - --gateway-ctlr-name=gateway.nginx.org/nginx-gateway-controller
+            - --gatewayclass=nginx
+            - --config=nginx-gateway-config
+            - --service=nginx-gateway
+            - --agent-tls-secret=agent-tls
+            - --metrics-port=9113
+            - --health-port=8081
+            - --leader-election-lock-name=nginx-gateway-leader-election
+            - --snippets

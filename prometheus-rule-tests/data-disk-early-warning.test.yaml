@@ -1,0 +1,178 @@
+# Unit tests for the /data early-warning alerts (chepb-alerts.yaml → chepb.node).
+# Run: uv run --no-project --with pyyaml sh infra/prometheus-rule-tests/run.sh (CI: promtool-rules job)
+#
+# 2026-09-29 incident replay: /data (210241560576 B) went from 64.7GB free (30.8%) at 13:05 to
+# 42.1GB (20.0%) at 18:05 — about 75.3MB/min — and kubelet started evicting at 20%.
+# The pre-existing <15% / <6% rules could not fire before that; these can.
+rule_files:
+  - chepb-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # ── healthy: 45% free, flat → nothing fires ────────────────────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '210241560576x400'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '94608702259x400'
+    alert_rule_test:
+      - eval_time: 300m
+        alertname: NodeDataDiskBelowEarlyWarning
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: NodeDataDiskBelowEvictionMargin
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: NodeDataDiskEvictionProjectedWithin3d
+        exp_alerts: []
+
+  # ── 34% free, flat: warning only (35% line crossed, 30% line not) ──────────────
+  # 0.34 × 210241560576 = 71482130596. Also proves a flat series never trips the
+  # trend rules: predict_linear of a constant is the constant, still above 20%.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '210241560576x400'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '71482130596x400'
+    alert_rule_test:
+      # for: 30m not yet elapsed
+      - eval_time: 20m
+        alertname: NodeDataDiskBelowEarlyWarning
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: NodeDataDiskBelowEarlyWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data below 35% free"
+              description: "Node n1 的 /data（/dev/vdb） 只剩 34% 可用。kubelet 在剩 20% 時開始驅逐 pod（一路清到 25% 才停）、剩 15% 立即終止，離驅逐已不到 15 個百分點。這顆碟同時放 local-path PV 與 containerd 映像，先查各 PVC（SeaweedFS、Langfuse ClickHouse、Loki、Prometheus）誰在長。"
+      - eval_time: 45m
+        alertname: NodeDataDiskBelowEvictionMargin
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: NodeDataDiskEvictionProjectedWithin3d
+        exp_alerts: []
+
+  # ── 29% free, flat: critical (emails) ──────────────────────────────────────────
+  # 0.29 × 210241560576 = 60969052567.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '210241560576x400'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '60969052567x400'
+    alert_rule_test:
+      # for: 15m not yet elapsed
+      - eval_time: 10m
+        alertname: NodeDataDiskBelowEvictionMargin
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: NodeDataDiskBelowEvictionMargin
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data below 30% free — kubelet disk eviction is close"
+              description: "Node n1 的 /data（/dev/vdb） 只剩 29% 可用。kubelet 軟驅逐門檻是 imagefs 剩 20%（持續 2 分鐘）， 一旦觸發會驅逐 pod 並掛上 disk-pressure 污點；映像重新拉取（滾動部署、節點重啟後） 一次就可能吃掉 10GB。2026-09-29 18:06 正式區即是如此。現在就清空間，不要等到 20%。"
+
+  # ── 2026-09-29 replay: 64.7GB free falling 75.3MB/min for 5h ───────────────────
+  # The trend rules must fire well before the 20% line (42.1GB) is reached, and the
+  # 24h critical must already be firing 4h in (free = 46.6GB, still 22%).
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '210241560576x400'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '64700000000-75300000x300'
+    alert_rule_test:
+      # 30 minutes in: trend already bad, but the 1h `for` has not elapsed.
+      - eval_time: 30m
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data projected to hit the kubelet eviction threshold within 24h"
+              description: "Node n1 的 /data 依過去 6 小時趨勢，24 小時內可用空間會 跌破 20%（kubelet imagefs 軟驅逐門檻）。 找出是誰在寫：SeaweedFS（langfuse 事件桶）、Langfuse ClickHouse、containerd 映像。"
+      - eval_time: 150m
+        alertname: NodeDataDiskEvictionProjectedWithin3d
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data projected to hit the kubelet eviction threshold within 3 days"
+              description: "Node n1 的 /data 依過去 12 小時趨勢，3 天內可用空間會 跌破 20%（kubelet imagefs 軟驅逐門檻）。這是慢性成長訊號：某個元件沒有保留期或保留期過長。"
+      # 4h in: 46.6GB free = 22% → past the 30% critical line, but kubelet has not
+      # evicted yet (needs <20%). The early lines are what gave the 3h of notice.
+      - eval_time: 240m
+        alertname: NodeDataDiskBelowEvictionMargin
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data below 30% free — kubelet disk eviction is close"
+              description: "Node n1 的 /data（/dev/vdb） 只剩 22.18% 可用。kubelet 軟驅逐門檻是 imagefs 剩 20%（持續 2 分鐘）， 一旦觸發會驅逐 pod 並掛上 disk-pressure 污點；映像重新拉取（滾動部署、節點重啟後） 一次就可能吃掉 10GB。2026-09-29 18:06 正式區即是如此。現在就清空間，不要等到 20%。"
+
+  # ── slow drift: 1GB/day is not an alert ────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '210241560576x1000'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '100000000000-694444x1000'
+    alert_rule_test:
+      - eval_time: 900m
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts: []
+      - eval_time: 900m
+        alertname: NodeDataDiskEvictionProjectedWithin3d
+        exp_alerts: []
+
+  # ── other mountpoints are out of scope for the new rules ───────────────────────
+  # "/" at 20% free would trip the old <15%? no (20% > 15%) and must not trip the /data-only lines.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/",device="/dev/vda1",fstype="ext4",instance="n1"}'
+        values: '100602122240x400'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/",device="/dev/vda1",fstype="ext4",instance="n1"}'
+        values: '20000000000x400'
+    alert_rule_test:
+      - eval_time: 300m
+        alertname: NodeDataDiskBelowEarlyWarning
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: NodeDataDiskBelowEvictionMargin
+        exp_alerts: []

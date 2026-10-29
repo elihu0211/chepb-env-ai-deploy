@@ -1,0 +1,29 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-to-langfuse
+  namespace: chepb-staging
+  annotations:
+    # Allow chepb-backend OTLP traces to reach langfuse-web:3000 in langfuse namespace.
+    # HTTP/protobuf exporter uses port 3000 (/api/public/otel endpoint).
+spec:
+  # golden eval Job（components/golden-eval）的 env 從 chepb-backend 複製，同樣往 Langfuse
+  # 送 trace、寫 dataset／實驗；它的 app 標籤不同，列在同一條。
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [chepb-backend, chepb-run-golden-eval]
+  policyTypes:
+    - Egress
+  egress:
+    - ports:
+        - port: 3000
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: langfuse
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: web

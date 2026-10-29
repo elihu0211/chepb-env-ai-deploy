@@ -31,7 +31,7 @@ spec:
   # 設定的時間預算內優雅停止並 exit 0（非失敗，不觸發 backoffLimit 重試），未處理
   # 條文由 watermark 機制下次排程自動接續。activeDeadlineSeconds 因此從「唯一的
   # 執行時長保護、被觸發即代表整輪被外部硬砍」降級為單純的最終安全網（正常情況下
-  # 不該被碰到——四相各自的時間預算加總必須嚴格小於它，見下方 jobTemplate 的
+  # 不該被碰到——各相的時間預算加總必須嚴格小於它，見下方 jobTemplate 的
   # 預算配置與 2026-09-05 訂正）。這是刻意選擇不長期
   # 調大 activeDeadlineSeconds 本身：全量回填這種一次性尖峰工作量交由時間預算
   # 分批、跨數次排程自然收斂，而非靠拉長單次執行視窗硬吃。
@@ -79,9 +79,10 @@ spec:
       # （95% 區間 533–849，2026-08-26 對 staging n=400 實測），日常增量遠小於此；
       # formatter 或 prompt 改版會讓全部 4517 篇一次進 backlog，靠時間預算跨數次排程
       # 收斂，不拉長 activeDeadlineSeconds 硬吃。
-      # ── 四相時間預算配置（總和必須 < activeDeadlineSeconds）─────────────────
+      # ── 五相時間預算配置（總和必須 < activeDeadlineSeconds）─────────────────
       #   cites               7200s  (2h)
-      #   concept            14400s  (4h)
+      #   sanction            1800s  (30m)
+      #   concept            12600s  (3h30m)
       #   interpretation      3600s  (1h)
       #   penalty-span        2700s  (45m)
       #   ────────────────────────────
@@ -109,6 +110,10 @@ spec:
       #                        收斂設計要處理的情境；日常增量 backlog 遠小於此數，由 5h
       #                        調為 4h30m 對增量無實質影響（全量回填多分攤約 0.2 個夜晚）。
       #                        2026-10-20 再讓 30m 給 interpretation（同理，只多分攤）。
+      #                        2026-10-29 再讓 30m 給 sanction（同理）。
+      #   sanction       30m   罰則抽取，候選只限有 CITES／BASED_ON／SANCTION_FOR 的條文
+      #                        （約數千條），排在 cites 之後吃當夜新抽的引用；prompt 改版的
+      #                        全量回填跨數夜收斂，期間未抽到的條文保留既有 SANCTION_FOR。
       #   interpretation 1h    無 LLM，但逐則重抓詳細頁。抽取器版本一變全部 4519 則重進
       #                        backlog：2026-10-18 staging 30m 只做完 3550 則（約 2 則/秒），
       #                        剩 969 則 interprets_status 留空到下一輪。1h 讓全量一夜收完。
@@ -166,7 +171,8 @@ spec:
                 return 0
               }
               phase python -m chepb.cli.run_cites_extraction --batch-size 10 --time-budget-seconds 7200
-              phase python -m chepb.cli.run_concept_extraction --batch-size 10 --time-budget-seconds 14400
+              phase python -m chepb.cli.run_sanction_extraction --batch-size 10 --time-budget-seconds 1800
+              phase python -m chepb.cli.run_concept_extraction --batch-size 10 --time-budget-seconds 12600
               phase python -m chepb.cli.run_interpretation_kg_extraction --batch-size 50 --concurrency 5 --time-budget-seconds 3600
               phase python -m chepb.cli.run_interpretation_penalty_span --batch-size 20 --concurrency 5 --time-budget-seconds 2700
               if [ "$failed" -eq 1 ]; then exit 1; fi

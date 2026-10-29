@@ -207,12 +207,6 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-sync-penalty-amount-tables
-  - path: patches/patch-compile-sanctions-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-compile-sanctions
   - path: patches/patch-legal-ontology-pipeline-cronjob.yaml
     target:
       group: batch

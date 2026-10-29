@@ -5,8 +5,6 @@ metadata:
 spec:
   suspend: false
   # base env 寫死 ENVIRONMENT=production（k8s env 優先於 envFrom）；staging 覆蓋回 staging。
-  # 內容覆蓋率地板只在 staging 開：CRON_TASK_ARGS_COMPILE_SANCTIONS 由 cron_runner 接在
-  # compile-sanctions 固定參數之後，不必為了一個旗標分岔群組定義。
   jobTemplate:
     spec:
       template:
@@ -16,5 +14,3 @@ spec:
               env:
                 - name: ENVIRONMENT
                   value: staging
-                - name: CRON_TASK_ARGS_COMPILE_SANCTIONS
-                  value: "--min-content-coverage 0.85"

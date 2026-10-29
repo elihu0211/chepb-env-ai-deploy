@@ -3,7 +3,7 @@ kind: CronJob
 metadata:
   name: chepb-kg-extraction
 spec:
-  # KG 抽取：cites → concept → interpretation → penalty-span 四相順序執行。
+  # KG 抽取：cites → sanction → delegated-duty → concept → interpretation → penalty-span 各相順序執行。
   # 各相各自有水位（cites_synced / concept_synced / kg_synced / penalty_span_watermark），
   # idempotent，可隨時中斷恢復。
   # circuit-open（provider 故障）→ exit 75（EXIT_UPSTREAM_UNAVAILABLE）→ 下方
@@ -79,10 +79,11 @@ spec:
       # （95% 區間 533–849，2026-08-26 對 staging n=400 實測），日常增量遠小於此；
       # formatter 或 prompt 改版會讓全部 4517 篇一次進 backlog，靠時間預算跨數次排程
       # 收斂，不拉長 activeDeadlineSeconds 硬吃。
-      # ── 五相時間預算配置（總和必須 < activeDeadlineSeconds）─────────────────
+      # ── 六相時間預算配置（總和必須 < activeDeadlineSeconds）─────────────────
       #   cites               7200s  (2h)
       #   sanction            1800s  (30m)
-      #   concept            12600s  (3h30m)
+      #   delegated-duty      1800s  (30m)
+      #   concept            10800s  (3h)
       #   interpretation      3600s  (1h)
       #   penalty-span        2700s  (45m)
       #   ────────────────────────────
@@ -111,9 +112,14 @@ spec:
       #                        調為 4h30m 對增量無實質影響（全量回填多分攤約 0.2 個夜晚）。
       #                        2026-10-20 再讓 30m 給 interpretation（同理，只多分攤）。
       #                        2026-10-29 再讓 30m 給 sanction（同理）。
+      #                        2026-10-29 再讓 30m 給 delegated-duty（同理）。
       #   sanction       30m   罰則抽取，候選只限有 CITES／BASED_ON／SANCTION_FOR 的條文
       #                        （約數千條），排在 cites 之後吃當夜新抽的引用；prompt 改版的
       #                        全量回填跨數夜收斂，期間未抽到的條文保留既有 SANCTION_FOR。
+      #   delegated-duty 30m   子法條文落入哪些母法罰則，候選只限經授權邊連到有罰則母法條文的子法
+      #                        條文（約數千條），排在 sanction 之後；讀的是已投影的 SANCTION_FOR 邊，
+      #                        候選罰則或正文變了才重判。全量回填跨數夜收斂，未判到的條文這期間
+      #                        不繼承母法罰則（規範單元編譯器 fail-closed）。
       #   interpretation 1h    無 LLM，但逐則重抓詳細頁。抽取器版本一變全部 4519 則重進
       #                        backlog：2026-10-18 staging 30m 只做完 3550 則（約 2 則/秒），
       #                        剩 969 則 interprets_status 留空到下一輪。1h 讓全量一夜收完。
@@ -172,7 +178,8 @@ spec:
               }
               phase python -m chepb.cli.run_cites_extraction --batch-size 10 --time-budget-seconds 7200
               phase python -m chepb.cli.run_sanction_extraction --batch-size 10 --time-budget-seconds 1800
-              phase python -m chepb.cli.run_concept_extraction --batch-size 10 --time-budget-seconds 12600
+              phase python -m chepb.cli.run_delegated_duty_extraction --batch-size 10 --time-budget-seconds 1800
+              phase python -m chepb.cli.run_concept_extraction --batch-size 10 --time-budget-seconds 10800
               phase python -m chepb.cli.run_interpretation_kg_extraction --batch-size 50 --concurrency 5 --time-budget-seconds 3600
               phase python -m chepb.cli.run_interpretation_penalty_span --batch-size 20 --concurrency 5 --time-budget-seconds 2700
               if [ "$failed" -eq 1 ]; then exit 1; fi

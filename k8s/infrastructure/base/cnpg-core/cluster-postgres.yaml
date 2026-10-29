@@ -110,6 +110,12 @@ spec:
       log_truncate_on_rotation: "false"
       logging_collector: "on"
       maintenance_work_mem: 256MB
+      # 2026-10-29：未設＝PostgreSQL 預設 1GB。kb schema 的批次載入／回填與 HNSW 重建會在短時間寫出數 GB WAL，
+      # 1GB 會讓 checkpoint 由 WAL 量觸發、一直提早做（full_page_writes 下又放大 WAL）。4GB 讓 checkpoint 回到
+      # checkpoint_timeout（5min）主導；checkpoint_completion_target 維持 0.9。sighup 參數，reload 生效不重啟。
+      # 磁碟：pg_wal 最壞約 max_wal_size＋wal_keep_size（512MB），兩區 PVC（staging 15Gi、正式區 20Gi）放得下。
+      # https://www.postgresql.org/docs/18/wal-configuration.html
+      max_wal_size: 4GB
       # 320 = app role connectionLimit(220，見下方 managed.roles 註解) + keycloak(10)
       # + ragflow(50) + litellm(20) = 300，留 20 給 CNPG 自身監控連線與人工 psql 操作
       # （2026-07-15 連接池稽核；原 200 未涵蓋 app role 實際 worst-case，見同區塊註解）。

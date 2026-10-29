@@ -85,6 +85,7 @@ resources:
   - cronjob-reconcile-concept-skos.yaml
   - cronjob-ingest-statute-versions.yaml
   - cronjob-housekeeping-daily.yaml
+  - cronjob-housekeeping-frequent.yaml
   - deployment-ingest-controller.yaml
   - service-ingest-controller.yaml
   - servicemonitor-ingest-controller.yaml

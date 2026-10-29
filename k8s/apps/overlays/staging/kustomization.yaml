@@ -330,6 +330,13 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-housekeeping-daily
+  - path: patches/patch-housekeeping-frequent-cronjob.yaml
+
+    target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: chepb-housekeeping-frequent
   # PriorityClass injection — every staging workload gets chepb-staging so it
   # yields to prod under node memory pressure. The class is defined+owned by the
   # prod overlay (cluster-scoped, single owner); here we only reference it by name.

@@ -1,0 +1,78 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-housekeeping-frequent
+spec:
+  # 每 10 分鐘回收過期的短命狀態（公民端對話 checkpoint、限流計數、評測名額租約），見
+  # chepb.cli.cleanup_ephemeral_state。讀取端本來就不採用過期的資料，這裡只回收空間。
+  schedule: "*/10 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      # 每 10 分鐘一次，歷史上限留預設會讓已完成的 Job 與 Pod 堆好幾天；改由 TTL 控制保留時間。
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/序列執行）。
+          # 明確 opt-out check-postgres-pooler-bypass.py。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
+          labels:
+            app: chepb-housekeeping-frequent
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: housekeeping
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.cron_runner", "--group=housekeeping-frequent"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            envFrom:
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: uri
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            resources:
+              requests:
+                cpu: "50m"
+                memory: "192Mi"
+              limits:
+                memory: "384Mi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir: {}

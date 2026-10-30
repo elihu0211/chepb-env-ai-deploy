@@ -7,7 +7,7 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   # chepb 應用層：chepb-apps-*／chepb-infrastructure-*（appset 生成）、
-  # chepb-network-staging、langfuse-helm／langfuse-prod-helm、etcd-backup。
+  # langfuse-helm／langfuse-prod-helm。
   #
   # 2026-08-31 拆分：原本這個 AppProject 涵蓋全部 15+ 個互不相干的平台元件
   # Application（argocd 自身／CNI／可觀測性／各種 controller），單一巨型
@@ -34,23 +34,11 @@ spec:
       namespace: chepb-staging
     - server: https://kubernetes.default.svc
       namespace: nginx-gateway
-    # chepb-network-staging 的 sealed-secrets-cert-expose.yaml：對外曝露
-    # sealed-secrets controller UI 的 Certificate/HTTPRoute/ReferenceGrant/
-    # NetworkPolicy，這幾個資源直接建在 sealed-secrets 命名空間（controller 本身
-    # 由 chepb-platform-controllers project 的 sealed-secrets Application 管理，
-    # 這裡只是同一個 namespace 底下的網路曝露層資源，兩個 project 互不重疊擁有權）。
-    - server: https://kubernetes.default.svc
-      namespace: sealed-secrets
-    - server: https://kubernetes.default.svc
-      namespace: etcd-backup
     # Langfuse self-hosted LLM observability (staging + prod).
     - server: https://kubernetes.default.svc
       namespace: langfuse
     - server: https://kubernetes.default.svc
       namespace: langfuse-prod
-    # system-upgrade-controller: k3s automated rolling upgrades (chepb-infrastructure-prod)
-    - server: https://kubernetes.default.svc
-      namespace: system-upgrade
     # chepb-apps 自帶的應用層告警規則（apps/overlays/staging/observability/
     # prometheus-rules.yaml 的 chepb-staging-alerts），跟 kube-prometheus-stack 一樣
     # 建在 monitoring namespace 讓 operator 撿到，但這份規則本身是應用團隊維護、隨
@@ -61,31 +49,14 @@ spec:
     # chepb-infrastructure-{staging,prod} 的 base/storage-classes
     - group: storage.k8s.io
       kind: StorageClass
-    # nginx-gateway-fabric（chepb-infrastructure-prod／chepb-network-staging）＋
-    # system-upgrade-controller 各自的 ClusterRole/ClusterRoleBinding
-    - group: rbac.authorization.k8s.io
-      kind: ClusterRole
-    - group: rbac.authorization.k8s.io
-      kind: ClusterRoleBinding
     # base/namespace（chepb namespace）、apps overlay（chepb-staging namespace）、
-    # system-upgrade-controller（system-upgrade namespace）
+    # langfuse／langfuse-prod namespace
     - group: ''
       kind: Namespace
     # chepb-apps 自帶的 PriorityClass 物件（與 platform-priorityclasses 管理的
     # 平台層 PriorityClass 是不同物件，同一種 kind 分屬兩個 project 互不影響）
     - group: scheduling.k8s.io
       kind: PriorityClass
-    # nginx-gateway-fabric GatewayClass
-    - group: gateway.networking.k8s.io
-      kind: GatewayClass
-    # nginx-gateway-fabric CRDs（chepb-infrastructure-prod／chepb-network-staging）、
-    # system-upgrade-controller 的 plans.upgrade.cattle.io CRD
-    - group: apiextensions.k8s.io
-      kind: CustomResourceDefinition
-    # cert-manager ClusterIssuer (letsencrypt-prod / letsencrypt-staging)，由
-    # chepb-network-staging／chepb-infrastructure-prod 宣告
-    - group: cert-manager.io
-      kind: ClusterIssuer
   # namespaced 資源類型全開：信任邊界是上面的 sourceRepos／destinations，不是種類清單。
   # Argo CD 官方（declarative-setup 的 AppProject 範例）對自家受信任 repo 的作法就是
   # 全開 namespaced、只用 namespaceResourceBlacklist 擋特例。
@@ -95,7 +66,8 @@ spec:
   # RateLimitPolicy、2026-10-10 ScaledObject、2026-10-14 VPA（白名單隨 manifest 同一個
   # commit 移除、prod tag 尚帶舊 manifest）三次都是整批 sync 被
   # "is not permitted in project" 拒絕。cluster-scoped 白名單維持逐項列名（影響面
-  # 在叢集層，且 CRD／ClusterRole 這類本來就該審）。
+  # 在叢集層）；CRD／ClusterRole／GatewayClass／ClusterIssuer 等平台層種類歸
+  # cluster-deploy 的 chepb-platform-controllers 等 project，本 project 不放行。
   namespaceResourceWhitelist:
     - group: '*'
       kind: '*'

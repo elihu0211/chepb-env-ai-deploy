@@ -111,10 +111,12 @@ spec:
                 capabilities:
                   drop: [ALL]
               resources:
-                # 與 chepb-parse-worker 同一組：每份文件的 PDF 解析在用完即丟的子行程裡跑，峰值約 3GB；
-                # CPU 上限 ≥ 2（頁面 pool 在 1 核會死鎖），也是 quota-headroom 加總守門要的上限。
+                # 每份文件的 PDF 解析在用完即丟的子行程裡跑，峰值約 3GB；CPU 上限 ≥ 2（頁面 pool 在 1 核會死鎖），
+                # 也是 quota-headroom 加總守門要的上限。
+                # request 只要 1 核：批次配額（chepb-staging-batch-quota／chepb-batch-quota）是 2 核，被其他
+                # 批次 Pod 占去 20m 時，request 2 核會被配額擋下、Job 一直 FailedCreate；實際用量靠 limit 內的突發。
                 requests:
-                  cpu: "2"
+                  cpu: "1"
                   memory: "3Gi"
                 limits:
                   cpu: "3"

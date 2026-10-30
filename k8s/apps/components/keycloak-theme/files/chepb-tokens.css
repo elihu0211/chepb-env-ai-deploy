@@ -1,8 +1,9 @@
-/* 本檔由 scripts/ci/sync-keycloak-theme-tokens.py 產生，勿手改。
+/* 本檔由 infra/ci/scripts/sync-keycloak-theme-tokens.py 產生，勿手改。
  *
- * 內容 = chepb-login.css 實際用到的 design token（var(--x)）與其相依鏈，逐字取自主 app：
- * frontend/src/styles/tokens/{primitive,theme,typography}.css、frontend/src/styles/tailwind.css、
- * Tailwind 內建色板。登入頁因此與 app 同一組色、圓角、字級、動效，沒有第二份。
+ * 內容 = chepb-login.css 實際用到的 design token（var(--x)）與其相依鏈，逐字取自應用發布的 token 契約
+ * （來源是主 app 的 frontend/src/styles/tokens/{primitive,theme,typography}.css、
+ * frontend/src/styles/tailwind.css 與 Tailwind 內建色板）。登入頁因此與 app 同一組色、圓角、字級、動效，
+ * 沒有第二份。
  *
  * 要用新的 token：在 chepb-login.css 直接寫 var(--名稱)（名稱必須是主 app 已有的），
  * pre-commit 會重新產生本檔；主 app 的 token 改了也一樣。手改或漏產生，CI 的

@@ -17,7 +17,7 @@ Keycloak 自訂主題同步守門 — 驗證 .ftl 引用的 chepb-* class 與 ms
     如 invalidUserMessage），或在下方 CORE_KEYS 列明理由。沒人用的 key 是改版後留下的死字串：
     翻譯者與審查者仍要維護它，卻永遠不會被看見（2026-10 一次清出，含整組已不存在的 appSheet*）。
 
-色票、字級、動效等「不得手填」的守門在 sync-keycloak-theme-tokens.py。
+色票、字級、動效等「不得手填」的守門在 infra/ci/scripts/sync-keycloak-theme-tokens.py。
 
 用法：python3 infra/ci/scripts/check-keycloak-theme-sync.py [repo_root]
 """

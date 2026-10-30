@@ -2,7 +2,7 @@
 
    色、圓角、字級、字重、動效、觸控命中區、按下縮放一律是主 app 的 design token（var(--foreground)、
    var(--radius-md)、var(--text-sm)、var(--motion-fast)、var(--spacing-touch)、var(--press-scale)…），
-   不在這裡手填。值由 chepb-tokens.css 提供——那支是 scripts/ci/sync-keycloak-theme-tokens.py 依
+   不在這裡手填。值由 chepb-tokens.css 提供——那支是 infra/ci/scripts/sync-keycloak-theme-tokens.py 依
    「本檔用到哪些 token」從主 app 的 token 檔產生的（連 prefers-contrast／prefers-reduced-motion 的
    覆寫一起）；本檔寫了主 app 沒有的 token 名、或手填色碼／字級／時長／斷點／!important，CI 會擋下。
    確有理由的例外在同一行寫 `chepb-allow: <理由>`。 */

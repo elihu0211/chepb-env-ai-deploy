@@ -13,7 +13,7 @@ set -euo pipefail
 # 兩個 runner 仍由同一個 CI job（validate-kustomize）依序執行——拆 job 只會多一組
 # image pull 與 runner slot 的開銷。
 #
-# 腳本位置：純部署側的守門都在 infra/ci/scripts/；只有下面「跨界檢查」區的兩支（Keycloak Theme Tokens、Postgres Image Sync）仍在 scripts/ci/，
+# 腳本位置：純部署側的守門都在 infra/ci/scripts/；只有下面「跨界檢查」區的一支（Postgres Image Sync）仍在 scripts/ci/，
 # 它們同時讀 infra 與應用側，拆倉前要另行決定歸屬。
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -74,19 +74,18 @@ run_check "Containerd Prune Retention" python3 infra/ci/scripts/check-containerd
 # 這是「應用發布契約、部署側驗證」的方向；拆倉後用 CHEPB_APP_CONTRACT 指向 release artifact。
 run_check "App Deploy Contract Selftest" python3 infra/ci/scripts/check-app-deploy-contract.py --selftest
 run_check "App Deploy Contract" python3 infra/ci/scripts/check-app-deploy-contract.py
+# 登入主題的色／圓角／字級／動效取自應用發布的 token 契約（frontend/design-tokens.contract.json），不得手抄；
+# 只讀契約、不讀前端原始碼，不需要 node_modules。
+run_check "Keycloak Theme Tokens" python3 infra/ci/scripts/sync-keycloak-theme-tokens.py "$REPO_ROOT"
 
 # golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，
 # 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。
 run_check "Golden Eval Derives From Backend" python3 infra/ci/scripts/check-golden-eval-derives-from-backend.py
 
-# 4. 跨界檢查：同時讀 infra/ 與應用側（待解耦，只剩兩支）
-# 這兩支比對「部署清單」與「應用側的另一份來源」，拆倉後兩邊不在同一個 checkout：
-#   - Keycloak Theme Tokens：登入主題是前端資產，拆倉時整包（含 chepb-tokens.css）跟著前端走較自然。
+# 4. 跨界檢查：同時讀 infra/ 與應用側（待解耦，只剩一支）
+# 這支比對「部署清單」與「應用側的另一份來源」，拆倉後兩邊不在同一個 checkout：
 #   - Postgres Image Sync：CI 資料庫映像與正式區兩處各釘一份，由 Renovate 併成同一個 MR 升級；
 #     若改走契約，Renovate 的 MR 會因契約需重產而變紅，拆倉時應改成 CI 取部署倉的釘選。
-# 登入主題的色／圓角／字級／動效取自主 app 的 token 檔，不得手抄；gate 容器沒有 node_modules，
-# Tailwind 色板數值沿用 chepb-tokens.css 既有的（升 Tailwind 時由本機 hook 重產，見腳本檔頭）。
-run_check "Keycloak Theme Tokens" python3 scripts/ci/sync-keycloak-theme-tokens.py "$REPO_ROOT"
 # 正式區與 CI 兩處的 Postgres 映像必須是同一張。
 run_check "Postgres Image Sync" python3 scripts/ci/check-postgres-image-sync.py
 

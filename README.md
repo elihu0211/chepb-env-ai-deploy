@@ -8,7 +8,7 @@ Kubernetes 部署組態，以 GitOps 管理：宣告式設定存放於 git，由
 
 | 路徑 | 內容 |
 |------|------|
-| `k8s/apps/` | 應用工作負載（Backend、Frontend、Keycloak、RAGFlow、LiteLLM 等），Kustomize base／components／overlays |
+| `k8s/apps/` | 應用工作負載（Backend、Frontend、Keycloak、LiteLLM、Embedding、Parse Worker 等），Kustomize base／components／overlays |
 | `k8s/infrastructure/` | 平台元件：資料儲存、網路、Gateway、監控、儲存類別等 |
 | `k8s/argocd/` | Argo CD bootstrap、Application、ApplicationSet、AppProject |
 | `k8s/argocd-clusters/` | 各叢集專屬 overlay，決定該叢集要同步哪些環境 |

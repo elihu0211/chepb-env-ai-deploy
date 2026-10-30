@@ -14,9 +14,8 @@ configMapGenerator:
     behavior: merge
     literals:
       - KNOWLEDGE_BACKEND=postgres
-      # 2026-10-30：第三臂 BM25 通道在 FORCE RLS 下 GIN 用不到（arrayoverlap 非 leakproof），額外 P95 +6.6 秒，
-      # 暫時退回第二臂；延遲過關（≤150ms）後改回預設 0.3（eval-remove-ragflow preregistration-arm3）。
-      - KB_BM25_WEIGHT=0
+      # 2026-10-30：窄表 kb.chunk_bigrams 回填完成（103,364 列，統計已重建），權重改回預註冊的 0.3。
+      - KB_BM25_WEIGHT=0.3
   - name: chepb-cluster-config
     envs:
       - cluster-config.env

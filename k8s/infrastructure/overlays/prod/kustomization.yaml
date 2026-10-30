@@ -8,13 +8,12 @@ resources:
   - infra/
   - ../../base/system-upgrade-controller
 patches:
-  # 2026-10-29：跟著正式區 CNPG request 512Mi→2Gi（overlays/prod/infra/kustomization.yaml），requests.memory
-  # 33→35Gi＝check-prod-quota-headroom 的推導值（steady＋surge）。
+  # 2026-10-30：解析 worker 加入後，check-prod-quota-headroom 的推導值（steady＋surge）是 38Gi。
   - target:
       kind: ResourceQuota
       name: chepb-quota
     patch: |
       - op: replace
         path: /spec/hard/requests.memory
-        value: 35Gi
+        value: 38Gi
 

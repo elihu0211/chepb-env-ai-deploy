@@ -103,7 +103,7 @@ spec:
         - mountPath: /data
           name: valkey-data
       # redis_exporter：state／cache 各自的記憶體用量、淘汰率、up 狀態，供
-      # infrastructure/base/monitoring/rules/chepb-alerts.yaml 的 chepb.valkey 群組讀取。
+      # apps/base/alerts/chepb-alerts.yaml 的 chepb.valkey 群組讀取。
       - name: redis-exporter
         image: oliver006/redis_exporter:v1.79.0@sha256:67e175f144212fe5796b3134dae1f3db33782b57dc53f7c6f5d938f8f70d9754
         imagePullPolicy: IfNotPresent

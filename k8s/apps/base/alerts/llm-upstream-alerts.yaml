@@ -22,7 +22,6 @@ apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
   name: llm-upstream-alerts
-  namespace: monitoring
   labels:
     release: kube-prometheus-stack
 spec:

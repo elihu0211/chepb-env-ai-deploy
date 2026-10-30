@@ -65,7 +65,7 @@ spec:
             summary: "STAGING initContainer {{ $labels.container }} in pod {{ $labels.pod }} crash looping"
             description: "Staging pod {{ $labels.namespace }}/{{ $labels.pod }} initContainer {{ $labels.container }} 已進入 CrashLoopBackOff，主容器不會啟動。"
 
-        # 與 infrastructure/base/monitoring/rules/chepb-alerts.yaml 的 KubePodNotReady
+        # 與 apps/base/alerts/chepb-alerts.yaml 的 KubePodNotReady
         # 同一個缺陷、同一個修法（理由與實測數字見該檔註解）：只排除 phase="Succeeded"
         # 會讓已終止的一次性 Job Pod 永遠 firing，因為它停在 phase=Failed、ready=false，
         # 而 Pod 物件會跟著沒有 ttlSecondsAfterFinished 的失敗 Job 存活數天到數週。
@@ -120,7 +120,7 @@ spec:
             summary: "STAGING memory quota > 85%"
             description: "Staging namespace is using {{ $value | humanizePercentage }} of its memory quota."
 
-    # 對稱於 infrastructure/base/monitoring/rules/chepb-alerts.yaml 的 chepb.valkey
+    # 對稱於 apps/base/alerts/chepb-alerts.yaml 的 chepb.valkey
     # 群組（該檔背景見同檔開頭註解），severity 降為 warning：staging 不持久化、重啟
     # 即清空可接受，記憶體壓力比 prod 更早出現在 quota 而非 valkey 自己身上。
     - name: chepb-staging.valkey

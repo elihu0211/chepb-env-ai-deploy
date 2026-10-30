@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# chepb 應用告警：隨應用版本（prod 追 deploy/prod tag）一起發布，不在平台庫。
+# metadata.namespace 會被 overlay 的 namespace transformer 覆寫到 chepb／chepb-staging；
+# Prometheus CR 的 ruleNamespaceSelector 是 {}、ruleSelector 看 release 標籤，落在哪個 namespace 都收得到。
+resources:
+  - chepb-alerts.yaml
+  - llm-upstream-alerts.yaml
+  - golden-eval-alerts.yaml

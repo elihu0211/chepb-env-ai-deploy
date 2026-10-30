@@ -8,7 +8,8 @@ metadata:
     # 常駐 Control Plane：不可 suspend。取代「可關 Cron reconcile」作為唯一自癒路徑。
     ignore-check.kube-linter.io/no-read-only-root-fs: "Shares backend image; app writes runtime caches under /tmp"
 spec:
-  replicas: 1
+  # RAGFlow 入庫控制器。入庫已改解析 worker，副本歸零，不再連 chepb-ragflow。
+  replicas: 0
   # strategy 故意不在這裡宣告——交給 components/rollout-surge-first 決定（單一定義
   # 來源，同 chepb-backend/frontend 等既有慣例）。原本這裡是 Recreate，因為舊版沒有
   # leader election：雙 pod 並存會讓兩個實例各自誤判 admission budget 還有名額而重複

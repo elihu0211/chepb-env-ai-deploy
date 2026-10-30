@@ -23,11 +23,6 @@ configMapGenerator:
 resources:
   # 繼承 base 共同服務（backend / frontend / keycloak / embedding / litellm / kg-extraction）
   - ../../base
-  # RAGFlow：shared（configmaps / service / elasticsearch）+ 拆分的 web / worker Deployment
-  - ../../base/ragflow
-  - ../../base/ragflow-web
-  - ../../base/ragflow-worker
-  - ../../base/ragflow-datasync
   # 知識庫解析 worker。副本數在檔案開頭的 replicas；base 保持 0。
   - ../../base/parse-worker
   # Cluster-scoped PriorityClasses (chepb-prod / chepb-staging) — prod overlay 單一擁有者，刻意不放 base。
@@ -107,31 +102,6 @@ patches:
       version: v1
       kind: Deployment
       name: chepb-backend
-  # RAGFlow：base 寫死 staging host/secret，prod 注入 chepb namespace datastore + 按角色調整資源
-  - path: patches/ragflow-web-deployment.yaml
-    target:
-      group: apps
-      version: v1
-      kind: Deployment
-      name: chepb-ragflow-web
-  - path: patches/ragflow-worker-statefulset.yaml
-    target:
-      group: apps
-      version: v1
-      kind: StatefulSet
-      name: chepb-ragflow-worker
-  - path: patches/ragflow-datasync-deployment.yaml
-    target:
-      group: apps
-      version: v1
-      kind: Deployment
-      name: chepb-ragflow-datasync
-  - path: patches/ragflow-elasticsearch.yaml
-    target:
-      group: apps
-      version: v1
-      kind: StatefulSet
-      name: chepb-elasticsearch
   # Embedding：TWCC 8 核容量下壓回 replicas=1 + 釘死執行緒預算，見 patch 檔內註解 / handbook A05
   - path: patches/patch-embedding-deployment.yaml
     target:
@@ -191,13 +161,6 @@ patches:
       - op: add
         path: /spec/template/spec/priorityClassName
         value: chepb-prod
-  # RAGFlow OCR worker → bulk（低於 chepb-prod=100）；見 ragflow-worker-qos-priority。
-  # base 已改 StatefulSet（fix-ragflow-worker-statefulset-stable-identity），target kind 同步更新。
-  - target: {kind: StatefulSet, name: chepb-ragflow-worker}
-    patch: |
-      - op: replace
-        path: /spec/template/spec/priorityClassName
-        value: chepb-prod-bulk
 # 2026-08-03 曾整個移除對外網域 replacements 區塊——正式區網域當時還沒
 # 申請下來，跟測試區 envkm.thu.edu.tw 完全解耦。2026-08-12 網域確定是
 # ai.chepb.gov.tw（DNS 已生效），比照 staging（overlays/staging/

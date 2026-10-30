@@ -10,7 +10,7 @@
 # 因此：
 #   - 安全網同時看 C 槽與 docker 資料檔案系統，任一低於門檻就觸發。
 #   - runner 建立的 volume 用官方 clear-docker-cache（預設以 label
-#     com.gitlab.gitlab-runner.managed=true 限定範圍）回收；RAGFlow／registry
+#     com.gitlab.gitlab-runner.managed=true 限定範圍）回收；registry
 #     cache 的 volume 沒有這個 label，容器暫時停止時也不會被當成垃圾。
 #     不要改用 docker volume prune -a：那會刪掉所有「暫時沒人用」的具名 volume。
 set -eu

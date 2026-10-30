@@ -30,14 +30,14 @@ systemctl daemon-reload && systemctl enable --now ci-docker-prune.timer
 
 | 層 | 做法 | 為什麼 |
 |----|------|--------|
-| 來源 | Runner 兩段 `[runners.docker]` 設 `disable_cache = true`、不掛 `volumes = ["/cache"]` | 兩個 runner 都已用 S3 相容服務（SeaweedFS，2026-10-13 起取代 MinIO）共用 cache。本機 `/cache` 是每個 slot 各存一份的重複副本，12 個 slot × 約 12 GB 曾佔到 141 GB，且隨 lockfile 變動累積新 cache key，沒有上限。本機副本移除後它是唯一的 cache 存放處，其 `runner-cache` bucket 由 `runner-cache-init` 設 14 天 TTL（`weed shell` 的 `fs.configure` 可查），上限由它承擔。代價：每個 job 改為從 cache 服務下載，實測 restore 約多 13 秒（本機鏡像命中時顯示 `cache.zip is up to date` 而略過下載） |
+| 來源 | Runner 兩段 `[runners.docker]` 設 `disable_cache = true`、不掛 `volumes = ["/cache"]` | 兩個 runner 都用 S3 相容服務（SeaweedFS）共用 cache。本機 `/cache` 是每個 slot 各存一份的重複副本（12 個 slot × 約 12 GB 可佔到 141 GB），且隨 lockfile 變動累積新 cache key，沒有上限，所以不掛載。cache 服務是唯一的存放處，其 `runner-cache` bucket 由 `runner-cache-init` 設 14 天 TTL（`weed shell` 的 `fs.configure` 可查），上限由它承擔。代價：每個 job 從 cache 服務下載，實測 restore 約多 13 秒（本機鏡像命中時顯示 `cache.zip is up to date` 而略過下載） |
 | 週期回收 | `ci-docker-prune.sh`：`docker system prune`＋官方 `clear-docker-cache prune-volumes` | 官方腳本預設只動帶 `com.gitlab.gitlab-runner.managed=true` label 的物件 |
-| 積極清理 | `ci-docker-prune.sh`：C 槽**或** `/var/lib/docker` 剩餘 < 30 GB 時拿掉 24 小時保留窗口 | 原本只看 C 槽，WSL 滿了完全不觸發 |
+| 積極清理 | `ci-docker-prune.sh`：C 槽**或** `/var/lib/docker` 剩餘 < 30 GB 時拿掉 24 小時保留窗口 | 只看 C 槽的話，WSL 虛擬磁碟滿了不會觸發，所以兩者都看 |
 
-**不要**用 `docker volume prune -a` 或不帶 label 篩選的 volume 清理：RAGFlow、registry cache 的具名 volume 在容器暫時停止時（重開機、重啟）也是「沒人用」，會被一併刪掉。
+**不要**用 `docker volume prune -a` 或不帶 label 篩選的 volume 清理：registry cache 的具名 volume 在容器暫時停止時（重開機、重啟）也是「沒人用」，會被一併刪掉。
 
 ### 症狀與恢復
 
 磁碟滿的症狀不是單一錯誤：`No space left on device`（build、postgres service `DiskFull`）、`test-*` 連不上測試資料庫、`promtool` 之類短命 job 無輸出就以非零結束。先看 `df -h /var/lib/docker`，再用 `docker system df -v` 找最大的 volume。
 
-放大上限：`wsl --manage Ubuntu-24.04 --resize <size>`，需要先 `wsl --shutdown`，會讓 RAGFlow 與 CI 一起停，要排維護時段。
+放大上限：`wsl --manage Ubuntu-24.04 --resize <size>`，需要先 `wsl --shutdown`，會讓 registry cache 與 CI 一起停，要排維護時段。

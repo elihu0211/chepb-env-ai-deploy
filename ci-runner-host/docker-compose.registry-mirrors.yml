@@ -2,7 +2,7 @@
 # 與 GitLab Runner 的共用 job cache。
 #
 # 2026-08-22：多支 MR pipeline 各自獨立 build 時，會同時冷拉同一個第三方 base
-# image（如 infiniflow/ragflow），互相搶頻寬導致全部卡死零進度（見
+# image，互相搶頻寬導致全部卡死零進度（見
 # scripts/ci/build-image-buildctl.sh 同一天的事故根因說明）。這些 mirror
 # 讓並行請求共用同一次上游拉取，不會重複下載，這是 registry:2 官方文件明載的
 # 行為（"A single registry cache ensures that concurrent requests do not pull

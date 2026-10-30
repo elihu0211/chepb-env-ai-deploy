@@ -49,7 +49,7 @@ spec:
       source:
         repoURL: https://gitlab.com/thuaisse-lab/chepb-1150011621.git
         # 追 CI 發布的環境部署指標 tag，不追 main：deploy/<env> 指向「pipeline 來源 commit 的
-        # manifest＋同一條 pipeline 建出的映像 tag」，兩者原子上線（見 scripts/ci/publish-env-tag.sh）。
+        # manifest＋同一條 pipeline 建出的映像 tag」，兩者原子上線（見 infra/ci/release/publish-env-tag.sh）。
         # 追 main 會讓 MR 合併當下 manifest 先生效、映像晚到（2026-09-15 兩區 KeyError
         # CrashLoop），prod 的 manifest 改動也會繞過 update-infra-prod 閘門。
         # 指標是 tag 而不是分支：分支 push 會在推送者身上出現 GitLab 的「建立合併請求」橫幅，

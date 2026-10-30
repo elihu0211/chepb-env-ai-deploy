@@ -48,7 +48,7 @@ main 合併
   → Argo CD 偵測 tag 移動，同步對應環境
 ```
 
-應用層的 Argo CD Application 追蹤的是 `deploy/<env>` **tag**，而非 `main`。tag 指向的 commit 同時包含該次 pipeline 來源 commit 的 manifest 與同一條 pipeline 建出的映像 tag，由 `scripts/ci/publish-env-tag.sh` 移動，因此 manifest 與映像一定同步上線：
+應用層的 Argo CD Application 追蹤的是 `deploy/<env>` **tag**，而非 `main`。tag 指向的 commit 同時包含該次 pipeline 來源 commit 的 manifest 與同一條 pipeline 建出的映像 tag，由 `infra/ci/release/publish-env-tag.sh` 移動，因此 manifest 與映像一定同步上線：
 
 - 應用 overlay 的變更在 `main` 合併後不會立即生效，須等 pipeline 走到對應的 `update-infra-*` job。
 - 追溯某次部署的來源：查看 `deploy/<env>` tag 所指 commit 的 `Source-Commit`／`Pipeline-Id` trailer。

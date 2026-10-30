@@ -1,7 +1,7 @@
 # chepb namespace 的配額分三份。requests.memory／requests.cpu 是**推導產物，不要手改**：
-# 由 `python3 scripts/ci/check-prod-quota-headroom.py --write` 從 prod overlay 的 render 與
+# 由 `python3 infra/ci/scripts/check-prod-quota-headroom.py --write` 從 prod overlay 的 render 與
 # infra/k8s/capacity/twcc-prod.yaml 算出，lefthook 的 sync-prod-quota 在動到 infra 清單時
-# 重算並 stage。推導與「為什麼要分」見 scripts/ci/_capacity_manifest_lib.py 的 derive_quota。
+# 重算並 stage。推導與「為什麼要分」見 infra/ci/scripts/_capacity_manifest_lib.py 的 derive_quota。
 #
 #   chepb-quota        服務（非批次 class）：steady（所有長駐 pod 產生者取 HPA 上限，含 CNPG）
 #                      ＋ 最大滾動更新 surge。批次再多也吃不到這份——被配額擋下的 surge pod 會

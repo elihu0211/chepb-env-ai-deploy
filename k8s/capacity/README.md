@@ -24,9 +24,9 @@
 4. 執行門禁；ResourceQuota 的 `hard` 是推導產物，由門禁的 `--write` 寫回，不要手改：
 
    ```bash
-   python3 scripts/ci/check-prod-quota-headroom.py --write      # prod 叢集
-   python3 scripts/ci/check-staging-quota-headroom.py --write   # staging 叢集
-   python3 scripts/ci/check-prod-pvc-capacity.py                # PVC 宣告總量 vs 資料碟
+   python3 infra/ci/scripts/check-prod-quota-headroom.py --write      # prod 叢集
+   python3 infra/ci/scripts/check-staging-quota-headroom.py --write   # staging 叢集
+   python3 infra/ci/scripts/check-prod-pvc-capacity.py                # PVC 宣告總量 vs 資料碟
    ```
 
 5. 門禁綠燈後合入。

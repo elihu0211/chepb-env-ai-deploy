@@ -1,15 +1,18 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: chepb
+replicas:
+  - name: chepb-parse-worker
+    count: 1
 # chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）與
 # chepb-frontend-config 名稱帶內容 hash，理由見 ../../base/backend/kustomization.yaml 開頭。
 configMapGenerator:
-  # 2026-10-30：正式區檢索切到 Postgres `kb`（快照已載入 972 份、131,370 片）。入庫仍由 RAGFlow。
-  # 回退＝刪掉這段，回到 base 的 ragflow。
+  # 2026-10-30：正式區檢索是 Postgres，入庫改走解析 worker。回退＝刪掉 KNOWLEDGE_INGEST 這行（回到 base 的 ragflow），並把 replicas 的 chepb-parse-worker 改回 0。
   - name: chepb-knowledge-backend
     behavior: merge
     literals:
       - KNOWLEDGE_BACKEND=postgres
+      - KNOWLEDGE_INGEST=worker
       - KB_BM25_WEIGHT=0.3
   - name: chepb-cluster-config
     envs:
@@ -25,6 +28,8 @@ resources:
   - ../../base/ragflow-web
   - ../../base/ragflow-worker
   - ../../base/ragflow-datasync
+  # 知識庫解析 worker。副本數在檔案開頭的 replicas；base 保持 0。
+  - ../../base/parse-worker
   # Cluster-scoped PriorityClasses (chepb-prod / chepb-staging) — prod overlay 單一擁有者，刻意不放 base。
   - ../../base/priorityclasses
   - default-sa-no-automount.yaml
@@ -394,3 +399,6 @@ images:
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
     newTag: bm-9cd687bc3b8995bf
+  - name: parse-worker
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
+    newTag: pw-1f6b76cb8a4efd81

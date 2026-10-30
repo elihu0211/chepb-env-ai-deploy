@@ -86,7 +86,7 @@ spec:
       containers:
       - name: keycloak
         # Custom image: KC + keycloak-events baked in（版本見 Dockerfile） via kc.sh build.
-        # Source: infra/k8s/apps/base/keycloak/Dockerfile (build-kc CI job).
+        # Source: keycloak/Dockerfile (build-kc CI job).
         # Digest pin: update after each build-kc CI push (read from job log or
         # `kubectl get pod -n chepb -l app=chepb-keycloak -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'`).
         image: kc

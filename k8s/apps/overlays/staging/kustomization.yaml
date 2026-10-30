@@ -5,15 +5,18 @@ kind: Kustomization
 # Secrets: SealedSecret（bitnami-labs/sealed-secrets）管理，加密後 commit 進 Git。
 # ESO ExternalSecret → Vault 架構已移除（單叢集不需要 Vault + ESO）。
 namespace: chepb-staging
+replicas:
+  - name: chepb-parse-worker
+    count: 1
 # chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）與
 # chepb-frontend-config 名稱帶內容 hash，理由見 ../../base/backend/kustomization.yaml 開頭。
 configMapGenerator:
-  # 2026-10-29：staging 檢索切到 Postgres `kb`（rollout-remove-ragflow；入庫仍由 RAGFlow，過渡同步 CronJob
-  # sync-ragflow-to-kb 補上新文件）。回退＝刪掉這段，回到 base 的 ragflow。
+  # 2026-10-30：staging 檢索是 Postgres，入庫改走解析 worker。回退＝刪掉 KNOWLEDGE_INGEST 這行（回到 base 的 ragflow），並把 replicas 的 chepb-parse-worker 改回 0。
   - name: chepb-knowledge-backend
     behavior: merge
     literals:
       - KNOWLEDGE_BACKEND=postgres
+      - KNOWLEDGE_INGEST=worker
       # 2026-10-30：窄表 kb.chunk_bigrams 回填完成（103,364 列，統計已重建），權重改回預註冊的 0.3。
       - KB_BM25_WEIGHT=0.3
   - name: chepb-cluster-config
@@ -30,7 +33,7 @@ resources:
   - ../../base/ragflow-web
   - ../../base/ragflow-worker
   - ../../base/ragflow-datasync
-  # 知識庫解析 worker（W2）：副本數 0，映像建出、tag 改成真值後再開（見 base/parse-worker/deployment.yaml）
+  # 知識庫解析 worker（W2）。副本數在檔案開頭的 replicas 改成 1；base 保持 0，避免映像 tag 還沒寫進 overlay 時被排程。
   - ../../base/parse-worker
   # Cluster-scoped PriorityClasses：歷史上由 prod overlay 單一擁有（避免雙 App 同叢集
   # SharedResourceWarning）。staging-server 已無 chepb-apps-prod，staging 必須自己套用，否則
@@ -611,4 +614,4 @@ images:
     newTag: bm-9cd687bc3b8995bf
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-pending
+    newTag: pw-1f6b76cb8a4efd81

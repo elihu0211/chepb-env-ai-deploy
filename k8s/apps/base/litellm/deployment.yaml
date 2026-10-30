@@ -109,49 +109,51 @@ spec:
               cpu: 100m
               memory: 64Mi
         - name: run-prisma-migrate
-          # 2026-07-23 事故根因：main container 預設 DISABLE_SCHEMA_UPDATE=true（見下方
-          # env，non_root image 內建值）——litellm 啟動時只會偵測 prisma schema 跟 DB 的
-          # 落差、把需要的 ALTER TABLE 印進 log，不會自動套用。renovate 自動升版 litellm
-          # digest（main-stable）帶入新欄位後，DB 卡在缺欄位狀態近 2 天，期間背景 job
-          # 持續每 ~30s 噴 ERROR log（reset_budget_job / tool_registry_writer 等）。
+          # 官方 migration job 的做法（docs.litellm.ai/docs/proxy/prod「Run migrations from the Helm
+          # PreSync hook」）：跑 `litellm --skip_server_startup`，serving pod 設
+          # DISABLE_SCHEMA_UPDATE=true 不自己 migrate。這個容器名稱沿用 run-prisma-migrate
+          # （prod patch 與 security/trivy-ignore.rego 以名稱引用），內容已不是裸 prisma 指令。
           #
-          # 改用 prisma 官方 migration 機制（非單純偵測），同 backend 自己
-          # `plain-deployment-backend/deployment.yaml` 的 run-migrations 慣例：initContainer
-          # 每次 pod 啟動都執行，冪等——prisma migrate deploy 內建 pg_advisory_lock 防併發
-          # 競爭（實測驗證過：兩個 migrate 行程搶同一把鎖時，後到者等待而非踩壞），跟
-          # alembic upgrade heads「冪等，每次 pod 啟動跑都安全」是同一個理由。單一 replica
-          # 已是最小風險場景，未來若真的加 replica，鎖本身就是既有保護。
+          # 為什麼不是 `prisma migrate deploy --schema <套件內路徑>`（2026-10-30 前的寫法）：
+          #   1. 它不建 request-log 索引。官方把 LiteLLM_SpendLogs 的兩個索引移出 migration
+          #      （普通 CREATE INDEX 會擋住 spend-log 寫入，CONCURRENTLY 又不能在 partitioned
+          #      parent 上跑），改由 migration job 在 migrate 之後用 CONCURRENTLY 建
+          #      （litellm_proxy_extras/request_log_indexes.py）。裸 prisma 指令沒人建，於是每個
+          #      serving pod 啟動都印一則 ERROR「prisma schema out of sync」。
+          #   2. 它走的是套件內部路徑（非官方公開契約），image 改版路徑一變就 Init:Error。
+          #   3. 繞過 v2 migration resolver（1.104 起預設）：它用 pg advisory lock 協調多副本同時
+          #      啟動，並能從中斷的 migration 復原；裸 prisma 沒有這些。
+          # 這個指令冪等：已套用的 migration 印「No pending migrations」，索引已存在就略過；
+          # 索引建不起來會非 0 結束（Init:Error，比悄悄少索引好查）。
           #
-          # schema 路徑務必指向 litellm_proxy_extras 套件內、與 migrations/ 目錄同層的那份
-          # （/app/schema.prisma 只有 schema 定義、旁邊沒有 migrations/，prisma 會誤判「無
-          # 待執行 migration」而略過整批——2026-07-23 debug 時實測踩過這個坑）。這個路徑是
-          # 從這一版 image 內部結構反查出來的、非官方公開契約；若未來 image 大改版讓路徑失效，
-          # 會讓這個 initContainer 直接 Init:Error（比原本「悄悄漂移」更好查，但 litellm-proxy
-          # 曾是 replicas:1／maxUnavailable:1——Init:Error 期間沒有舊 pod 頂著會全站 LLM 中斷；
-          # 2026-07-25 起 replicas=2，單 pod Init:Error 時另一副本仍可服務。出現雙 pod 皆
-          # Init:Error 時，先查是否為本次 digest bump 改了套件內部路徑）。
+          # 2026-07-23 事故（保留這個 initContainer 的理由）：main container 預設
+          # DISABLE_SCHEMA_UPDATE=true（non_root image 內建值），只偵測 schema 落差、不套用。
+          # renovate 升版 digest 帶入新欄位後，DB 卡在缺欄位狀態近 2 天，背景 job 每 ~30s 噴
+          # ERROR（reset_budget_job / tool_registry_writer 等）。所以 migration 必須由這個
+          # initContainer 負責，而它的 DISABLE_SCHEMA_UPDATE 必須明確設成 false（見下方 env）。
+          # replicas=2：單 pod Init:Error 時另一副本仍可服務；雙 pod 皆 Init:Error 先查這次升版。
           #
           # image digest 用 YAML anchor 與下方 main container 共用同一個值（非各自複製一份字串），
-          # 結構上就不可能兩處各改各的、漂到不同版本——同一份 prisma schema/migrations 才對得上
-          # 同一個 DB 狀態。Re-pin 時只需改這一處。
+          # 結構上就不可能兩處各改各的、漂到不同版本——同一份 migrations 才對得上同一個 DB 狀態。
+          # Re-pin 時只需改這一處。
           image: &litellm_image ghcr.io/berriai/litellm-non_root@sha256:6363e53f135dafbf4a68fac25f77aec3f2b99be37665e8c5f623a952637c220b
-          command:
-            - prisma
-            - migrate
-            - deploy
-            - --schema
-            - /app/litellm-proxy-extras/litellm_proxy_extras/schema.prisma
+          args:
+            - --skip_server_startup
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
-            # prisma migrate 寫 /tmp（binary cache 探測 + query engine 啟動檢查），
+            # migrate 會寫 /tmp（binary cache 探測 + query engine 啟動檢查），
             # 同 main container 的理由。
             readOnlyRootFilesystem: false
           env:
             # 讓 prisma-python 找到 install-npm initContainer 準備好的 npm（同 main container）
             - name: PATH
               value: "/npm-runtime/bin:/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin"
+            # image 內建 DISABLE_SCHEMA_UPDATE=true；這個容器就是負責 migrate 的那一個，必須關掉，
+            # 否則 `litellm --skip_server_startup` 只會做 schema 落差偵測、什麼都不套用。
+            - name: DISABLE_SCHEMA_UPDATE
+              value: "false"
             # base 預設 staging 密鑰名稱（比照 main container 慣例），prod overlay 用
             # patches/litellm-deployment.yaml 覆寫成 cnpg-litellm-secret。
             - name: _PG_PASS
@@ -224,7 +226,7 @@ spec:
             - name: LITELLM_LOG
               value: "ERROR"
             # non_root image 內建預設值就是 "true"；顯式寫出來讓「schema migration 職責
-            # 屬於上方 run-prisma-migrate initContainer，main container 只偵測不套用」這件事
+            # 屬於上方 run-prisma-migrate（官方 migration job）initContainer，main container 只偵測不套用」這件事
             # 不依賴 image 的隱性預設（未來若官方換了預設值不會靜默改變行為）。
             - name: DISABLE_SCHEMA_UPDATE
               value: "true"

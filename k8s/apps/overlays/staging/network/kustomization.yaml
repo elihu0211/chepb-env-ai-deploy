@@ -34,7 +34,7 @@ resources:
   - allow-prometheus-scrape.yaml
   - allow-valkey-ingress.yaml
   - allow-kg-extraction-egress.yaml
-  - allow-pooler-rw-egress.yaml
+  - allow-pooler-egress.yaml
   - allow-backend-to-langfuse.yaml
   - allow-gotenberg-ingress.yaml
   - allow-gotenberg-egress.yaml

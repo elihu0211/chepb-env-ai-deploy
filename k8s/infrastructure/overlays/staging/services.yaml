@@ -8,7 +8,21 @@ spec:
     - name: postgres
       port: 5432
       targetPort: 5432
-  # Mirrors the prod chepb-postgres Service: routes through PgBouncer Pooler
+  # Mirrors the prod chepb-postgres Service: transaction pooling 車道，
   # so DATABASE_URL = chepb-postgres:5432 works uniformly across namespaces.
   selector:
     cnpg.io/poolerName: chepb-postgres-pooler-rw
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-postgres-session
+  namespace: chepb-staging
+spec:
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+  # Mirrors the prod chepb-postgres-session Service（session pooling 車道）。
+  selector:
+    cnpg.io/poolerName: chepb-postgres-pooler-session

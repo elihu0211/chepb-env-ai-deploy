@@ -32,6 +32,12 @@ spec:
       # Max real postgres connections held by this Pooler
       default_pool_size: "20"
       reserve_pool_size: "5"
+      # 池滿時 client 排隊的上限。未設時退回 PgBouncer 預設 120 秒——比 app 角色的
+      # statement_timeout（15s）長得多，而且排隊時間不算在 statement_timeout 裡，
+      # 池被慢查詢塞滿時，互動請求會卡兩分鐘才失敗。client 端不再有自己的連線池可以
+      # 提早逾時（見 backend/src/chepb/platform/db/engine.py），所以排隊上限放在這裡：
+      # 10 秒內拿不到後端連線就明確失敗（PgBouncer 回 query_wait_timeout 錯誤）。
+      query_wait_timeout: "10"
       # Release idle server connections after 10 min (prevents postgres idle pile-up)
       server_idle_timeout: "600"
       # 2026-09-22：角色層 Postgres 設定（如 ALTER ROLE ... SET statement_timeout，見

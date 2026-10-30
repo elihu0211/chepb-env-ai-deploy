@@ -64,6 +64,11 @@ spec:
             values: [1, 2]
       template:
         metadata:
+          # env 由 overlay replacements 從 chepb-backend 整組複製，其中的 DATABASE_DIRECT_URL（後端
+          # LISTEN 專用，見 platform/pg_listen.py）評測不會用到，但它帶著 chepb-postgres-rw 字樣，
+          # 所以明確標注，免得被 check-postgres-pooler-bypass.py 當成意外的直連。
+          annotations:
+            chepb.dev/postgres-direct-access: "true"
           # 標籤由 overlay replacements 從 chepb-backend 的 pod 標籤整組複製（網路政策的
           # *-access opt-in 與後端同源），再把 app 蓋成 golden-eval-overrides.yaml 的值。
           labels:

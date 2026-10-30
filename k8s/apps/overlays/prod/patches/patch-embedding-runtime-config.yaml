@@ -31,8 +31,7 @@ data:
   #
   # 8→12（2026-08-13）：先前「未實測支持更高比例」的缺口這次補上——TWCC 主控台
   # 24 小時監控（非 kubectl 單點量測）顯示節點 CPU 持續維持在 35-65%，`kubectl top
-  # pod` 逐一核對同時段其餘服務（ragflow-web/postgres/ragflow-worker/
-  # ingest-controller 等）合計穩定用量僅 ~2-3 核，遠低於「留 8 核」這個保守假設。
+  # pod` 逐一核對同時段其餘服務（postgres 等）合計穩定用量僅 ~2-3 核，遠低於「留 8 核」這個保守假設。
   # 留 4 核給其他服務（12/16）仍有 ~1-2 核緩衝空間應付觀測到的瞬時尖峰（如
   # ragflow-web 曾單點衝到 ~1 核）。這一步只動執行緒預算，EMBEDDING_GATE_CAPACITY
   # 恆為 1 未變——不引入併發 forward pass，因此不觸及 openspec/changes/

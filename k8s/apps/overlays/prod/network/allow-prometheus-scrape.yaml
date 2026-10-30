@@ -22,7 +22,7 @@ spec:
         # Keycloak management interface（/metrics，--metrics-enabled）
         - protocol: TCP
           port: 9000
-        # chepb-ingest-controller /metrics（parse-lag/queued/in_flight/deferred gauges）
+        # 常駐控制器（chepb-penalty-embed-controller）/metrics
         - protocol: TCP
           port: 9100
         # litellm-proxy /metrics（chepb-litellm ServiceMonitor 一直有掃描但漏放行，Prometheus

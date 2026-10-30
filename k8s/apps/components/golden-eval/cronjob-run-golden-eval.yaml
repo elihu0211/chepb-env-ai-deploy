@@ -176,7 +176,7 @@ spec:
               echo "===GOLDEN_EVAL_REPORT_JSON_END==="
               exit $RC
             # eval 執行期間曝露 /metrics 供 Prometheus 抓（見 service-run-golden-eval.yaml
-            # 與 servicemonitor-run-golden-eval.yaml）。9100 沿用 ingest-controller／
+            # 與 servicemonitor-run-golden-eval.yaml）。9100 沿用
             # penalty-embed-controller 的既有慣例，且已在 network/allow-prometheus-scrape.yaml
             # 的放行清單內（該策略 podSelector: {} 套用整個 namespace），本 Job 不需要
             # 任何額外的 NetworkPolicy。

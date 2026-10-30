@@ -12,7 +12,7 @@ metadata:
 spec:
   hard:
     # 2026-10-29：38Gi→39Gi，跟著 CNPG 2Gi→3Gi（infrastructure/overlays/staging/cnpg/cluster-patch.yaml）。
-    requests.memory: 28Gi
+    requests.memory: 27Gi
     requests.cpu: "8"
   scopeSelector:
     matchExpressions:

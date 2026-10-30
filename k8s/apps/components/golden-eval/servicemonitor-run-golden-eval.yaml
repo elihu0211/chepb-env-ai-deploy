@@ -1,4 +1,4 @@
-# 比照 servicemonitor-ingest-controller.yaml／servicemonitor-penalty-embed-controller.yaml
+# 比照 servicemonitor-penalty-embed-controller.yaml
 # 的既有慣例（release: kube-prometheus-stack 標籤是 operator 的 serviceMonitorSelector
 # 必要條件，漏掉會被靜默忽略）。
 #

@@ -32,7 +32,7 @@
 # （該檢查只看 base 完整 spec、而 base 是 suspend 所以豁免），這裡取捨過：排程結果已持久化進
 # evaluation.golden_eval_runs，報告也進了 Loki（31 天），Job／Pod 留一天足夠看 `kubectl describe`；而拿掉 TTL
 # 就得把手動 Job 的保險挪進 launcher，是更大的改動，不為 nightly 這一件事做。告警設計已把 TTL 算進去
-# （見 infrastructure/base/monitoring/rules/golden-eval-alerts.yaml）。
+# （見 apps/base/alerts/golden-eval-alerts.yaml）。
 apiVersion: batch/v1
 kind: CronJob
 metadata:

@@ -28,11 +28,6 @@ configMapGenerator:
 resources:
   # 繼承 base 共同服務（backend / frontend / keycloak / embedding / litellm / kg-extraction）
   - ../../base
-  # RAGFlow：shared（configmaps / service / elasticsearch）+ 拆分的 web / worker Deployment
-  - ../../base/ragflow
-  - ../../base/ragflow-web
-  - ../../base/ragflow-worker
-  - ../../base/ragflow-datasync
   # 知識庫解析 worker（W2）。副本數在檔案開頭的 replicas 改成 1；base 保持 0，避免映像 tag 還沒寫進 overlay 時被排程。
   - ../../base/parse-worker
   # Cluster-scoped PriorityClasses：歷史上由 prod overlay 單一擁有（避免雙 App 同叢集
@@ -110,12 +105,6 @@ patches:
       version: v1
       kind: Deployment
       name: chepb-backend
-  # ragflow-worker（executor-only）replicas 1（rightsize；曾 2，見 staging-rightsize-ci-concurrent）
-  # base 已改 StatefulSet（fix-ragflow-worker-statefulset-stable-identity），target kind 同步更新。
-  - path: patches/ragflow-worker-statefulset-replicas.yaml
-    target:
-      kind: StatefulSet
-      name: chepb-ragflow-worker
   # Embedding: staging-rightsize-ci-concurrent → replicas=1 + CPU↑（見 patch 註解）
   # memory request 6Gi→5Gi。舊版註解「壓回 replicas=1／quota 24Gi」跟這份 patch 檔實際內容
   # 對不上（那其實是 prod 那份同名 patch 的行為），quota SSOT 見 capacity profile／resourcequota.yaml，
@@ -133,13 +122,6 @@ patches:
       version: v1
       kind: ConfigMap
       name: chepb-embedding-runtime-config
-  # Elasticsearch: 降 heap 至 1G 匹配 prod，修正 base 2G heap / 3Gi limit 違反 2×heap 規則
-  - path: patches/patch-staging-elasticsearch.yaml
-    target:
-      group: apps
-      version: v1
-      kind: StatefulSet
-      name: chepb-elasticsearch
   # Keycloak: inherit base/keycloak, patch staging differences
   - path: patches/patch-keycloak-deployment.yaml
     target:
@@ -330,12 +312,6 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-backfill-chunk-positions
-  - path: patches/patch-sync-ragflow-to-kb-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-sync-ragflow-to-kb
   - path: patches/patch-housekeeping-daily-cronjob.yaml
 
     target:
@@ -377,14 +353,6 @@ patches:
       - op: add
         path: /spec/template/spec/priorityClassName
         value: chepb-staging
-  # RAGFlow OCR worker：降為 bulk，記憶體壓力時先於 litellm／backend 被驅逐
-  # （ragflow-worker-qos-priority）。必須在 blanket StatefulSet patch 之後，才能覆寫
-  # （base 已改 StatefulSet，見 fix-ragflow-worker-statefulset-stable-identity）。
-  - target: {kind: StatefulSet, name: chepb-ragflow-worker}
-    patch: |
-      - op: replace
-        path: /spec/template/spec/priorityClassName
-        value: chepb-staging-bulk
 replacements:
   # ── golden eval Job 與 chepb-backend 同源（components/golden-eval，兩區此區塊相同）──
   # 在 overlay 做而不在 component 做：replacements 在本檔 patches 之後執行，複製到的是
@@ -543,21 +511,6 @@ replacements:
       - select:
           kind: Certificate
           name: chepb-staging-tls
-        fieldPaths:
-          - spec.dnsNames.0
-  - source:
-      kind: ConfigMap
-      name: cluster-domain
-      fieldPath: data.hostname-ragflow-staging
-    targets:
-      - select:
-          kind: HTTPRoute
-          name: chepb-staging-ragflow
-        fieldPaths:
-          - spec.hostnames.0
-      - select:
-          kind: Certificate
-          name: chepb-staging-ragflow-tls
         fieldPaths:
           - spec.dnsNames.0
   - source:

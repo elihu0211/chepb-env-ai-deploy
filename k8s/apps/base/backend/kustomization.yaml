@@ -97,8 +97,6 @@ resources:
   - servicemonitor-penalty-enrich-controller.yaml
   - cronjob-classify-concept-facets.yaml
   - cronjob-backfill-chunk-positions.yaml
-  # 過渡：RAGFlow → Postgres kb 同步，RAGFlow 退場時刪除
-  - cronjob-sync-ragflow-to-kb.yaml
   - service-active.yaml
 
   - servicemonitor.yaml

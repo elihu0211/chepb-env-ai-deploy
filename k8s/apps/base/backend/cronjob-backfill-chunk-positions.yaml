@@ -3,6 +3,8 @@ kind: CronJob
 metadata:
   name: chepb-backfill-chunk-positions
 spec:
+  # 坐標來自 RAGFlow。工作負載拆除後這支沒有來源，先停排程。
+  suspend: true
   # 每日離峰時段對歷史知識庫 chunk 自動補齊幾何坐標與頁碼（subtractive-architecture-pruning）。
   # 冪等執行：已具備 positions 的 chunk 自動略過，新入庫或存量缺少坐標者逐批就地補正。
   # 每日 19:30 UTC（台北時間凌晨 03:30），錯開其他深夜維運排程，避免資源競爭。

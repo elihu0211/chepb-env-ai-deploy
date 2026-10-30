@@ -10,7 +10,8 @@
 # 閾值＝每 Pod 閘門容量 × 目標使用率，由實際設定推導，不手寫：
 #   容量 ＝ Dockerfile 的 granian --workers（2）× settings.heavy_request_max_concurrency（4）＝ 8
 #   目標使用率 0.5 → threshold "4"：一半滿就開始加，留給一題 20–40 秒的串流時間讓新 Pod 起來。
-# 三個數字任一個改了，threshold 要跟著改——tests/unit/platform/test_backend_autoscaling_threshold.py 會擋。
+# 三個數字任一個改了，threshold 要跟著改——應用側發布的契約（backend/deploy-contract.json）會變，
+# infra/ci/scripts/check-app-deploy-contract.py 比對 threshold 擋下來。
 #
 # 縮容慢：串流一題可達數十秒、優雅關閉最長 340 秒，縮容穩定窗 300 秒，避免來回抖動；
 # 擴容不設穩定窗（飽和代表使用者正在被拒），一次最多翻倍。

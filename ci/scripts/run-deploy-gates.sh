@@ -71,6 +71,11 @@ run_check "CronJob Lifecycle Safety" python3 infra/ci/scripts/check-cronjob-life
 # containerd-image-prune 的保留視窗（對 Job TTL／reaper／kubelet image GC 上限）與腳本行為。
 run_check "Containerd Prune Retention" python3 infra/ci/scripts/check-containerd-prune-retention.py
 
+# 3.5 應用契約：清單必須滿足應用側發布的契約（backend/deploy-contract.json，由應用從程式推導）。
+# 這是「應用發布契約、部署側驗證」的方向；拆倉後用 CHEPB_APP_CONTRACT 指向 release artifact。
+run_check "App Deploy Contract Selftest" python3 infra/ci/scripts/check-app-deploy-contract.py --selftest
+run_check "App Deploy Contract" python3 infra/ci/scripts/check-app-deploy-contract.py
+
 # 4. 跨界檢查：同時讀 infra/ 與應用側（待解耦）
 # 這幾支比對「部署清單」與「應用側的另一份來源」，拆倉後兩邊不在同一個 checkout，
 # 屆時要改成「應用側發布契約、部署側驗證契約」或移除；先集中放在這裡，別散在應用側 runner。

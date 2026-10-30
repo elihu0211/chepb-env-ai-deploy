@@ -7,7 +7,7 @@
 # 舊 pod，每個都各自釘住一個獨立 backend image tag（4.4~6GB／個）。
 #
 # 一度想比照 successfulJobsHistoryLimit 的精神幫全部 CronJob 補
-# `ttlSecondsAfterFinished`，但 scripts/ci/check-cronjob-lifecycle-safety.py
+# `ttlSecondsAfterFinished`，但 infra/ci/scripts/check-cronjob-lifecycle-safety.py
 # 明確禁止兩者並存——2026-07-16（MR !3877）已經因為同一組合出過一次相反方向
 # 的事故：ttlSecondsAfterFinished 比排程間隔短，把 successfulJobsHistoryLimit: 2
 # 該保留的歷史記錄提前砍到只剩 0-1 筆，稽核追不回。這代表 CronJob 產生的 Job

@@ -23,7 +23,7 @@ spec:
   # **只限 day-of-month，不要同時限 day-of-week**：cron 對這兩欄是 OR 不是 AND，寫成
   # `0 20 1-7 * 0`（本意「每月第一個週日」）實際會變成「每個週日」加上「每月 1–7 日」，
   # 約每月 11–12 次。cron 沒有「第 N 個星期幾」的語法。這條規則已加進
-  # scripts/ci/check-cronjob-lifecycle-safety.py 當閘門。
+  # infra/ci/scripts/check-cronjob-lifecycle-safety.py 當閘門。
   # 21:00 UTC 目前無其他 CronJob（15–20 時已被 sync-moenv-rules／cleanup-*／
   # prune-checkpoint-history／behaviour-term-refresh 佔用）。
   schedule: "0 21 1 * *"            # 每月 1 日 21:00 UTC（台北 2 日 05:00）

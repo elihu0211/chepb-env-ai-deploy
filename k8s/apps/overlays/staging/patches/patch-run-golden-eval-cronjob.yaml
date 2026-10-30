@@ -28,7 +28,7 @@
 # 不拖進上班時段。與 cronjob-run-intent-classifier-eval 同值。
 #
 # ttlSecondsAfterFinished（base 的 86400，手動 Job 必要的保險）對排程產生的 Job 同樣生效：完成或失敗的 Job 與
-# Pod 一天後被清掉。這與 scripts/ci/check-cronjob-lifecycle-safety.py 的「TTL 與 history limit 不並用」精神相左
+# Pod 一天後被清掉。這與 infra/ci/scripts/check-cronjob-lifecycle-safety.py 的「TTL 與 history limit 不並用」精神相左
 # （該檢查只看 base 完整 spec、而 base 是 suspend 所以豁免），這裡取捨過：排程結果已持久化進
 # evaluation.golden_eval_runs，報告也進了 Loki（31 天），Job／Pod 留一天足夠看 `kubectl describe`；而拿掉 TTL
 # 就得把手動 Job 的保險挪進 launcher，是更大的改動，不為 nightly 這一件事做。告警設計已把 TTL 算進去

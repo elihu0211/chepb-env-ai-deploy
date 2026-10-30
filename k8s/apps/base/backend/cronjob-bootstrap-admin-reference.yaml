@@ -26,10 +26,6 @@ spec:
       activeDeadlineSeconds: 1800
       template:
         metadata:
-          # 批次 CronJob，直連 chepb-postgres-rw，未納入這次 pooler 遷移範圍（低頻/
-          # 序列執行）。明確 opt-out check-postgres-pooler-bypass.py。
-          annotations:
-            chepb.dev/postgres-direct-access: "true"
           labels:
             app: chepb-bootstrap-admin-reference
             postgres-access: "true"
@@ -57,11 +53,13 @@ spec:
               capabilities:
                 drop: [ALL]
             env:
-            - name: DATABASE_URL
+            - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
                   name: chepb-postgres-app
-                  key: uri
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             - name: TZ
               value: Asia/Taipei
             - name: ENVIRONMENT

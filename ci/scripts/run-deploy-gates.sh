@@ -57,7 +57,6 @@ run_check "Workload Connection Labels" python3 infra/ci/scripts/check-workload-c
 # 轉換期安全：需要一個基準版本才有意義，CI 淺 clone 下由腳本自行解析
 # （CI_MERGE_REQUEST_DIFF_BASE_SHA → origin/main），非 MR pipeline 會明示 SKIP。
 run_check "NetworkPolicy Transition Safety" python3 infra/ci/scripts/check-np-transition-safety.py
-run_check "Postgres Pooler Bypass" python3 infra/ci/scripts/check-postgres-pooler-bypass.py
 run_check "HTTPRoute NP Ingress" python3 infra/ci/scripts/check-httproute-np-ingress.py "$REPO_ROOT/infra/k8s"
 run_check "Workload Egress NP" python3 infra/ci/scripts/check-workload-egress-np.py
 

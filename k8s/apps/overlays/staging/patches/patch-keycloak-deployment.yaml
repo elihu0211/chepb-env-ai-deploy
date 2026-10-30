@@ -27,10 +27,10 @@ spec:
           - sh
           - -c
           - |
-            until nc -z chepb-postgres-rw.chepb-staging.svc.cluster.local 5432; do
-              echo "Waiting for chepb-postgres-rw..."; sleep 5;
+            until nc -z chepb-postgres-session.chepb-staging.svc.cluster.local 5432; do
+              echo "Waiting for chepb-postgres-session..."; sleep 5;
             done
-            echo "chepb-postgres-rw is ready"
+            echo "chepb-postgres-session is ready"
       containers:
       - name: keycloak
         ports:
@@ -44,7 +44,7 @@ spec:
           - name: KC_DB
             value: postgres
           - name: KC_DB_URL
-            value: jdbc:postgresql://chepb-postgres-rw.chepb-staging.svc.cluster.local:5432/keycloak
+            value: jdbc:postgresql://chepb-postgres-session.chepb-staging.svc.cluster.local:5432/keycloak
           - name: KC_DB_USERNAME
             value: keycloak
           - name: KC_DB_PASSWORD

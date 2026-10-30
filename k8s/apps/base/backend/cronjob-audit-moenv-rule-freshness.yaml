@@ -24,8 +24,6 @@ spec:
       activeDeadlineSeconds: 3600
       template:
         metadata:
-          annotations:
-            chepb.dev/postgres-direct-access: "true"
           labels:
             app: chepb-audit-moenv-rule-freshness
             postgres-access: "true"
@@ -59,11 +57,13 @@ spec:
               value: production
             - name: JSON_LOGS
               value: 'true'
-            - name: DATABASE_URL
+            - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
                   name: chepb-postgres-app
-                  key: uri
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             envFrom:
             - configMapRef:
                 name: chepb-llm-config

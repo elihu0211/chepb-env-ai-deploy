@@ -32,8 +32,6 @@ spec:
       activeDeadlineSeconds: 3600
       template:
         metadata:
-          annotations:
-            chepb.dev/postgres-direct-access: "true"
           labels:
             app: chepb-sync-chcg-laws
             postgres-access: "true"
@@ -66,11 +64,13 @@ spec:
               capabilities:
                 drop: [ALL]
             env:
-            - name: DATABASE_URL
+            - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
                   name: chepb-postgres-app
-                  key: uri
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             - name: TZ
               value: Asia/Taipei
             - name: ENVIRONMENT

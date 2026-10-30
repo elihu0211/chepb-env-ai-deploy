@@ -22,11 +22,6 @@ spec:
       app: chepb-keycloak
   template:
     metadata:
-      # Keycloak 自己的獨立 keycloak 資料庫，KC_DB_URL/初始化 initContainer 皆直連
-      # chepb-postgres-rw，未納入這次 pooler 遷移範圍（低流量管理服務）。明確 opt-out
-      # check-postgres-pooler-bypass.py。
-      annotations:
-        chepb.dev/postgres-direct-access: "true"
       labels:
         app: chepb-keycloak
         postgres-access: "true"
@@ -115,7 +110,7 @@ spec:
         - name: KC_DB
           value: postgres
         - name: KC_DB_URL
-          value: jdbc:postgresql://chepb-postgres-rw.chepb.svc.cluster.local:5432/keycloak
+          value: jdbc:postgresql://chepb-postgres-session.chepb.svc.cluster.local:5432/keycloak
         - name: KC_DB_USERNAME
           valueFrom:
             secretKeyRef:

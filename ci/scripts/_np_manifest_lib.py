@@ -5,7 +5,7 @@ _np_manifest_lib.py
 Shared manifest-loading / kustomize-rendering / pod-template helpers for the
 NetworkPolicy CI gating scripts: check-workload-egress-np.py,
 check-httproute-np-ingress.py, check-np-capability-labels.py,
-check-workload-connection-labels.py, check-postgres-pooler-bypass.py.
+check-workload-connection-labels.py.
 
 Import-only module -- no CLI entrypoint besides --selftest.
 
@@ -195,9 +195,8 @@ def labels_match_selector(pod_labels: dict[str, Any], selector: dict[str, Any]) 
 def all_containers(tmpl: dict[str, Any]) -> list[dict[str, Any]]:
     """Return initContainers + containers from a pod template, in that order.
 
-    Verbatim shared by check-workload-connection-labels.py and
-    check-postgres-pooler-bypass.py — both scan every container an
-    initContainer for their own (different) evidence signatures.
+    Used by check-workload-connection-labels.py to scan every container,
+    initContainers included, for its evidence signatures.
     """
     podspec = tmpl.get("spec") or {}
     return (podspec.get("initContainers") or []) + (podspec.get("containers") or [])
@@ -206,8 +205,7 @@ def all_containers(tmpl: dict[str, Any]) -> list[dict[str, Any]]:
 def literal_text(container: dict[str, Any]) -> str:
     """Concatenate manifest-visible literal text: command, args, literal env values.
 
-    Verbatim shared by check-workload-connection-labels.py and
-    check-postgres-pooler-bypass.py. Excludes env sourced from
+    Excludes env sourced from
     secrets/configmaps (valueFrom) and envFrom — those are not literal
     evidence of a dialed connection (each caller applies its own, separate
     logic for anything it needs from valueFrom).

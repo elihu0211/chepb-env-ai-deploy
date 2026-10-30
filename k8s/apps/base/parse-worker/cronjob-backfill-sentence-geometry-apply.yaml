@@ -1,0 +1,130 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-backfill-sentence-geometry-apply
+  labels:
+    app: chepb-backfill-sentence-geometry-apply
+  annotations:
+    # Docling／ONNX／pdfium 在 /tmp 與 HOME 下寫快取（同 chepb-parse-worker）。
+    ignore-check.kube-linter.io/no-read-only-root-fs: "Docling／ONNX 在 /tmp 與 HOME 下寫快取"
+spec:
+  # 一次性、手動觸發：對已載入 kb、但還沒有現行版本逐句反白幾何的 PDF 補算（rollout-remove-ragflow W5 5.4）。
+  # 演算法與解析 worker 同一份，逐句驗收後只寫入通過驗收的句子（沒通過的、對不上的切片、需要辨字卻沒辨字的頁都列進報告，不猜）（見 chepb.cli.backfill_sentence_geometry 的 docstring）。
+  # 原檔從原檔儲存層（KbSourceStorePort）逐份取、算完即刪；需要辨字的頁用映像內的 RapidOCR（--ocr）。
+  # --apply：真的寫入（以文件 generation 為條件，期間文件換版就不寫）。只在乾跑報告（exact_ratio、反例）經使用者確認後觸發。
+  # suspend: true 的 CronJob 而非裸 Job：比照 chepb-purge-delisted-statutes，pod template 不可變，
+  # 裸 Job 會被 ArgoCD 在部署時重建。回填與 5.5 驗收做完後，把 chepb-backfill-sentence-geometry 兩個檔案從 base 移除。
+  #
+  # 一輪最多 --limit 份、--time-budget 秒；沒做完的下一輪接著做（只挑「現行版本還沒有幾何」的文件）：
+  #   kubectl create job --from=cronjob/chepb-backfill-sentence-geometry-apply \
+  #     backfill-sentence-geometry-apply-$(date +%s) -n chepb-staging
+  #   kubectl logs -n chepb-staging job/<上面的名稱>   # 結尾是 JSON 報告：counts、exact_ratio、各類反例樣本
+  # 僅供語法合法，實際靠 suspend: true 保證不會自動觸發；與其他一次性 CronJob 的分鐘錯開（配額守門以同分鐘啟動的總量推導批次配額，疊在一起會要求調高配額）。
+  schedule: "20 3 1 1 *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 86400
+      # 失敗多半是資料或原檔問題，重試無益；逐份文件的失敗已列進報告而不會讓整個 Job 失敗。不重試，讓訊號直接出來。
+      backoffLimit: 0
+      # 大於 --time-budget（3000 秒）加上一份文件的收尾。
+      activeDeadlineSeconds: 3600
+      # 批次 class 在節點上最低，被搶佔不該吃掉重試額度（quota-headroom 守門要求第一條是這個）。
+      podFailurePolicy:
+        rules:
+          - action: Ignore
+            onPodConditions:
+              - type: DisruptionTarget
+                status: "True"
+      template:
+        metadata:
+          labels:
+            app: chepb-backfill-sentence-geometry-apply
+            postgres-access: "true"
+            # 原檔從物件儲存讀（KbSourceStorePort），沒有任何對網際網路的出口。
+            seaweedfs-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backfill-sentence-geometry
+              image: parse-worker
+              imagePullPolicy: IfNotPresent
+              command:
+                - python
+                - -m
+                - chepb.cli.backfill_sentence_geometry
+                - --ocr
+                - --limit
+                - "200"
+                - --time-budget
+                - "3000"
+                - --apply
+              env:
+                - name: _PG_PASS
+                  valueFrom:
+                    secretKeyRef:
+                      name: chepb-postgres-app
+                      key: password
+                # 走 PgBouncer（不需要 LISTEN），同 chepb-parse-worker 的知識庫讀寫。
+                - name: DATABASE_URL
+                  value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
+                - name: KNOWLEDGE_BACKEND
+                  value: postgres
+                # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket。
+                - name: KB_SOURCE_S3_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: chepb-kb-sources-s3
+                      key: access_key_id
+                - name: KB_SOURCE_S3_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: chepb-kb-sources-s3
+                      key: secret_access_key
+                - name: PYTHONUNBUFFERED
+                  value: "1"
+                - name: JSON_LOGS
+                  value: "true"
+                - name: TZ
+                  value: Asia/Taipei
+              envFrom:
+                - secretRef:
+                    name: chepb-app-secret
+                - secretRef:
+                    name: chepb-infra-secret
+                    optional: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                # 與 chepb-parse-worker 同一組：每份文件的 PDF 解析在用完即丟的子行程裡跑，峰值約 3GB；
+                # CPU 上限 ≥ 2（頁面 pool 在 1 核會死鎖），也是 quota-headroom 加總守門要的上限。
+                requests:
+                  cpu: "2"
+                  memory: "3Gi"
+                limits:
+                  cpu: "3"
+                  memory: "8Gi"
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                # 原檔暫存（同時一份）＋ Docling／ONNX 快取。
+                sizeLimit: 4Gi

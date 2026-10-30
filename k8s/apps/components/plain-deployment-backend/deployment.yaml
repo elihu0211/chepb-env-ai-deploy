@@ -18,12 +18,6 @@ spec:
       app: chepb-backend
   template:
     metadata:
-      # run-migrations、ingest-severity-amount-tiers 兩個 initContainer 皆直連
-      # chepb-postgres-rw（見下方各自 container 的註解），繞過 PgBouncer pooler。
-      # 明確 opt-out check-postgres-pooler-bypass.py，避免被當意外設定誤擋——
-      # 主 container 本身走 chepb-postgres（pooler）不受影響。
-      annotations:
-        chepb.dev/postgres-direct-access: "true"
       labels:
         app: chepb-backend
         embedding-access: "true"
@@ -127,11 +121,13 @@ spec:
           capabilities:
             drop: [ALL]
         env:
-        - name: DATABASE_URL
+        - name: _PG_PASS
           valueFrom:
             secretKeyRef:
               name: chepb-postgres-app
-              key: uri
+              key: password
+        - name: DATABASE_URL
+          value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
         - name: TZ
           value: Asia/Taipei
         envFrom:
@@ -172,11 +168,13 @@ spec:
           capabilities:
             drop: [ALL]
         env:
-        - name: DATABASE_URL
+        - name: _PG_PASS
           valueFrom:
             secretKeyRef:
               name: chepb-postgres-app
-              key: uri
+              key: password
+        - name: DATABASE_URL
+          value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
         - name: TZ
           value: Asia/Taipei
         envFrom:
@@ -232,10 +230,10 @@ spec:
                   key: password
             - name: DATABASE_URL
               value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
-            # 只給 LISTEN 用（platform/pg_listen.py）：PgBouncer transaction pooling 下 LISTEN 收不到通知，
-            # 所以這條直連 CNPG rw（本 pod 已標注 postgres-direct-access，也已有 postgres-access 網路標籤）。
-            - name: DATABASE_DIRECT_URL
-              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-rw:5432/app"
+            # 只給 LISTEN 用（platform/pg_listen.py）：transaction pooling 下 LISTEN 收不到通知，
+            # 所以這條走 session pooling 車道（chepb-postgres-session）。
+            - name: DATABASE_SESSION_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             - name: TZ
               value: Asia/Taipei
             - name: GOTENBERG_URL

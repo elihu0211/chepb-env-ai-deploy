@@ -40,9 +40,6 @@ spec:
       activeDeadlineSeconds: 18000
       template:
         metadata:
-          # 直連 chepb-postgres-app，不經 PgBouncer。明確 opt-out check-postgres-pooler-bypass.py。
-          annotations:
-            chepb.dev/postgres-direct-access: "true"
           labels:
             app: chepb-ingest-statute-versions
             # 版本語料、站內法規編號與現行條文都在 PostgreSQL。
@@ -73,11 +70,13 @@ spec:
               capabilities:
                 drop: [ALL]
             env: &jobEnv
-            - name: DATABASE_URL
+            - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
                   name: chepb-postgres-app
-                  key: uri
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             - name: TZ
               value: Asia/Taipei
             - name: ENVIRONMENT

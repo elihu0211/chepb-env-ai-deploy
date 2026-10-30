@@ -23,8 +23,6 @@ spec:
       activeDeadlineSeconds: 600
       template:
         metadata:
-          annotations:
-            chepb.dev/postgres-direct-access: "true"
           labels:
             app: chepb-reconcile-concept-skos
             postgres-access: "true"
@@ -51,11 +49,13 @@ spec:
               capabilities:
                 drop: [ALL]
             env:
-            - name: DATABASE_URL
+            - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
                   name: chepb-postgres-app
-                  key: uri
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             - name: TZ
               value: Asia/Taipei
             # base 寫死 production（k8s env 優先於 envFrom）；staging overlay 覆蓋回 staging，

@@ -15,8 +15,6 @@ spec:
       activeDeadlineSeconds: 3600   # 1 小時充裕上限（保證鄉鎮界先載入、地籍多邊形隨後、門牌最後循序執行）
       template:
         metadata:
-          annotations:
-            chepb.dev/postgres-direct-access: "true"
           labels:
             app: chepb-sync-admin-nightly
             postgres-access: "true"
@@ -50,11 +48,13 @@ spec:
                 name: chepb-infra-secret
                 optional: true
             env:
-            - name: DATABASE_URL
+            - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
                   name: chepb-postgres-app
-                  key: uri
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             - name: TZ
               value: Asia/Taipei
             - name: ENVIRONMENT

@@ -116,9 +116,9 @@ spec:
       # 磁碟：pg_wal 最壞約 max_wal_size＋wal_keep_size（512MB），兩區 PVC（staging 15Gi、正式區 20Gi）放得下。
       # https://www.postgresql.org/docs/18/wal-configuration.html
       max_wal_size: 4GB
-      # 320 = app role connectionLimit(220，見下方 managed.roles 註解) + keycloak(10)
-      # + litellm(20) = 250，多出來的額度留給 CNPG 自身監控連線與人工 psql。
-      # （2026-07-15 連接池稽核；原 200 未涵蓋 app role 實際 worst-case，見同區塊註解）。
+      # 320 遠高於現行 worst-case（app 60 + keycloak 10 + litellm 25 = 95，全部經 Pooler），
+      # 刻意不在本次調降：max_connections 屬 postmaster-context，改它會重啟單機 instance，
+      # 不值得為了縮一個沒有成本的上限而中斷服務；下次因其他原因需重啟時再一併收斂。
       # max_connections 屬 postmaster-context 參數，CNPG 套用時會滾動重啟本 instance
       # （單機無 replica，重啟期間會有短暫連線中斷）。
       max_connections: "320"
@@ -190,19 +190,17 @@ spec:
 
   managed:
     roles:
-      # connectionLimit=220（2026-07-15 連接池稽核，原 100 被當時三個獨立連線池的
-      # worst-case 加總超出 80%）：backend 對本 role 開兩個各自獨立的連線池——
-      # 主 SQLAlchemy engine（platform/db/engine.py，pool_size=10+max_overflow=10=20/pod）
-      # + LangGraph checkpointer（shared/infrastructure/postgres/checkpointer.py，
-      # checkpoint_pool_max_size=15/pod）= 35/pod。HPA chepb-backend maxReplicas=4 → 140。
-      # （2026-09-05：audit session background 自建的第三個 engine（10/pod）已移除，
-      # worst-case 從 180 降為 140。220 不跟著調小——留給並行 CronJob（沿用主 engine，
-      # 一次疊加最壞 +20）與人工 psql 操作的餘裕，調小只會把餘裕吃掉、沒有收益。）
+      # connectionLimit=60：app role 對 Postgres 的連線全部經兩條 Pooler（pooler-rw 的
+      # default_pool_size 20＋reserve 5、pooler-session 的 default_pool_size 20，合計
+      # 最多 45 條伺服器端連線），backend 用 NullPool、不再自帶 client 端連線池，
+      # 所以此上限與 backend replica 數、HPA maxReplicas 完全脫鉤。60＝45＋15 的餘裕
+      # （Pooler 滾動重啟時新舊行程短暫並存）。原本 220 是為了容納 backend 兩個各自獨立
+      # 連線池的 worst-case 加總（2026-07-15 稽核），那個前提已隨連線池一併移除。
       - name: app
         ensure: present
         login: true
         inherit: true
-        connectionLimit: 220
+        connectionLimit: 60
         passwordSecret:
           name: chepb-postgres-app
       # ⚠ cnpg-keycloak-secret is a CNPG provisioning secret only — it creates/owns this DB
@@ -225,7 +223,7 @@ spec:
       # pooler-rw.yaml 的 default_pool_size(20)＋reserve_pool_size(5)=25，角色上限
       # 20 會讓第 21 條被 Postgres 以 too many connections for role 拒絕。Pooler CRD
       # 沒有 per-database pool_size，max_user_connections 又是全域值（會連 app 一起
-      # 壓到 20），所以對齊點放在角色上限。keycloak 直連 -rw，不受此上限。
+      # 壓到 20），所以對齊點放在角色上限。keycloak 走 pooler-session（session pooling），連線數由該 Pooler 的 default_pool_size 管控。
       - name: litellm
         ensure: present
         login: true

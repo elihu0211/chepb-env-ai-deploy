@@ -361,10 +361,6 @@ spec:
           volumeMounts:
             - mountPath: /tmp
               name: tmp
-            # 來源檔的本地鏡像（document_mirror.py，OpenSpec source-document-mirror）。路徑須與
-            # settings.document_mirror_dir 的預設一致。PVC 而非 emptyDir：rollout 後仍在，不會每次部署都冷啟動。
-            - mountPath: /var/lib/chepb/document-mirror
-              name: document-mirror
             # PROMETHEUS_MULTIPROC_DIR（由 backend/Dockerfile 的 CMD export 並在啟動前清空），
             # 路徑兩邊必須一致，tests/unit/platform/test_metrics_multiprocess.py 驗證。
             - mountPath: /run/prometheus-multiproc
@@ -381,11 +377,6 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 8Gi
-        # 鏡像內容可由來源重建（DR 模型 rebuild-from-source），不備份；PVC 遺失只是冷啟動。
-        # 同節點的多個 backend pod 共用同一個 RWO PVC（單節點 k3s 環境）；多節點時需換 RWX 或物件儲存。
-        - name: document-mirror
-          persistentVolumeClaim:
-            claimName: chepb-document-mirror
         # Prometheus 多 process 模式的 per-worker 指標檔（mmap，每個 worker 每種型別一檔，
         # 每次 metric 更新都寫）。放記憶體：每次寫入都不該變成節點磁碟的回寫 I/O；量很小——
         # 檔案是 sparse，只有實際寫到的頁面佔用，2 個 worker 全部指標合計約數百 KiB 到幾 MiB，

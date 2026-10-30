@@ -85,27 +85,7 @@ spec:
             volumeMounts:
             - mountPath: /tmp
               name: tmp
-            - mountPath: /etc/chepb/rag-config.yaml
-              name: rag-config
-              subPath: rag-config.yaml
-              readOnly: true
-            - mountPath: /etc/chepb/moenv-config.yaml
-              name: moenv-config
-              subPath: moenv-config.yaml
-              readOnly: true
           volumes:
           - name: tmp
             emptyDir:
               sizeLimit: 200Mi
-          - name: rag-config
-            configMap:
-              name: chepb-rag-config
-              items:
-              - key: rag-config.yaml
-                path: rag-config.yaml
-          - name: moenv-config
-            configMap:
-              name: chepb-moenv-config
-              items:
-              - key: moenv-config.yaml
-                path: moenv-config.yaml

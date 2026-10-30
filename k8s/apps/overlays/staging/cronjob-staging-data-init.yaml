@@ -69,11 +69,9 @@ spec:
                     # 三支彼此獨立，任一失敗不阻擋其他兩支繼續跑（各自的增量水位機制
                     # 保證下次執行時，已成功的部分不會重工）。
                     echo "[staging-data-init] Step 1/3: sync_moj_laws"
-                    python -m chepb.cli.sync_moj_laws \
-                      --sync-scope /etc/chepb/rag-config.yaml || FAILED=1
+                    python -m chepb.cli.sync_moj_laws || FAILED=1
                     echo "[staging-data-init] Step 2/3: sync_moenv_interpretations"
-                    python -m chepb.cli.sync_moenv_interpretations \
-                      --sync-scope /etc/chepb/moenv-config.yaml || FAILED=1
+                    python -m chepb.cli.sync_moenv_interpretations || FAILED=1
                     echo "[staging-data-init] Step 3/3: sync_moenv_rules"
                     python -m chepb.cli.sync_moenv_rules || FAILED=1
                     echo "[staging-data-init] 完成"
@@ -119,27 +117,7 @@ spec:
               volumeMounts:
                 - mountPath: /tmp
                   name: tmp
-                - mountPath: /etc/chepb/rag-config.yaml
-                  name: rag-config
-                  subPath: rag-config.yaml
-                  readOnly: true
-                - mountPath: /etc/chepb/moenv-config.yaml
-                  name: moenv-config
-                  subPath: moenv-config.yaml
-                  readOnly: true
           volumes:
             - name: tmp
               emptyDir:
                 sizeLimit: 200Mi
-            - name: rag-config
-              configMap:
-                name: chepb-rag-config
-                items:
-                  - key: rag-config.yaml
-                    path: rag-config.yaml
-            - name: moenv-config
-              configMap:
-                name: chepb-moenv-config
-                items:
-                  - key: moenv-config.yaml
-                    path: moenv-config.yaml

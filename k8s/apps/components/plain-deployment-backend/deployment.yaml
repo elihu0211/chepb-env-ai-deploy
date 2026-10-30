@@ -369,12 +369,6 @@ spec:
             # 路徑兩邊必須一致，tests/unit/platform/test_metrics_multiprocess.py 驗證。
             - mountPath: /run/prometheus-multiproc
               name: prometheus-multiproc
-            # lifespan 啟動時讀此檔計算各業務 Dataset 名稱（Service Discovery by Name），
-            # 載入失敗則檢索 fail-closed。與 chepb-sync-moj-laws CronJob 共用同一 ConfigMap。
-            - mountPath: /etc/chepb/rag-config.yaml
-              name: rag-config
-              subPath: rag-config.yaml
-              readOnly: true
       volumes:
         # /tmp 的大小是推導值，不是估計：Starlette 把 multipart 上傳落地到這裡，同時處理中的上傳最多
         # = granian --workers（backend/Dockerfile）× 每個 worker 的並發上限（_MAX_CONCURRENT_INGEST）
@@ -401,12 +395,6 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 64Mi
-        - name: rag-config
-          configMap:
-            name: chepb-rag-config
-            items:
-              - key: rag-config.yaml
-                path: rag-config.yaml
         - name: severity-amount-tiers-seed
           configMap:
             name: chepb-regulations-seed

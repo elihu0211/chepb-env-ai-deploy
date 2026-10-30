@@ -207,13 +207,6 @@ replacements:
       - select: {kind: CronJob, name: chepb-run-golden-eval}
         fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=prometheus-multiproc]"]
         options: {create: true}
-  # 文件鏡像（OpenSpec source-document-mirror）：掛載隨主容器 volumeMounts 整組複製過來，golden eval 本身
-  # 不讀鏡像；同節點的 RWO PVC 可被多個 pod 掛載，所以直接複製 claim，不另建 emptyDir。
-  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=document-mirror]"}
-    targets:
-      - select: {kind: CronJob, name: chepb-run-golden-eval}
-        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=document-mirror]"]
-        options: {create: true}
   - source: {kind: ConfigMap, name: golden-eval-overrides, fieldPath: data.app}
     targets:
       - select: {kind: CronJob, name: chepb-run-golden-eval}

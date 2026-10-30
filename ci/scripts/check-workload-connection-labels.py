@@ -29,7 +29,7 @@ Detection is deliberately limited to manifest-visible *literal* evidence
 (inline-script hosts, ``psycopg.connect``/``redis://`` etc., literal
 env values) plus one code-level signal: a container that runs
 ``python -m chepb.cli.<mod>`` whose module source directly calls ``init_redis()``
-/ ``init_cache()`` dials state / cache Valkey (連線意圖在程式碼裡、不在 manifest
+/ ``init_cache()`` (published by the app contract, backend/deploy-contract.json) dials state / cache Valkey (連線意圖在程式碼裡、不在 manifest
 字面——2026-10-12 warm CronJob 改用 state Valkey 卻沒貼 valkey-access，egress 被擋，
 聽期迴圈空轉灌爆 Loki)。It does NOT infer from secret names or ``envFrom`` — those
 are unreliable (a secret mounted but never dialed is a false
@@ -51,12 +51,11 @@ from __future__ import annotations
 
 import re
 import sys
-from pathlib import Path
 
+import _app_contract
 from _np_manifest_lib import APP_OVERLAYS, all_containers, literal_text
 from _np_manifest_lib import kustomize_build as _kustomize_build
 from _np_manifest_lib import pod_template
-from _paths import REPO_ROOT
 
 from _exemptions import AnnotationExemptions
 
@@ -89,28 +88,19 @@ SIGNATURES: list[tuple[str, re.Pattern[str]]] = [
 # valkey-access 的獨立命中條件，不看後面接哪個 host。
 CACHE_HOST_RX = re.compile(r"(?:redis(?:s)?://\S*?@)?[a-z0-9.$(){}_-]*-valkey-cache\S*", re.I)
 
-# CLI 入口直接呼叫的連線初始化 → 需要的能力標籤。只看入口模組本身的直接呼叫，
-# 不追 import：追得越深越容易把「只在別的路徑才用到」的連線誤判成必須。
-CLI_MODULE_RX = re.compile(r"-m\s+(chepb\.cli\.\w+)")
-CLI_INIT_CAPS: list[tuple[str, re.Pattern[str]]] = [
-    ("valkey-access", re.compile(r"\binit_redis\s*\(")),
-    ("valkey-cache-access", re.compile(r"\binit_cache\s*\(")),
-]
-CLI_SRC_DIR = REPO_ROOT / "backend" / "src" / "chepb" / "cli"
+# CLI 入口直接呼叫的連線初始化 → 需要的能力標籤：由應用側契約發布（backend/deploy-contract.json 的
+# backend.cli_connection_caps，generate_deploy_contract.py 從 chepb/cli/*.py 推導）。這裡不讀應用原始碼。
+CLI_MODULE_RX = re.compile(r"-m\s+chepb\.cli\.(\w+)")
 
 
-def cli_init_caps(text: str, src_dir: Path = CLI_SRC_DIR) -> dict[str, str]:
+def cli_init_caps(text: str, table: dict[str, list[str]] | None = None) -> dict[str, str]:
     """``python -m chepb.cli.<mod>`` 的入口模組直接 init 了哪些 Valkey 池 → 能力標籤。"""
+    if table is None:
+        table = _app_contract.load()["backend"]["cli_connection_caps"]
     found: dict[str, str] = {}
     for mod in CLI_MODULE_RX.findall(text):
-        src = src_dir / f"{mod.rsplit('.', 1)[-1]}.py"
-        if not src.is_file():
-            continue
-        code = src.read_text(encoding="utf-8")
-        for cap, rx in CLI_INIT_CAPS:
-            m = rx.search(code)
-            if m and cap not in found:
-                found[cap] = f"{mod}: {m.group(0)})"
+        for cap in table.get(mod, []):
+            found.setdefault(cap, f"chepb.cli.{mod}（契約：直接 init 連線池）")
     return found
 
 
@@ -209,17 +199,13 @@ def _selftest() -> int:
         "valkey-access",
         "valkey-cache-access",
     }, "connecting to both must require both labels"
-    # CLI 入口程式碼直接 init_redis()/init_cache() → 對應能力，manifest 沒有任何字面連線也要抓到。
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as d:
-        (Path(d) / "run_x.py").write_text("async def run_once():\n    await init_redis()\n    await init_cache()\n")
-        (Path(d) / "run_y.py").write_text("async def run_once():\n    await init_cache()\n")
-        cmd = lambda mod: "\n".join(["python", "-m", f"chepb.cli.{mod}"])  # noqa: E731
-        assert set(cli_init_caps(cmd("run_x"), Path(d))) == {"valkey-access", "valkey-cache-access"}, "cli init_redis/init_cache"
-        assert set(cli_init_caps(cmd("run_y"), Path(d))) == {"valkey-cache-access"}, "cli init_cache only"
-        assert set(cli_init_caps(cmd("run_missing"), Path(d))) == set(), "missing module must be ignored"
-        assert set(cli_init_caps("python -c print(1)", Path(d))) == set(), "non-cli command"
+    # CLI 入口直接 init 連線池（由契約發布）→ 對應能力，manifest 沒有任何字面連線也要抓到。
+    table = {"run_x": ["valkey-access", "valkey-cache-access"], "run_y": ["valkey-cache-access"]}
+    cmd = lambda mod: "\n".join(["python", "-m", f"chepb.cli.{mod}"])  # noqa: E731
+    assert set(cli_init_caps(cmd("run_x"), table)) == {"valkey-access", "valkey-cache-access"}, "cli init_redis/init_cache"
+    assert set(cli_init_caps(cmd("run_y"), table)) == {"valkey-cache-access"}, "cli init_cache only"
+    assert set(cli_init_caps(cmd("run_missing"), table)) == set(), "module without connections must be ignored"
+    assert set(cli_init_caps("python -c print(1)", table)) == set(), "non-cli command"
     print("selftest OK")
     return 0
 

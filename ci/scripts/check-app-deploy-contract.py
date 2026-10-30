@@ -28,19 +28,17 @@ Dependencies: python3 + pyyaml
 """
 from __future__ import annotations
 
-import json
-import os
 import re
 import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
-from _paths import K8S, REPO_ROOT
+import _app_contract
+from _paths import K8S
 
 SCRIPT_NAME = "check-app-deploy-contract"
-DEFAULT_CONTRACT = REPO_ROOT / "backend" / "deploy-contract.json"
-SUPPORTED_SCHEMA = 1
+SUPPORTED_SCHEMA = _app_contract.SUPPORTED_SCHEMA
 
 BACKEND_DEPLOYMENT = K8S / "apps" / "components" / "plain-deployment-backend" / "deployment.yaml"
 BACKEND_SCALEDOBJECT = K8S / "apps" / "base" / "backend" / "scaledobject.yaml"
@@ -231,11 +229,11 @@ def run(contract: dict[str, Any], root: Path) -> list[str]:
 
 
 def main() -> int:
-    contract_path = Path(os.environ.get("CHEPB_APP_CONTRACT") or DEFAULT_CONTRACT)
-    if not contract_path.is_file():
-        info(f"ERROR: 找不到契約 {contract_path}")
+    try:
+        contract = _app_contract.load()
+    except (FileNotFoundError, ValueError) as exc:
+        info(f"ERROR: {exc}")
         return 1
-    contract = json.loads(contract_path.read_text(encoding="utf-8"))
     errors = run(contract, Path.cwd())
     for err in errors:
         info(f"ERROR: {err}")

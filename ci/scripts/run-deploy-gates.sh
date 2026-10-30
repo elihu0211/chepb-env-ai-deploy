@@ -76,12 +76,15 @@ run_check "Containerd Prune Retention" python3 infra/ci/scripts/check-containerd
 run_check "App Deploy Contract Selftest" python3 infra/ci/scripts/check-app-deploy-contract.py --selftest
 run_check "App Deploy Contract" python3 infra/ci/scripts/check-app-deploy-contract.py
 
-# 4. 跨界檢查：同時讀 infra/ 與應用側（待解耦）
-# 這幾支比對「部署清單」與「應用側的另一份來源」，拆倉後兩邊不在同一個 checkout，
-# 屆時要改成「應用側發布契約、部署側驗證契約」或移除；先集中放在這裡，別散在應用側 runner。
 # golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，
-# 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。
+# 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。
 run_check "Golden Eval Derives From Backend" python3 infra/ci/scripts/check-golden-eval-derives-from-backend.py
+
+# 4. 跨界檢查：同時讀 infra/ 與應用側（待解耦，只剩兩支）
+# 這兩支比對「部署清單」與「應用側的另一份來源」，拆倉後兩邊不在同一個 checkout：
+#   - Keycloak Theme Tokens：登入主題是前端資產，拆倉時整包（含 chepb-tokens.css）跟著前端走較自然。
+#   - Postgres Image Sync：CI 資料庫映像與正式區兩處各釘一份，由 Renovate 併成同一個 MR 升級；
+#     若改走契約，Renovate 的 MR 會因契約需重產而變紅，拆倉時應改成 CI 取部署倉的釘選。
 # 登入主題的色／圓角／字級／動效取自主 app 的 token 檔，不得手抄；gate 容器沒有 node_modules，
 # Tailwind 色板數值沿用 chepb-tokens.css 既有的（升 Tailwind 時由本機 hook 重產，見腳本檔頭）。
 run_check "Keycloak Theme Tokens" python3 scripts/ci/sync-keycloak-theme-tokens.py "$REPO_ROOT"

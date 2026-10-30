@@ -77,6 +77,10 @@ data:
     # 失敗，正式區 Langfuse 從整合以來實際從未寫入任何一筆 trace/score。
     ensure_bucket langfuse
 
+    # 原檔儲存（KbSourceStorePort）專用 bucket。使用者上傳的原檔與 RAGFlow 的 bucket 分開，
+    # 由專屬身分 chepb-kb-sources 存取（身分在 SealedSecret chepb-seaweedfs-s3-identities）。
+    ensure_bucket chepb-kb-sources
+
     # S3 lifecycle 規則的執行者。SeaweedFS 4.x 起 PutBucketLifecycleConfiguration 只把規則存進
     # bucket 設定，實際刪除由獨立的 lifecycle worker（weed admin＋weed worker）依規則逐物件
     # 執行；`weed server` 不內建它。官方 Operator Guide 原文：有規則卻沒有 worker 的 bucket

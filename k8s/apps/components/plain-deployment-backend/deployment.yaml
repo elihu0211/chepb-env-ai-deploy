@@ -241,6 +241,21 @@ spec:
               value: http://chepb-ragflow
             - name: GOTENBERG_URL
               value: http://chepb-gotenberg:3000
+            # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket；
+            # 不沿用 RAGFlow／管理員的 S3 憑證。optional：Secret chepb-kb-sources-s3 尚未建立時 pod 照常啟動
+            # （KNOWLEDGE_INGEST=ragflow 用不到它）；改成 worker 時缺憑證會在啟動階段明確失敗。
+            - name: KB_SOURCE_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-kb-sources-s3
+                  key: access_key_id
+                  optional: true
+            - name: KB_SOURCE_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-kb-sources-s3
+                  key: secret_access_key
+                  optional: true
             - name: ROLES_YAML_PATH
               value: /app/config/roles.yaml
             - name: SCORING_WEIGHTS_YAML_PATH

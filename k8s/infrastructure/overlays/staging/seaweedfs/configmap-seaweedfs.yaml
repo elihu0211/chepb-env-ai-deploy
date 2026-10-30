@@ -51,4 +51,27 @@ data:
     echo "Creating S3 bucket: chepb-staging-pg-backups"
     echo "s3.bucket.create -name chepb-staging-pg-backups" | weed shell -master 127.0.0.1:9333
 
+    # 原檔儲存（KbSourceStorePort）專用 bucket，專屬身分 chepb-kb-sources 存取。
+    # 上面幾個 bucket 用的「無條件 s3.bucket.create」對已存在的 bucket 不是 no-op（會清掉 bucket 的
+    # extended 屬性，其中包含 lifecycle 規則；細節見 prod 的 chepb-seaweedfs-config），所以這個新 bucket
+    # 改用「列得出來且不存在才建」的寫法，與 base 一致；filer 還沒就緒時 fs.ls 會失敗，必須等到成功才判斷。
+    list_buckets() {
+      out=$(echo "fs.ls /buckets" | weed shell -master 127.0.0.1:9333 2>&1) || return 1
+      case "$out" in *"error:"*) return 1 ;; esac
+      echo "$out"
+    }
+    ensure_bucket() {
+      until list=$(list_buckets); do
+        echo "waiting for filer (fs.ls /buckets)..."
+        sleep 2
+      done
+      if echo "$list" | grep -qx "$1"; then
+        echo "S3 bucket exists, skip: $1"
+      else
+        echo "Creating S3 bucket: $1"
+        echo "s3.bucket.create -name $1" | weed shell -master 127.0.0.1:9333
+      fi
+    }
+    ensure_bucket chepb-kb-sources
+
     wait $WEED_PID

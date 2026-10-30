@@ -335,4 +335,4 @@ images:
     newTag: bm-9cd687bc3b8995bf
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-8a04dfe573b9ff8a
+    newTag: pw-1fde966149b9e757

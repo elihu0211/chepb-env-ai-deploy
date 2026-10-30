@@ -1,6 +1,5 @@
 # 2026-08-24：prod 節點（TWCC 單節點，/data 掛 196G 磁碟）事故——containerd image
-# 累積到 97% 用量，觸發 Elasticsearch flood-stage watermark（>=95%）把索引鎖唯讀，
-# 連帶讓 RAGFlow /datasets 逾時、kg-extraction 整輪 crash-loop。查證發現：
+# 累積到 97% 用量，資料層寫入失敗、kg-extraction 整輪 crash-loop。查證發現：
 #
 # 1. kubelet 原生 image GC 其實已經正確設定（/etc/rancher/k3s/config.yaml 的
 #    image-gc-high-threshold=70／image-gc-low-threshold=60），且每 5 分鐘確實

@@ -1,14 +1,12 @@
-# Prod 專屬 litellm role 密鑰：base 預設 cnpg-staging-litellm-secret（比照 ragflow-worker 慣例），
+# Prod 專屬 litellm role 密鑰：base 預設 cnpg-staging-litellm-secret，
 # 這裡覆寫成 prod 專屬的 cnpg-litellm-secret。run-prisma-migrate initContainer 跟 main
 # container 各自獨立的 env block，兩處都要覆寫，否則 prod 的 migrate initContainer 會用
 # 不存在的 staging 密鑰名稱連線失敗（Init:Error）。
 #
 # openspec/changes/litellm-production-scaling：同一份覆寫邏輯延伸到 Redis——base 預設
 # staging-valkey／staging-valkey-secret，這裡覆寫成 prod 專屬的 chepb-valkey／
-# chepb-infra-secret（VALKEY_PASSWORD 鍵，跟既有 ragflow-doc-reconcile CronJob 的 prod
-# patch 引用同一顆密鑰，見 patches/ragflow-doc-reconcile-cronjob.yaml，避免這把密鑰在
-# prod 又長出第三份不同步的複本——先前已記過同款 VALKEY_PASSWORD
-# 雙來源不一致的教訓）。
+# chepb-infra-secret（VALKEY_PASSWORD 鍵）——沿用這顆既有密鑰，避免
+# prod 的 VALKEY_PASSWORD 出現多份不同步的來源）。
 apiVersion: apps/v1
 kind: Deployment
 metadata:

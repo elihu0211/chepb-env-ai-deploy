@@ -14,7 +14,7 @@ spec:
   # 改動的目的正是「去單點＋零停機」。這裡把 replicas 覆寫成 1 後繼承同一組
   # maxSurge/maxUnavailable，語意悄悄變成「0 或 1 個 pod」——單副本滾動時保證有一段
   # 零可用後端的空窗，等於默默重新引入 2026-06-19 那次要消除的單點問題（2026-08-25
-  # golden-eval h-09 診斷實測撞到：pod 重建後 55-66 秒內查詢仍失敗，RAGFlow embedding
+  # golden-eval h-09 診斷實測撞到：pod 重建後 55-66 秒內查詢仍失敗，embedding
   # 全斷）。
   # 改成 maxSurge:1/maxUnavailable:0：rollout 期間短暫多一個 pod，但這個 surge pod
   # 通過 /health（bootstrap.is_model_ready()，兩個模型都真的載入完成才 200，見

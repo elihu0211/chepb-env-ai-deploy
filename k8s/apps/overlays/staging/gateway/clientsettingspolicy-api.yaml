@@ -9,5 +9,5 @@ spec:
     kind: HTTPRoute
     name: chepb-staging-api
   body:
-    # RAGFlow MAX_CONTENT_LENGTH 官方預設為 128MB，此處調整為 512MB；後端同步使用相同上限。
+    # 請求本文上限 512MB（Gateway 預設 1MB 不夠文件上傳）；後端同步使用相同上限。
     maxSize: 512m

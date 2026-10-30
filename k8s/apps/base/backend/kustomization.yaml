@@ -7,7 +7,7 @@ kind: Kustomization
 #     同一秒產生 4 個 revision）
 #   - 舊 ReplicaSet 繼續讀舊名稱的 ConfigMap，滾動期間新舊 pod 各自讀到與自己相符的設定
 # 新建的 ConfigMap 不會觸發 Reloader（reload-on-create 預設關閉），兩者不會重複 rollout。
-# 同一慣例見 ../ragflow（ragflow-env）與 ../litellm（litellm-config）。
+# 同一慣例見 ../litellm（litellm-config）。
 configMapGenerator:
   # configmap-regulations-seed：改用 configMapGenerator + files:，避免 kustomize go-yaml
   # 在序列化 literal block 時吃掉 "source_article: 中文值" 冒號後的空格，導致 YAML parse error。

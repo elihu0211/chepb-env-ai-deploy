@@ -27,7 +27,7 @@ spec:
     - chepb-staging.envkm.thu.edu.tw
   rules:
     # /api/v1/health 經公網一律 404：它未經認證即回傳 commit 版本雜湊、
-    # environment 名稱，以及 postgres/valkey/ragflow 的逐項狀態——等於把
+    # environment 名稱，以及 postgres/valkey 的逐項狀態——等於把
     # 內部技術棧與版本一次交給任何人（2026-09-03 送測前對正式區實測確認）。
     # /api/v1/health/ready 同列：它回傳同一組依賴逐項狀態，只是就緒判定改成只看
     # postgres/valkey，洩露面跟 /api/v1/health 一樣，不擋等於留了條旁路。

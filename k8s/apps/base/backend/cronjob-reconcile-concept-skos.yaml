@@ -59,7 +59,7 @@ spec:
             - name: TZ
               value: Asia/Taipei
             # base 寫死 production（k8s env 優先於 envFrom）；staging overlay 覆蓋回 staging，
-            # 同 patch-audit-interpretation-ragflow-parity-cronjob.yaml 慣例。
+            # 同其他 staging CronJob patch 的慣例。
             - name: ENVIRONMENT
               value: production
             - name: JSON_LOGS

@@ -201,7 +201,7 @@ spec:
             resources:
               # 真實 LangGraph pipeline（檢索/分類/生成/評分節點），量級比照
               # plain-deployment-backend 的 backend 主 container，不是
-              # cronjob-ragflow-chunk-integrity-check.yaml 那種輕量 API-only job。
+              # 輕量 API-only job。
               requests:
                 cpu: "100m"
                 memory: "512Mi"

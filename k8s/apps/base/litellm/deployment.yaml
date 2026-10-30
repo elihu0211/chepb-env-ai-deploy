@@ -267,7 +267,7 @@ spec:
                   key: LITELLM_SALT_KEY
                   optional: true
             # store_model_in_db：primary/backup 供應商設定改走 Postgres + Admin API，
-            # 秒級生效不需重啟。base 預設 staging 密鑰名稱（比照 ragflow-worker 慣例），
+            # 秒級生效不需重啟。base 預設 staging 密鑰名稱，
             # prod overlay 用 patches/litellm-deployment.yaml 覆寫成 cnpg-litellm-secret。
             - name: _PG_PASS
               valueFrom:
@@ -322,7 +322,7 @@ spec:
               cpu: 100m
               # Guaranteed QoS（request=limit=3Gi，2026-07-25）：workers=1 後預算對齊 3Gi。
               # 舊 3Gi/4Gi Burstable 在節點壓力時 oom_score_adj 偏高，閘道反而比 Burstable
-              # 重負載（如 ragflow-worker）更容易被優先 OOM。CPU 維持 request≠limit（避免 CFS 硬節流）。
+              # 重負載（如 parse-worker）更容易被優先 OOM。CPU 維持 request≠limit（避免 CFS 硬節流）。
               # 2026-08-08 複查：雖然 6 天實測記憶體峰值僅約 1090Mi，遠低於 3Gi，但這個 3Gi
               # 數字是刻意讓 request=limit 換取 Guaranteed QoS 的優先權，不是沒依據的猜測值
               # ——下修 request 會破壞這個配對、讓它退回 Burstable，故意不動，只修 CPU。

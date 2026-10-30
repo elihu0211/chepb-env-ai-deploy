@@ -37,15 +37,14 @@ spec:
       # 所有可連線資料庫 CREATE EXTENSION（base 的 shared_preload_libraries: "" 屬
       # operator 固定參數，使用者值被忽略，不會蓋掉這個自動加入）。
       # https://cloudnative-pg.io/docs/devel/postgresql_conf
-      # max 10000：同一 instance 有 app／ragflow／keycloak／litellm 四個應用的語句；
+      # max 10000：同一 instance 有 app／keycloak／litellm 三個應用的語句；
       # track top：只記 client 送進來的頂層語句，正好對應「哪個呼叫方」。
       pg_stat_statements.max: "10000"
       pg_stat_statements.track: top
       # pg_test_timing 實測 12ns／loop（tsc），遠低於官方 100ns 門檻，計時開銷可忽略。
       # https://www.postgresql.org/docs/18/pgtesttiming.html
       track_io_timing: "on"
-      # 10MB 以上的暫存檔才記：staging ragflow 22 天 1.2M 個暫存檔（均 7MB）若全記約
-      # 每天數十 MB 原始日誌，仍遠低於叢集每天約 2GB 的總日誌量；prod 暫存檔極少。
+      # 10MB 以上的暫存檔才記，只留下異常大的暫存檔，不會洗版。
       log_temp_files: 10MB
       # 1s：backend app 角色 statement_timeout 15s，1s 以上已屬異常慢；目前 PG 日誌
       # 每天僅約 2–3MB，不會洗版。

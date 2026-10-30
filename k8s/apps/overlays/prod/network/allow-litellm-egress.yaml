@@ -10,7 +10,7 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # chepb-embedding（同 ns）— litellm 把 bge-m3 embedding 路由至此（RAGFlow 委派）
+    # chepb-embedding（同 ns）— litellm 把 bge-m3 embedding 路由至此
     - to:
         - podSelector:
             matchLabels:

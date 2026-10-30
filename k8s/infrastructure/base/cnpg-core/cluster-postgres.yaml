@@ -117,7 +117,7 @@ spec:
       # https://www.postgresql.org/docs/18/wal-configuration.html
       max_wal_size: 4GB
       # 320 = app role connectionLimit(220，見下方 managed.roles 註解) + keycloak(10)
-      # + litellm(20) = 250。RAGFlow 角色已移除，多出來的額度留給 CNPG 自身監控連線與人工 psql。
+      # + litellm(20) = 250，多出來的額度留給 CNPG 自身監控連線與人工 psql。
       # （2026-07-15 連接池稽核；原 200 未涵蓋 app role 實際 worst-case，見同區塊註解）。
       # max_connections 屬 postmaster-context 參數，CNPG 套用時會滾動重啟本 instance
       # （單機無 replica，重啟期間會有短暫連線中斷）。
@@ -148,15 +148,14 @@ spec:
       # 並在所有可連線資料庫 CREATE EXTENSION（上面 shared_preload_libraries: ""
       # 屬 operator 固定參數，使用者值被忽略，不會蓋掉這個自動加入）。
       # https://cloudnative-pg.io/docs/devel/postgresql_conf
-      # max 10000：同一 instance 有 app／ragflow／keycloak／litellm 四個應用的語句；
+      # max 10000：同一 instance 有 app／keycloak／litellm 三個應用的語句；
       # track top：只記 client 送進來的頂層語句，正好對應「哪個呼叫方」。
       pg_stat_statements.max: "10000"
       pg_stat_statements.track: top
       # pg_test_timing staging 實測 12ns／loop（tsc），遠低於官方 100ns 門檻，計時
       # 開銷可忽略。https://www.postgresql.org/docs/18/pgtesttiming.html
       track_io_timing: "on"
-      # 10MB 以上的暫存檔才記；prod 暫存檔量極少（staging 才有 ragflow 那批），
-      # 不會洗版。
+      # 10MB 以上的暫存檔才記；暫存檔量極少，不會洗版。
       log_temp_files: 10MB
       # 1s：backend app 角色 statement_timeout 15s，1s 以上已屬異常慢。
       log_min_duration_statement: 1s
@@ -208,7 +207,7 @@ spec:
           name: chepb-postgres-app
       # ⚠ cnpg-keycloak-secret is a CNPG provisioning secret only — it creates/owns this DB
       # role. Keycloak's own pod does NOT read it; KC_DB_USERNAME/KC_DB_PASSWORD come from
-      # chepb-infra-secret (see apps/base/keycloak/statefulset.yaml). Unlike the app/ragflow/
+      # chepb-infra-secret (see apps/base/keycloak/statefulset.yaml). Unlike the app/
       # litellm roles below (where the app reads the same CNPG-provisioning secret directly),
       # keycloak is the one exception with two separately-sealed secrets — rotate both if the
       # DB password ever changes.
@@ -220,13 +219,13 @@ spec:
         passwordSecret:
           name: cnpg-keycloak-secret
       # LiteLLM store_model_in_db owner（系統設定頁面自助管理 primary/backup 供應商）。
-      # database 由獨立 Database CRD（database-litellm.yaml）建立，同 ragflow 慣例。
+      # database 由獨立 Database CRD（database-litellm.yaml）建立，同 database-app.yaml 慣例。
       # 2026-09-22：20→25（staging 先行同步）。litellm 經 chepb-postgres Service 走
       # PgBouncer（transaction pooling），同一 (db, user) 的伺服器端連線最多可開到
       # pooler-rw.yaml 的 default_pool_size(20)＋reserve_pool_size(5)=25，角色上限
       # 20 會讓第 21 條被 Postgres 以 too many connections for role 拒絕。Pooler CRD
       # 沒有 per-database pool_size，max_user_connections 又是全域值（會連 app 一起
-      # 壓到 20），所以對齊點放在角色上限。keycloak／ragflow 直連 -rw，不受此上限。
+      # 壓到 20），所以對齊點放在角色上限。keycloak 直連 -rw，不受此上限。
       - name: litellm
         ensure: present
         login: true

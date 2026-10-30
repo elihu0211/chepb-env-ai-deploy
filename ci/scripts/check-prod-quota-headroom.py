@@ -55,7 +55,7 @@ BATCH_CLASS = "chepb-prod-batch"
 NS = "chepb"
 QUOTA = K8S / "infrastructure/base/namespace/resourcequota.yaml"
 # 跟 embedding 同機搶核的 CPU 密集批次：知識庫解析 worker（Docling／OCR）。它的 limits.cpu 就是它燒得到的量
-# （RAGFlow 時期三個 replica × 3 核實測合計 8.5 核），見 infra/k8s/apps/base/parse-worker/deployment.yaml。
+# （三個 replica × 3 核實測合計 8.5 核），見 infra/k8s/apps/base/parse-worker/deployment.yaml。
 PARSE_WORKER = ("Deployment", "chepb-parse-worker")
 
 

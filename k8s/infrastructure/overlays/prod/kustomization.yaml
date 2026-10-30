@@ -7,7 +7,7 @@ resources:
   - ../../base/network
   - infra/
 patches:
-  # 2026-10-30：RAGFlow 與 Elasticsearch 移出後，check-prod-quota-headroom 的推導值（steady＋surge）是 28Gi。
+  # requests.memory 配額取 check-prod-quota-headroom 的推導值（steady＋surge）28Gi。
   - target:
       kind: ResourceQuota
       name: chepb-quota

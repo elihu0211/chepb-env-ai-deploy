@@ -1,16 +1,16 @@
-# rag-config：八科三室、RAGFlow 桶名、MOJ 同步範圍。
+# rag-config：八科三室、dataset 桶名、MOJ 同步範圍。
 # ConfigMap chepb-rag-config 由 configMapGenerator 取自本檔，後端以 /etc/chepb/rag-config.yaml 載入。
 #
-# 桶名 = ragflow_dataset_prefix + 短名，不在程式硬編碼。
+# 桶名 = 前綴（下方 key）+ 短名，不在程式硬編碼。
 ragflow_dataset_prefix: "chepb-"
 
-# 法規、行政規則、函釋、自治法規都在 PostgreSQL reg.*，沒有 RAGFlow 桶。
+# 法規、行政規則、函釋、自治法規都在 PostgreSQL reg.*，沒有 dataset 桶。
 
 # 環保 e 櫃檯 FAQ。桶名 chepb-citizen-qa。切塊 qa。
 citizen_qa_dataset: "citizen-qa"
 citizen_qa_chunk_method: "qa"
 
-# 裁罰案例不走 RAGFlow，存在 reg.penalty_cases。
+# 裁罰案例存在 reg.penalty_cases。
 
 # departments：官網八科三室，同一層。
 # https://www.chepb.gov.tw/u4951294413482409063/a4SPage

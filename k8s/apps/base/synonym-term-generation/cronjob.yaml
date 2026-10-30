@@ -53,7 +53,7 @@ spec:
       # backoffLimit > 0 時失敗會在同一個 Job 內立刻再起一個 pod，而新 pod 會重新拿到
       # 一整份 settings.synonym_time_budget_s（55 分鐘）軟預算，activeDeadlineSeconds
       # 卻是 **Job 層級的累計**——兩者相加必然撞穿 3900s。2026-08-28 staging 實測即是
-      # 如此：第一個 pod 用滿 55 分鐘軟預算正常結束（但因 RAGFlow 全文下載逾時而
+      # 如此：第一個 pod 用滿 55 分鐘軟預算正常結束（但因全文下載逾時而
       # infra_failed → exit 1），第二個 pod 接著起、跑到第 10 分鐘撞 activeDeadlineSeconds
       # 被 SIGKILL，整個 Job 標 Failed，concurrencyPolicy: Forbid 再讓下一個整點跳過，
       # 排程節奏退化成「跑 65 分鐘被砍 → 空一輪 → 再被砍」。
@@ -80,7 +80,7 @@ spec:
             litellm-access: "true"
             embedding-access: "true"
             postgres-access: "true"
-            # 候選、水位、同義詞都在 PostgreSQL。這支排程不連 RAGFlow 或 Valkey。
+            # 候選、水位、同義詞都在 PostgreSQL。這支排程不連 Valkey。
         spec:
           serviceAccountName: chepb-backend
           automountServiceAccountToken: false

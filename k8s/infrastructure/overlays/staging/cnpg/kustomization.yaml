@@ -18,7 +18,7 @@ resources:
   # 這個真實差異。database-keycloak.yaml 曾經是 staging 專屬——2026-06-05 補上時
   # prod 還沒真的跑過，沒人發現 prod 其實同樣缺這個 Database CRD（TWCC bootstrap
   # 才第一次真正跑 prod，Keycloak 直接因為 database "keycloak" does not exist 起不來）。
-  # 現已併回 base/cnpg-core/database-keycloak.yaml，跟 app/ragflow/litellm 同樣待遇。
+  # 現已併回 base/cnpg-core/database-keycloak.yaml，跟 app/litellm 同樣待遇。
   - ../../../base/cnpg-core
 patches:
   - path: cluster-patch.yaml

@@ -22,7 +22,7 @@ spec:
   #
   # spec.description 上限 255 bytes（含中文會很快超），故詳細說明搬到這裡當註解，
   # description 欄位只留一行摘要。
-  description: 【業務租戶】彰化環保局法規諮詢平台（後端、前端、Keycloak、RAGFlow 等工作負載）
+  description: 【業務租戶】彰化環保局法規諮詢平台（後端、前端、Keycloak、解析 worker 等工作負載）
   sourceRepos:
     - https://gitlab.com/thuaisse-lab/chepb-1150011621.git
     # langfuse helm chart
@@ -109,7 +109,7 @@ spec:
         kind: CertificateRequest
       - group: acme.cert-manager.io
         kind: Order
-      # StatefulSet volumeClaimTemplate PVCs (seaweedfs / valkey / elasticsearch
+      # StatefulSet volumeClaimTemplate PVCs (seaweedfs / valkey
       # data volumes) are created by the StatefulSet controller and DELIBERATELY carry no
       # ownerReference — Kubernetes leaves them unowned so deleting the StatefulSet never
       # deletes its data. They thus have no argocd tracking annotation and ArgoCD flags

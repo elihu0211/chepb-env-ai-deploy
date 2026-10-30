@@ -1,0 +1,18 @@
+# staging 的 session pooler 只在資源上比 prod 小一號（環境規模較小），理由同 pooler-patch.yaml。
+# pool／timeout 參數全部繼承 base，不另覆寫，避免兩邊漂移。
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: chepb-postgres-pooler-session
+spec:
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+          resources:
+            requests:
+              cpu: 30m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi

@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - cluster-postgres.yaml
   - pooler-rw.yaml
+  - pooler-session.yaml
   - database-app.yaml
   - database-keycloak.yaml
   - database-litellm.yaml

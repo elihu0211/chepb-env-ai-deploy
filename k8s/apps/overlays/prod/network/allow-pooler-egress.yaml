@@ -1,20 +1,22 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-pooler-rw-egress
-  namespace: chepb-staging
+  name: allow-pooler-egress
+  namespace: chepb
 spec:
   podSelector:
     matchLabels:
-      cnpg.io/poolerName: chepb-postgres-pooler-rw
+      # 兩條車道（transaction／session）的 Pooler 共用同一份出口規則。
+      cnpg.io/podRole: pooler
   policyTypes:
     - Egress
   egress:
-    # Pooler → postgres primary
+    # Pooler → postgres primary (read/write queries)
     - to:
         - podSelector:
             matchLabels:
               cnpg.io/cluster: chepb-postgres
+              cnpg.io/podRole: instance
       ports:
         - protocol: TCP
           port: 5432

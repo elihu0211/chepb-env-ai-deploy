@@ -8,12 +8,26 @@ spec:
     - name: postgres
       port: 5432
       targetPort: 5432
-  # Routes to PgBouncer Pooler rather than postgres primary directly.
-  # All clients using "chepb-postgres" hostname go through the Pooler.
-  # Clients using "chepb-postgres-rw" (from CNPG-generated secrets) still go
-  # direct — backend DATABASE_URL migration tracked separately.
+  # transaction pooling 車道（cnpg-core/pooler-rw.yaml）：backend 請求路徑與 litellm。
+  # 應用程式碰得到 Postgres 的入口只有這條與下面的 chepb-postgres-session，
+  # 沒有任何 workload 直連 CNPG 的 chepb-postgres-rw。
   selector:
     cnpg.io/poolerName: chepb-postgres-pooler-rw
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-postgres-session
+  namespace: chepb
+spec:
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+  # session pooling 車道（cnpg-core/pooler-session.yaml）：LISTEN／NOTIFY、PgQueuer、
+  # session 層級 advisory lock、CronJob、migration 與 Keycloak。
+  selector:
+    cnpg.io/poolerName: chepb-postgres-pooler-session
 ---
 apiVersion: v1
 kind: Service

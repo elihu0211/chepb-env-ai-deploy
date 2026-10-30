@@ -31,7 +31,7 @@ resources:
   - allow-jobs-egress.yaml
   - allow-frontend-egress.yaml
   - allow-prometheus-scrape.yaml
-  - allow-pooler-rw-egress.yaml
+  - allow-pooler-egress.yaml
   - allow-backend-to-langfuse.yaml
   - allow-gotenberg-ingress.yaml
   - allow-gotenberg-egress.yaml

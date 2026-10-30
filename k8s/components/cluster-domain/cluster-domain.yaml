@@ -67,12 +67,6 @@ data:
   hostname-prod: ai.chepb.gov.tw
   url-prod: https://ai.chepb.gov.tw
 
-  # ── acme-http01 listener 用（prod 專屬 key，不可共用上面 staging 的
-  # hostname-wildcard——兩者是不同叢集但同一份 component 檔案，共用會讓改
-  # prod 這把 key 意外波及 staging 的 ACME 設定）。ai.chepb.gov.tw 目前只需
-  # 單一 host，不需要 wildcard。──
-  hostname-acme-prod: ai.chepb.gov.tw
-
   # ── Keycloak redirect / post-logout URIs（prod；不含 localhost，prod 沒有本機開發需求）──
   kc-redirect-uris-prod: '["https://ai.chepb.gov.tw/*","https://ai.chepb.gov.tw/api/v1/auth/sso/callback"]'
   kc-post-logout-uris-prod: "https://ai.chepb.gov.tw/login##+"

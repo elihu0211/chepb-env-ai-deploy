@@ -1,4 +1,19 @@
 # 對稱 overlays/staging/gateway/httproute-http-redirect.yaml：port 80 一律 301 到 https。
+#
+# 官方寫法：route 帶 spec.hostnames，redirect filter 不寫死 hostname。
+#   - hostnames 讓 route 只吃 ai.chepb.gov.tw 的請求（Gateway API 的 hostname
+#     交集規則），其他 Host 不會被這條 route 接住，也就不會被反射成
+#     https://<攻擊者的 Host>/（實測 `Host: evil.example.com` 回 404）。
+#   - requestRedirect.hostname 留空，Location 取請求的 Host；因為 route 已限定
+#     hostname，能走到這個 filter 的 Host 只有 ai.chepb.gov.tw。
+#
+# 歷史：!956 曾改成這個寫法，正式區隨即回歸成 404，後來退回在 filter 寫死
+# hostname。那次 404 不是寫法錯，而是 port 80 當時有兩個 listener：
+# acme-http01 與 chepb-prod-web 都是 ai.chepb.gov.tw，NGF 為 acme-http01
+# 建了一個獨立、attachedRoutes=0 的 server block，帶 hostnames 的 route 只掛在
+# 另一個，正常 Host 的請求落進空 block → 404。cluster-deploy !18 已移除
+# acme-http01 listener（chepb-prod-web 自己帶 hostname 並承接 ACME HTTP-01），
+# 雙 listener 的前提不復存在，所以恢復官方寫法。
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -11,6 +26,8 @@ spec:
       name: cluster-gateway
       namespace: nginx-gateway
       sectionName: chepb-prod-web
+  hostnames:
+    - ai.chepb.gov.tw # kustomize replacements 注入（hostname-prod），見 ../kustomization.yaml
   rules:
     - matches:
         - path:
@@ -20,21 +37,4 @@ spec:
         - type: RequestRedirect
           requestRedirect:
             scheme: https
-            # 明確指定重導目標主機，不從請求的 Host 標頭取。CRD 對這個欄位寫得
-            # 很清楚：「When empty, the hostname in the `Host` header of the
-            # request is used」——空著就是把攻擊者控制的 Host 反射進 Location
-            # （實測 `Host: evil.example.com` → `301 https://evil.example.com/`，
-            # 掃描器判為 Open Redirect / Host Header Injection）。
-            #
-            # !956 曾嘗試改用 route 層 `hostnames:` 來收，那是錯的做法且造成
-            # 正式區回歸：port 80 上有兩個 listener，acme-http01 的 hostname 是
-            # ai.chepb.gov.tw，NGF 會為它建一個獨立的 server block；該 block
-            # attachedRoutes=0。route 一旦宣告 hostname 就只留在 hostname-less
-            # 的 chepb-prod-web（default server），正常 Host 的請求反而落進 acme
-            # 那個空 block → 404，HTTP→HTTPS 轉址整個壞掉。
-            #
-            # 正確做法是 route 維持不宣告 hostnames（才會出現在所有 port-80
-            # server block、包含 ai.chepb.gov.tw 那個），把「不要反射」這件事
-            # 收在 filter 自己的 hostname 欄位上。兩件事本來就該分開。
-            hostname: ai.chepb.gov.tw # kustomize replacements 注入，見 ../kustomization.yaml
             statusCode: 301

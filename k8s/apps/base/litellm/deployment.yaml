@@ -73,8 +73,8 @@ spec:
         runAsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
-      # litellm-non_root image 有 node 但無 npm（v1.84.2 才恢復，main-stable 目前尚未跟上，
-      # 2026-07-02 實測確認）；prisma-python 執行 migrate 時偵測不到 npm 會 fallback 去
+      # litellm-non_root image 有 node 但無 npm（官方說 v1.84.2 恢復，但 main-stable 一直沒跟上：
+      # 2026-07-02 實測無，2026-10-30 對 v1.106.6 重測仍無）；prisma-python 執行 migrate 時偵測不到 npm 會 fallback 去
       # bootstrap 整套 nodeenv（下載 ~450MB 到 /tmp，每個 pod 各自重下載一次，撐爆 emptyDir
       # 被 kubelet evict）。這裡預先把 node:22-slim 的 npm（僅 18MB，image layer 由節點快取、
       # 非每次網路重下載）複製進共用 volume，main container 用 PATH 指到它，
@@ -134,7 +134,7 @@ spec:
           # image digest 用 YAML anchor 與下方 main container 共用同一個值（非各自複製一份字串），
           # 結構上就不可能兩處各改各的、漂到不同版本——同一份 prisma schema/migrations 才對得上
           # 同一個 DB 狀態。Re-pin 時只需改這一處。
-          image: &litellm_image ghcr.io/berriai/litellm-non_root@sha256:4f2dcc36fe5d251013dd40a65d63fa7f3291c8f2db6d0634b6e4997ad7950257
+          image: &litellm_image ghcr.io/berriai/litellm-non_root@sha256:6363e53f135dafbf4a68fac25f77aec3f2b99be37665e8c5f623a952637c220b
           command:
             - prisma
             - migrate
@@ -187,7 +187,7 @@ spec:
           # digest bump 觸發）。non_root 變體官方烘焙 HOME=/app、PRISMA_BINARY_CACHE_DIR、
           # XDG_CACHE_HOME 於 /app（755，任何 UID 可讀）+ PRISMA_OFFLINE_MODE=true（不需執行期
           # 下載）；UID 1000 零額外設定即可用。勿改回一般 litellm image。
-          # Pinned by digest（main-stable as of 2026-07）。公開 image，無需 pull secret。
+          # Pinned by digest（v1.106.6，即 2026-10-30 的 main-stable）。公開 image，無需 pull secret。
           # Re-pin： kubectl -n chepb get pod -l app=litellm-proxy -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
           # YAML anchor 共用上方 run-prisma-migrate initContainer 的同一個值（見該處註解）。
           image: *litellm_image

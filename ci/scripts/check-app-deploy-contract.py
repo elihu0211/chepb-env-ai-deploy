@@ -15,6 +15,8 @@ check-app-deploy-contract.py
   - 設定：llm-config.env 含契約要求的 key=value。
   - 指標：backend Deployment 掛了 PROMETHEUS_MULTIPROC_DIR 目錄，且是 emptyDir。
   - 發布：ArgoCD ApplicationSet 追的 ref == 應用發布環境指標的 tag。
+  - 本機同步：`.env` 同步腳本向叢集讀的每個 Secret key／ConfigMap key，清單裡都有宣告
+    （SealedSecret 的 encryptedData、kustomize 的 configMapGenerator／ConfigMap、CNPG Cluster）。
   - 排空預算：preStop sleep + workers-kill-timeout < terminationGracePeriodSeconds（留時間讓 granian
     自己收尾，而不是整個容器被 kubelet SIGKILL）。
   - KEDA：ScaledObject 閾值 == 每 Pod 閘門容量 × 目標使用率；查詢只指向 active backend 且含兩個飽和訊號。
@@ -28,6 +30,7 @@ Dependencies: python3 + pyyaml
 """
 from __future__ import annotations
 
+import functools
 import re
 import sys
 from pathlib import Path
@@ -47,6 +50,11 @@ ALERT_RULES = K8S / "apps" / "base" / "alerts" / "chepb-alerts.yaml"
 LLM_CONFIG_ENV = K8S / "apps" / "base" / "backend" / "llm-config.env"
 APPSET = K8S / "argocd" / "appset-chepb-apps.yaml"
 OVERLAYS = K8S / "apps" / "overlays"
+STAGING_SEALED = OVERLAYS / "staging" / "sealed-secrets"
+CONFIGMAP_KUSTOMIZE_DIRS = (K8S / "apps" / "base" / "backend", OVERLAYS / "staging")
+INFRASTRUCTURE = K8S / "infrastructure"
+# CNPG 依 Cluster 自動產生的 `<cluster>-app` Secret，不經 SealedSecret；改驗 Cluster 有宣告。
+CNPG_APP_SECRETS = {"chepb-postgres-app": "chepb-postgres"}
 
 _UNITS = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "K": 10**3, "M": 10**6, "G": 10**9, "k": 10**3, "m": 2**20}
 # 本專案自己輸出的指標前綴；外部 exporter 的指標名不在契約內。
@@ -210,6 +218,85 @@ def check_env_tag_ref(contract: dict[str, Any], appset: dict[str, Any]) -> list[
     return [] if actual == expected else [f"ArgoCD 追的 ref {actual!r} != 應用發布的環境指標 {expected!r}"]
 
 
+def sealed_secret_keys(root: Path) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for path in sorted((root / STAGING_SEALED).glob("*.yaml")):
+        for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            if not doc or doc.get("kind") != "SealedSecret":
+                continue
+            name = ((doc["spec"].get("template") or {}).get("metadata") or {}).get("name") or doc["metadata"]["name"]
+            out.setdefault(name, set()).update(doc["spec"].get("encryptedData") or {})
+    return out
+
+
+# 頂層 `kind: Cluster`。infrastructure/ 底下有近 1 MB 的 CRD 檔（頂層 kind 是 CustomResourceDefinition，
+# `kind: Cluster` 只以縮排形式出現在 spec.names），先以文字預篩再解析，判準仍由 YAML 結構決定。
+_TOP_LEVEL_CLUSTER_KIND = re.compile(r"^kind:\s*Cluster\s*$", re.MULTILINE)
+
+
+def cnpg_cluster_names(root: Path) -> set[str]:
+    names: set[str] = set()
+    for path in (root / INFRASTRUCTURE).rglob("*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        if not _TOP_LEVEL_CLUSTER_KIND.search(text):
+            continue
+        for doc in yaml.safe_load_all(text):
+            if doc and doc.get("kind") == "Cluster" and str(doc.get("apiVersion", "")).startswith("postgresql.cnpg.io"):
+                names.add(doc["metadata"]["name"])
+    return names
+
+
+def configmap_keys(root: Path, name: str) -> set[str]:
+    """configMapGenerator（envs／literals）與 resources 內 ConfigMap 的 data，兩種寫法都認。"""
+    keys: set[str] = set()
+    for rel in CONFIGMAP_KUSTOMIZE_DIRS:
+        kdir = root / rel
+        kust = yaml.safe_load((kdir / "kustomization.yaml").read_text(encoding="utf-8")) or {}
+        for gen in kust.get("configMapGenerator") or []:
+            if gen.get("name") != name:
+                continue
+            for env_file in gen.get("envs") or []:
+                for line in (kdir / env_file).read_text(encoding="utf-8").splitlines():
+                    m = re.match(r"^\s*([A-Za-z0-9_]+)=", line)
+                    if m:
+                        keys.add(m.group(1))
+            keys.update(lit.split("=", 1)[0] for lit in gen.get("literals") or [])
+        for res in kust.get("resources") or []:
+            path = kdir / res
+            if not (path.is_file() and path.suffix in {".yaml", ".yml"}):
+                continue
+            for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+                if doc and doc.get("kind") == "ConfigMap" and doc["metadata"]["name"] == name:
+                    keys.update(doc.get("data") or {})
+    return keys
+
+
+def check_env_sync_sources(
+    contract: dict[str, Any],
+    sealed: dict[str, set[str]],
+    cnpg: set[str],
+    configmap_keys_of: Any,
+) -> list[str]:
+    sources = contract["backend"]["env_sync_sources"]
+    if not sources or not sealed or not cnpg:
+        return ["env_sync_sources 為空，或清單裡讀不到任何 SealedSecret／CNPG Cluster：守門會空轉"]
+    problems: list[str] = []
+    for key, src in sorted(sources.items()):
+        kind, name, field = src["kind"], src["name"], src["field"]
+        if kind == "secret" and name in CNPG_APP_SECRETS:
+            if CNPG_APP_SECRETS[name] not in cnpg:
+                problems.append(f"{key}: CNPG Cluster {CNPG_APP_SECRETS[name]} 未宣告")
+        elif kind == "secret":
+            if field not in sealed.get(name, set()):
+                problems.append(f"{key}: SealedSecret {name} 沒有 {field}")
+        elif kind == "configmap":
+            if field not in configmap_keys_of(name):
+                problems.append(f"{key}: ConfigMap {name} 的 kustomize 來源沒有 {field}")
+        else:
+            problems.append(f"{key}: 未知來源種類 {kind}")
+    return problems
+
+
 def run(contract: dict[str, Any], root: Path) -> list[str]:
     if contract.get("schema_version") != SUPPORTED_SCHEMA:
         return [f"契約 schema_version {contract.get('schema_version')} 不是本腳本支援的 {SUPPORTED_SCHEMA}"]
@@ -225,6 +312,14 @@ def run(contract: dict[str, Any], root: Path) -> list[str]:
     errors.extend(check_required_config_env(contract, llm_lines))
     errors.extend(check_metrics_mount(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT))))
     errors.extend(check_env_tag_ref(contract, yaml.safe_load((root / APPSET).read_text(encoding="utf-8"))))
+    errors.extend(
+        check_env_sync_sources(
+            contract,
+            sealed_secret_keys(root),
+            cnpg_cluster_names(root),
+            functools.cache(lambda name: configmap_keys(root, name)),
+        )
+    )
     return errors
 
 
@@ -249,6 +344,11 @@ def _selftest() -> int:
         "release": {"env_tag_ref_template": "refs/tags/deploy/{env}"},
         "embedding": {"env_keys": ["EMBEDDING_MAX_BATCH", "RERANKER_ONNX_DIR"]},
         "backend": {
+            "env_sync_sources": {
+                "A": {"kind": "secret", "name": "app-secret", "field": "K1"},
+                "B": {"kind": "configmap", "name": "llm-cm", "field": "M1"},
+                "C": {"kind": "secret", "name": "chepb-postgres-app", "field": "password"},
+            },
             "upload": {"max_bytes": 536870912},
             "metrics": {"exported": ["chepb_known_metric"], "multiproc_dir": "/run/prom"},
             "required_config_env": {"LLM_VISION_MODEL": "vision"},
@@ -318,6 +418,18 @@ def _selftest() -> int:
     assert check_env_tag_ref(contract, appset) == []
     appset["spec"]["template"]["spec"]["source"]["targetRevision"] = "main"
     assert check_env_tag_ref(contract, appset), "追錯 ref 必須擋"
+    sealed = {"app-secret": {"K1", "K2"}}
+    cm = {"llm-cm": {"M1"}}.get
+    assert check_env_sync_sources(contract, sealed, {"chepb-postgres"}, lambda n: cm(n, set())) == []
+    assert check_env_sync_sources(contract, {"app-secret": {"K2"}}, {"chepb-postgres"}, lambda n: cm(n, set())), (
+        "SealedSecret 缺 key 必須擋"
+    )
+    assert check_env_sync_sources(contract, {"other": {"K1"}}, {"chepb-postgres"}, lambda n: cm(n, set())), (
+        "缺 SealedSecret 必須擋"
+    )
+    assert check_env_sync_sources(contract, sealed, {"chepb-postgres"}, lambda _n: set()), "缺 ConfigMap key 必須擋"
+    assert check_env_sync_sources(contract, sealed, {"other"}, lambda n: cm(n, set())), "缺 CNPG Cluster 必須擋"
+    assert check_env_sync_sources(contract, {}, set(), lambda _n: set()), "讀不到任何清單時守門空轉必須擋"
     print(f"{SCRIPT_NAME} selftest OK")
     return 0
 

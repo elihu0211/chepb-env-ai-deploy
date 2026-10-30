@@ -86,10 +86,6 @@ spec:
               # requests 一併從 256Mi 提到 512Mi 對齊實測穩態用量——Burstable QoS 下
               # requests 遠低於實際用量的 Pod 在節點記憶體壓力時會被優先驅逐。兩區 quota
               # 都容得下（staging 33.3/40Gi、prod 27.9/38Gi，且這支一週只跑一次）。
-              #
-              # 姊妹支 chepb-audit-interpretation-ragflow-parity 維持 384Mi 不動：那支是
-              # 一次資料庫查詢 + RAGFlow 分頁的集合對帳（只比對 document_no 集合，不抓網站、
-              # 不持有全文），工作負載性質不同，沒有證據顯示它有同樣的壓力。
               requests:
                 cpu: "100m"
                 memory: "512Mi"

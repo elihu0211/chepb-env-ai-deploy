@@ -28,7 +28,7 @@ globalDefault: false
 preemptionPolicy: Never
 description: "chepb staging online workloads — preferred for scheduling and eviction survival on the staging cluster."
 ---
-# Bulk / best-effort parse workloads (RAGFlow OCR worker). Lower than chepb-prod /
+# Bulk / best-effort parse workloads (parse worker). Lower than chepb-prod /
 # chepb-staging so kubelet evicts these first under memory pressure, protecting
 # online paths (LiteLLM, backend, web). Owned by prod overlay with the other classes.
 apiVersion: scheduling.k8s.io/v1

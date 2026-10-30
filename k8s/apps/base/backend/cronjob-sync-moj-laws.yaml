@@ -54,12 +54,12 @@ spec:
             image: backend
             imagePullPolicy: IfNotPresent
             # sync_moenv_rules 原本用 && 串在這裡執行；改成獨立 CronJob（cronjob-sync-moenv-rules.yaml），
-            # 避免這支任何一筆錯誤（例如單一 RAGFlow parse 失敗）就讓 sync_moenv_rules 整週被短路跳過。
+            # 避免這支任何一筆錯誤（例如單一條文解析失敗）就讓 sync_moenv_rules 整週被短路跳過。
             # Agency 抽取（LawCategory／組織法沿革）已掛在 sync_moj_laws 同進程，無需另開 CronJob。
             # --penalty-time-budget-seconds 3600（1h）：法規同步本身 <30 分鐘，罰則抽取
             # 首輪是全量（prompt 指紋改版讓全部條文重進 backlog，2026-09-03 實測現行法規
             # 14,629 條）。依同日 --force 全量重跑的實測速率推算：命中裁罰關鍵字、真的送
-            # LLM 的約 735 條（classify_article.done 實計），其餘只付一次 RAGFlow 取全文的
+            # LLM 的約 735 條（classify_article.done 實計），其餘只付一次取全文的
             # 成本；併發 5 之下首輪約 30~40 分鐘，1h 有餘裕。日常增量遠小於此。
             # 兩者加總（0.5h + 1h）遠在 activeDeadlineSeconds 4h 之內，符合「預算加總 <
             # 硬 deadline」的既有慣例（見 kg-extraction/cronjob.yaml 時間預算斷路說明）。

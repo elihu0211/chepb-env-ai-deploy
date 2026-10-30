@@ -41,7 +41,7 @@ spec:
         metadata:
           labels:
             app: chepb-probe-structured-output-window
-            # 只打 LLM：不查 DB／RAGFlow。
+            # 只打 LLM：不查 DB。
             litellm-access: "true"
         spec:
           serviceAccountName: chepb-backend

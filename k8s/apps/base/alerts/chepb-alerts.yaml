@@ -106,7 +106,7 @@ spec:
         # PVCUsageHigh 已於 2026-09-01 移除，不要再加回來。移除理由（實機查證，非推測）：
         # 本叢集所有 StorageClass 都是 rancher.io/local-path（chepb-ssd／chepb-standard／
         # local-path 三者同一個 provisioner），PV 實體是節點上的目錄而非獨立 volume。
-        #   1. kubelet 對 chepb 命名空間的 5 顆 PVC（含 es-data-chepb-elasticsearch-0）
+        #   1. kubelet 對 chepb 命名空間的 PVC
         #      完全不輸出 kubelet_volume_stats_* 數列——這條規則的 namespace 篩選永遠
         #      匹配到空集合，結構上不可能觸發。它在畫面上像是覆蓋，實際上從來不會響。
         #   2. 少數有輸出的（langfuse-prod）值也是錯的：8Gi 的 PVC 回報 used=160GB，
@@ -117,19 +117,14 @@ spec:
 
     - name: chepb.node
       rules:
-        # 2026-09-01：門檻式從 mountpoint="/" 放寬到全部真實檔案系統。原本寫死 "/" 讓
-        # 這條告警在 2026-08-28 事故中**正確地沒有觸發**——因為滿的不是 "/"。實測
-        # Prometheus 三十天歷史：事故窗口內 "/" 最低仍有 85% 可用，真正被填滿的是
-        # /data（/dev/vdb，本叢集 local-path PV 的實際落點）：08-26 尚有 18% 可用，
-        # 08-28 06:00 掉到 3.9%，跨過 Elasticsearch 的 flood-stage 水位（預設剩 5%），
-        # ES 對索引下 read-only-allow-delete 封鎖，3,521 份文件 parse 失敗。整套告警
-        # 沒有任何一條在看那顆磁碟。
+        # 門檻式涵蓋全部真實檔案系統，不限 mountpoint="/"。實測 Prometheus 三十天歷史：
+        # "/" 最低仍有 85% 可用，真正會被填滿的是 /data（/dev/vdb，本叢集 local-path PV
+        # 的實際落點），所以告警必須看每一顆真實檔案系統。
         #
-        # 三段門檻刻意對齊 Elasticsearch 自己的三個 watermark，讓告警語意與下游行為
-        # 一致，而不是另外發明一組數字：
-        #   low  (85% used／剩 15%) → warning，還有數天緩衝
-        #   high (90% used／剩 10%) → ES 開始把分片搬離該節點
-        #   flood(95% used／剩  5%) → ES 下 read-only 封鎖，寫入全失敗＝語料掉出檢索
+        # 三段門檻（以剩餘可用百分比表示）：
+        #   剩 15% → warning，還有數天緩衝
+        #   剩 10% → 資料層寫入與壓縮的暫存空間開始吃緊
+        #   剩  5% → 資料庫與物件儲存隨時可能因寫入失敗而停擺
         - alert: NodeDiskSpaceFillingUp
           expr: |
             (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|ramfs|squashfs|fuse.*"}
@@ -141,8 +136,8 @@ spec:
             summary: "Node filesystem {{ $labels.mountpoint }} below 15% free"
             description: >-
               Node {{ $labels.instance }} 的 {{ $labels.mountpoint }}（{{ $labels.device }}）
-              只剩 {{ $value | humanizePercentage }} 可用。低於 10% 時 Elasticsearch 會開始搬離分片，
-              低於 5% 會對索引下 read-only 封鎖，屆時所有解析寫入都會失敗。
+              只剩 {{ $value | humanizePercentage }} 可用。低於 10% 時資料層的暫存與壓縮空間開始吃緊，
+              低於 5% 資料庫與物件儲存的寫入隨時可能失敗。
 
         - alert: NodeDiskSpaceCritical
           expr: |
@@ -152,12 +147,11 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: "Node filesystem {{ $labels.mountpoint }} at Elasticsearch flood-stage watermark"
+            summary: "Node filesystem {{ $labels.mountpoint }} below 6% free"
             description: >-
               Node {{ $labels.instance }} 的 {{ $labels.mountpoint }}（{{ $labels.device }}）
-              只剩 {{ $value | humanizePercentage }} 可用，已進入或逼近 Elasticsearch flood-stage
-              水位（剩 5%）。ES 會對索引下 read-only-allow-delete 封鎖，此後所有 parse 寫入失敗
-              且不會自動解除——2026-08-28 正是如此讓 3,521 份文件掉出檢索範圍。
+              只剩 {{ $value | humanizePercentage }} 可用，已逼近寫滿。資料庫與物件儲存的寫入
+              隨時可能失敗，kubelet 也會開始驅逐 pod；立即清出空間或擴充磁碟。
 
         # 2026-09-29：/data 早期預警——要在 kubelet 開始驅逐 pod 之前響。
         #
@@ -376,7 +370,7 @@ spec:
 
         # traditional-chinese-output-guarantee：繁體正規化實際改寫文字的次數（見
         # `chepb_traditional_chinese_rewrite_total`，platform/metrics.py）。判準是相對
-        # 基線的上升，不是絕對次數——實測 RAGFlow 檢索內容與正常繁體輸出本來就不含簡體
+        # 基線的上升，不是絕對次數——實測檢索內容與正常繁體輸出本來就不含簡體
         # 專有字元，這個計數器的健康基線接近 0；偶發一次改寫（例如模型抽到罕見詞）不代表
         # 故障，持續且顯著高於自身近期基線才代表生成模型或上游 persona 注入已經改變。
         #
@@ -402,20 +396,20 @@ spec:
             description: >-
               {{ $labels.namespace }} 的 layer={{ $labels.layer }} 傳輸出口繁體正規化在過去 1
               小時改寫了 {{ $value }} 次，顯著高於近 6 小時的每小時基線。健康基線接近 0
-              （RAGFlow 檢索內容與正常輸出不含簡體專有字元）；持續上升代表 user-facing
+              （檢索內容與正常輸出不含簡體專有字元）；持續上升代表 user-facing
               生成模型的中文先驗已偏簡體，或上游 persona 注入已改變。查系統設定頁的
               「測試連線」中文品質探測結果，必要時切換 primary／backup 供應商。
 
         # 法規諮詢證據準備的投機執行（regulations `_evidence_speculation.py`）：分類 LLM 跑的
         # 同時就用預測請求跑完整個檢索子圖，分類後請求不等就丟掉重跑。丟棄的每一次都是整條
-        # 檢索（RAGFlow、兩次 cross-encoder）白做，丟得多代表投機花的比省的多——
+        # 檢索（知識庫查詢、兩次 cross-encoder）白做，丟得多代表投機花的比省的多——
         # 2026-09-05 adaptive-rag-v2 退場的理由之一正是丟棄率沒人看得到。
         #
         # 分母只算「需要證據、而且有投機」的輪次：not_needed（分類判閒聊／拒答主動取消，本來
         # 就不需要證據）與 absent（沒有投機可拿）不算。分子是其中沒被採用的：mismatch、
         # failed、task_cancelled、expired、evicted、superseded。
         #
-        # 門檻 50%：過半的投機白做時，它在 embedding 閘門與 RAGFlow 上加的負載已經比省下的
+        # 門檻 50%：過半的投機白做時，它在 embedding 閘門與知識庫查詢上加的負載已經比省下的
         # 延遲貴。這是初始值，沒有上線基準可回測，觸發後先看 field label（mismatch 時第一個
         # 不相等的欄位）判斷是預測哪一步系統性錯了。窗口與樣本下限比照
         # GenerationDegradedRatioHigh（流量陣發，短窗湊不到分母）。
@@ -446,7 +440,7 @@ spec:
               {{ $value | humanizePercentage }} 的投機證據準備沒被採用、整條檢索白做。
               先看 chepb_regulations_evidence_speculation_total 的 outcome／field 分布：
               mismatch 集中在某個 field 代表 predict_turn_state 對該欄位的預測系統性錯誤；
-              failed／task_cancelled 偏高則查檢索子圖本身（RAGFlow、reranker）。
+              failed／task_cancelled 偏高則查檢索子圖本身（知識庫查詢、reranker）。
 
     # 使用者感受得到的延遲（SLO）。
     #
@@ -528,7 +522,7 @@ spec:
               {{ $labels.namespace }} 過去 1 小時的非串流 /api/v1/* 請求有 {{ $value | humanizePercentage }}
               超過 1 秒（p95 門檻 5%，至少 50 筆）。先用 http_request_duration_seconds_bucket 依
               handler 拆開看是哪支端點、是否集中在單一 pod（rollout、冷啟動），再查它依賴的
-              PostgreSQL／RAGFlow。
+              PostgreSQL。
 
         # 首字延遲（TTFT）：請求開始到使用者看到第一段答案內容——逐字串流端點是第一個
         # TEXT_MESSAGE_CONTENT，法規諮詢是答案草稿事件（見 RunUsageRecorder）。
@@ -680,9 +674,9 @@ spec:
         # 2026-08-12 事故：chepb-embedding 的 PriorityInferenceGate 持續飽和 44+ 小時
         # （/v1/embeddings 503 累計破千次）完全沒有觸發任何告警——現有的 NodeCPUPressureHigh
         # （cluster-critical-alerts.yaml）是間接訊號，這次事故期間節點總 CPU 使用率只有
-        # 65%，未達那條規則的 PSI 門檻；chepb.ragflow/chepb.penalty_embed 兩組現有告警
-        # 也只涵蓋「embedding 飽和造成的下游症狀」（ingest deferred backlog、裁罰案例
-        # embed backlog），不是 gate 自身飽和訊號本身。是手動翻 log 才發現，不是被通知的。
+        # 65%，未達那條規則的 PSI 門檻；chepb.penalty_embed 這組現有告警
+        # 也只涵蓋「embedding 飽和造成的下游症狀」（裁罰案例 embed backlog），
+        # 不是 gate 自身飽和訊號本身。是手動翻 log 才發現，不是被通知的。
         #
         # 直接錨定 gate 自己的 _GATE_ACQUIRE_TOTAL 計數器（interactive tier 的
         # saturated/總嘗試次數比率），不是 chepb_embedding_gate_wait_seconds 這個
@@ -714,8 +708,8 @@ spec:
               過去 10 分鐘內，interactive tier（即時使用者查詢，非 batch 背景工作）向
               共用推論閘門申請 slot 有 {{ $value | humanizePercentage }} 被判定飽和
               （等不到 slot、503）——regulations/smart_query/petitions 的檢索品質可能正在
-              降級。查是否有已知的 batch 工作（KG extraction／裁罰 backfill／RAGFlow
-              force-resync）同時在跑（GET /admission 呼叫來源、`kubectl logs
+              降級。查是否有已知的 batch 工作（KG extraction／裁罰 backfill／知識庫
+              重新嵌入）同時在跑（GET /admission 呼叫來源、`kubectl logs
               chepb-embedding-* | grep 'POST /embed'` 的來源 IP），這是最常見的觸發
               因素但不是唯一可能；也可能是純粹的 capacity=1 吞吐跟不上目前真實流量，
               非單一事件觸發（見 project-embedding-gate-priority-scheduling-design
@@ -785,7 +779,7 @@ spec:
             summary: "{{ $labels.job }} 無法連線（namespace={{ $labels.namespace }}）"
             description: >
               redis_exporter 對 {{ $labels.job }} 的 PING 已連續 2 分鐘失敗。這是
-              chepb-valkey（session/SSO/限流/RAGFlow 佇列）或 chepb-valkey-cache
+              chepb-valkey（session/SSO/限流/任務佇列）或 chepb-valkey-cache
               （可重算快取）其中一顆的 exporter 本身回報，先查對應 pod 是否在
               CrashLoopBackOff／OOMKilled。
 
@@ -805,7 +799,7 @@ spec:
           annotations:
             summary: "chepb-valkey 記憶體使用率 > 85%（noeviction，快要拒絕寫入）"
             description: >
-              chepb-valkey 只放不可淘汰的 state（session/SSO/限流/RAGFlow 佇列），
+              chepb-valkey 只放不可淘汰的 state（session/SSO/限流/任務佇列），
               打滿後 maxmemory-policy=noeviction 會直接拒絕寫入，不是悄悄淘汰掉一筆
               資料。檢查是不是有異常來源在灌 key（`INFO keyspace`／`--bigkeys`），
               或是真的需要調高 --maxmemory（見同檔 command 旁的計算依據）。
@@ -844,10 +838,9 @@ spec:
 
     - name: chepb.penalty_embed
       rules:
-        # penalty-embed-controller-rearch：取代 sync_moenv_penalty_cases.py 尾端的
-        # _embed_batch()（一次性、無自動重試）。同 chepb.ragflow 群組 IngestControllerDown/
-        # IngestDeferredBacklog 的設計精神——deferred（背壓）與 failed（真的壞了）分開
-        # 告警，避免把「稍後自然會補上」誤判成需要人介入。
+        # penalty-embed-controller：負責裁罰案例的 embedding 回填。
+        # deferred（背壓）與 failed（真的壞了）分開告警，避免把「稍後自然會補上」
+        # 誤判成需要人介入。
         - alert: PenaltyEmbedControllerDown
           expr: |
             kube_deployment_status_replicas_available{namespace=~"chepb|chepb-staging", deployment="chepb-penalty-embed-controller"}
@@ -1015,14 +1008,13 @@ spec:
         # 早在 09-01 就自行收斂了。
         #
         # 用 cronjob 名稱前綴而不是逐支列舉：這個前綴本身就是本倉的稽核命名慣例
-        # （chepb-audit-moenv-rule-freshness、chepb-audit-interpretation-ragflow-parity），
+        # （如 chepb-audit-moenv-rule-freshness），
         # 之後新增的稽核 CronJob 自動被涵蓋，不會再出現「加了稽核但忘了加告警」。
         # chepb-kg-audit 不符合這個前綴，由既有的 KgAuditStale 負責，兩者不重疊。
         #
         # 門檻與 KgAuditStale 同樣取 691200s = 8 天（週排程 7 天 + 1 天餘裕），`> 0`
         # 前置條件濾掉 CronJob 剛建立、從未成功過而指標為 0 的情況（同 EtcdBackupStale
-        # 寫法）——chepb-audit-interpretation-ragflow-parity 於 08-31 建立、首次排程
-        # 要等 09-06，現在正是這個狀態。
+        # 寫法）。
         - alert: AuditCronJobStale
           expr: |
             kube_cronjob_status_last_successful_time{
@@ -1047,8 +1039,7 @@ spec:
 
         # 其餘 CronJob 的 staleness（稽核與 kg-audit 由上面兩條各自負責，這條排除它們）。
         # 失敗後 CronJobFailed 只亮 24 小時，之後只要排程還在跑、卻一直沒有成功，就沒有任何訊號
-        # （2026-10-01 對兩區實測：chepb-ragflow-doc-reconcile 自 09-15 起沒有成功過，是這條規則
-        # 上線前唯一會被抓到的一支，十六天沒有任何告警）。
+        # （某支 CronJob 連續多個週期沒有成功時，沒有任何訊號會響）。
         #
         # 一條通用規則、不逐支手填門檻：週期不寫在規則裡，而是由 kube-state-metrics 從每支 CronJob
         # 自己的 cron 表達式即時算出（下一次排程時間減上一次排程時間），門檻 = 兩個週期，最低一天。

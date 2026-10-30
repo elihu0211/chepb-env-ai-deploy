@@ -1,4 +1,4 @@
-# 純快取實例，與 chepb-valkey（state：session／SSO／限流／RAGFlow 佇列，noeviction）分離。
+# 純快取實例，與 chepb-valkey（state：session／SSO／限流／任務佇列，noeviction）分離。
 # 這裡放 shared/infrastructure/cache.py 的 CacheClient 全部 key：全部帶 TTL，被淘汰只是
 # 重算一次，不影響正確性——allkeys-lru 才是它該用的策略。
 # 不持久化：cache 重啟即空無妨，同 staging-valkey 既有理由，省 PVC 生命週期管理。

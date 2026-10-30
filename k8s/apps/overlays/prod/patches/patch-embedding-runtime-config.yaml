@@ -6,7 +6,7 @@ data:
   # base 的 8 是 TWCC 8 vCPU 的「未限制單次 forward pass 安全上限」數字（見 base
   # base embedding/runtime-config.env 註解），但等於整台節點的全部核數——EMBEDDING_GATE_CAPACITY
   # 恆為 1（未設 _MAX，無成長空間），單一 forward pass 仍會把 8 threads 全部吃滿，這段
-  # 期間跟它共用同一顆 8 核節點的 Prometheus／Loki／ArgoCD／Langfuse／RAGFlow 等其餘服務
+  # 期間跟它共用同一顆 8 核節點的 Prometheus／Loki／ArgoCD／Langfuse 等其餘服務
   # 完全沒有可用核（2026-08-07 三支法規/函釋/規則全量 --force resync 同時觸發密集
   # embedding 請求時實測：chepb-embedding 單 pod 吃到 node 93% 實際 CPU、其中它自己
   # 5.5/8 核，導致 Prometheus/Loki cache/Langfuse ClickHouse 在同一時段被連環
@@ -32,8 +32,7 @@ data:
   # 8→12（2026-08-13）：先前「未實測支持更高比例」的缺口這次補上——TWCC 主控台
   # 24 小時監控（非 kubectl 單點量測）顯示節點 CPU 持續維持在 35-65%，`kubectl top
   # pod` 逐一核對同時段其餘服務（postgres 等）合計穩定用量僅 ~2-3 核，遠低於「留 8 核」這個保守假設。
-  # 留 4 核給其他服務（12/16）仍有 ~1-2 核緩衝空間應付觀測到的瞬時尖峰（如
-  # ragflow-web 曾單點衝到 ~1 核）。這一步只動執行緒預算，EMBEDDING_GATE_CAPACITY
+  # 留 4 核給其他服務（12/16）仍有 ~1-2 核緩衝空間應付觀測到的瞬時尖峰。這一步只動執行緒預算，EMBEDDING_GATE_CAPACITY
   # 恆為 1 未變——不引入併發 forward pass，因此不觸及 openspec/changes/
   # embedding-gate-adaptive-concurrency/design.md decision 2 記錄的 OOM 風險
   # （併發 forward pass 疊加 6Gi memory limit；prod 目前無 resources.limits.cpu，

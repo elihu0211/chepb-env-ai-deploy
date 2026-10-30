@@ -21,10 +21,9 @@ patches:
       - op: add
         path: /spec/template/spec/priorityClassName
         value: chepb-prod
-  # 2026-10-29：正式區 CNPG memory request 512Mi→2Gi（limit 32Gi、CPU 不預留不變，仍 Burstable）。RAGFlow 退場後
-  # 切片與向量進 `kb` schema：約 13.1 萬片＝表連索引約 1.0GiB、HNSW 約 340MiB，7 天 working set 峰值 931Mi。
-  # 只改正式區，不動 base（staging 有自己的 resources patch）。量測見 chepb-1150011621-docs
-  # `openspec/changes/eval-remove-ragflow/results-stage3.md` §3.3–3.4。
+  # 2026-10-29：正式區 CNPG memory request 512Mi→2Gi（limit 32Gi、CPU 不預留不變，仍 Burstable）。
+  # 切片與向量放在 `kb` schema：約 13.1 萬片＝表連索引約 1.0GiB、HNSW 約 340MiB，7 天 working set 峰值 931Mi。
+  # 只改正式區，不動 base（staging 有自己的 resources patch）。
   - target:
       group: postgresql.cnpg.io
       kind: Cluster

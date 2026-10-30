@@ -24,8 +24,6 @@ data:
   # ── ArgoCD（全域中立 GitOps 控制台 UI）──
   hostname-argocd: argocd.envkm.thu.edu.tw
 
-  # ── RAGFlow 法規檢索 admin UI（staging）──
-
   # ── Langfuse LLM observability（staging）──
   hostname-langfuse-staging: chepb-langfuse-staging.envkm.thu.edu.tw
   url-langfuse-staging: https://chepb-langfuse-staging.envkm.thu.edu.tw

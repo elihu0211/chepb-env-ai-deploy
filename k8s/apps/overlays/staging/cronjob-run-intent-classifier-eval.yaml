@@ -39,7 +39,7 @@ spec:
         metadata:
           labels:
             app: chepb-run-intent-classifier-eval
-            # 只需要 LLM：分類器是純函式，不查 DB／RAGFlow。
+            # 只需要 LLM：分類器是純函式，不查 DB。
             # 2026-09-05 本機實測僅開 litellm port-forward 即可跑完 94 題全量。
             litellm-access: "true"
         spec:
@@ -84,7 +84,7 @@ spec:
             # Loki 的 `| json | level="error"` 撈不到——正是
             # scripts/ci/check-cronjob-cli-logging.py 開頭那段 MR!1163 事故描述的狀態
             # （該閘門只驗 CLI 有沒有呼叫 setup_logging，沒驗這個前提）。2026-09-06
-            # 普查 24 支跑 chepb.cli 的 CronJob，只有這支與 chepb-ragflow-doc-reconcile
+            # 普查 24 支跑 chepb.cli 的 CronJob，只有這支
             # 缺這個變數。
             - name: JSON_LOGS
               value: "true"

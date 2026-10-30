@@ -86,8 +86,7 @@ spec:
         # 拖垮全叢集 /apis discovery），期間完全沒有告警——CriticalControllerDown
         # 當時只涵蓋 cert-manager/sealed-secrets/cnpg-operator，兩者都不在列。
         # argocd-application-controller 是 StatefulSet（非 Deployment），
-        # kube-state-metrics 輸出的 metric 名稱不同，獨立成一條規則，理由同
-        # RAGFlowParseExecutorDown（chepb-alerts.yaml）處的說明，避免共用
+        # kube-state-metrics 輸出的 metric 名稱不同，獨立成一條規則，避免共用
         # description 模板裡的 {{ $labels.deployment }} 對 StatefulSet 目標印出空值。
         - alert: ArgoCDApplicationControllerDown
           expr: |
@@ -363,11 +362,11 @@ spec:
             summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) 記憶體已達 limit 的 {{ $value | humanizePercentage }}"
             description: "RSS 超過 memory limit 的 95% 已 5 分鐘，隨時會被 OOM 殺掉（gateway nginx 被殺＝整個 ingress 中斷）。"
 
-        # 通用的 OOM 事件：RAGFlow worker 與 embedding 各有自己的告警（見 chepb-alerts.yaml、apps overlays），
-        # 這裡排除它們避免同一件事寄兩封信；後端、gateway、keycloak、資料庫等其餘容器原本沒有任何 OOM 告警。
+        # 通用的 OOM 事件：embedding 有自己的告警（見 chepb-alerts.yaml、apps overlays），
+        # 這裡排除它避免同一件事寄兩封信；後端、gateway、keycloak、資料庫等其餘容器由這條涵蓋。
         - alert: ContainerOOMKilled
           expr: |
-            increase(container_oom_events_total{namespace=~"chepb|chepb-staging|nginx-gateway", pod!~"chepb-ragflow-worker.*|chepb-embedding.*"}[10m]) > 0
+            increase(container_oom_events_total{namespace=~"chepb|chepb-staging|nginx-gateway", pod!~"chepb-embedding.*"}[10m]) > 0
           labels:
             severity: critical
           annotations:

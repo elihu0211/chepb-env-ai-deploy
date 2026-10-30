@@ -1,5 +1,5 @@
-# 2026-08-28：正式區節點磁碟 96% 滿 → Elasticsearch flood-stage watermark 鎖唯讀 →
-# RAGFlow 全面逾時 → backend /health 連帶判 degraded 事故的根治之一。
+# 清理沒有 owner CronJob 的手動一次性 Job 與 ConfigMap，避免舊 pod 釘住 image、
+# 佔滿節點磁碟。
 #
 # 查證：kubelet image GC 對「completed Pod 物件還存在」這類引用管不到（2026-08-24
 # 已加的 containerd-image-prune 也管不到，那支只清 containerd 層已無引用的

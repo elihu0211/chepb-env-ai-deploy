@@ -1,5 +1,5 @@
-# RAGFlow 來源檔的本地鏡像（OpenSpec source-document-mirror）。
-# 容量依據（2026-10-08 實測）：prod 全部 RAGFlow 文件 3.76GB（PDF 3.6GB）、staging 4.26GB；後端的 LRU 上限是
+# 來源檔的本地鏡像（OpenSpec source-document-mirror）。
+# 容量依據（2026-10-08 實測）：prod 全部文件 3.76GB（PDF 3.6GB）、staging 4.26GB；後端的 LRU 上限是
 # 5Gi（settings.document_mirror_max_bytes），留餘裕給暫存檔與檔案系統開銷，所以 PVC 取 6Gi。
 # chepb-standard：local-path、reclaim Delete——鏡像可重建，不需要 Retain。
 apiVersion: v1

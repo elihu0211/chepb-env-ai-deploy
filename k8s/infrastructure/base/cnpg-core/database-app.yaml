@@ -4,16 +4,15 @@ metadata:
   name: app
   namespace: chepb
 spec:
-  # app database 原本由 cluster-postgres.yaml 的 bootstrap.initdb 直接建立（非宣告式）；
-  # 這是它第一次被收編進 Database CRD 管理——跟 ragflow/litellm 那兩個「生下來就是宣告式」
-  # 的資料庫不同。ensure: present 對已存在的 database 是 no-op（不會重建），CNPG 對已存在
+  # app database 由 cluster-postgres.yaml 的 bootstrap.initdb 建立，再由這份 Database CRD
+  # 宣告式管理。ensure: present 對已存在的 database 是 no-op（不會重建），CNPG 對已存在
   # database 的「認養」是官方支援的行為。
   cluster:
     name: chepb-postgres
   name: app
   owner: app
   ensure: present
-  # 保守：app 刪除時不連帶 drop database（避免誤刪資料）。同 database-ragflow.yaml 慣例。
+  # 保守：app 刪除時不連帶 drop database（避免誤刪資料）。同其他 Database CRD 的慣例。
   databaseReclaimPolicy: retain
   extensions:
     # pg_trgm：只剩 f5c892325dde 在全新資料庫建索引所需的 gin_trgm_ops，程式碼已無呼叫端。

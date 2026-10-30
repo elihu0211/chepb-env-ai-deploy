@@ -59,7 +59,7 @@ spec:
       # 不是請求期限：期限由上述各請求預算的 Deadline 收口（逾時取消即關閉連線），非獨立上界。
       # 但最長的 in-flight 請求其實是**文件上傳**：單檔上限 512 MB，前端依檔案大小給的逾時是
       # 60s + 大小 ÷ 2 MB/s（512 MB ＝ 316s，見 frontend/src/config/index.ts `UPLOAD`），伺服器
-      # 收完還要轉檔、上傳 RAGFlow、觸發解析。滾動部署（每次合併都會發生）若在這之後才宰舊 pod，
+      # 收完還要轉檔、寫入知識庫、觸發解析。滾動部署（每次合併都會發生）若在這之後才宰舊 pod，
       # 進行中的大檔上傳會被切斷、使用者看到「伺服器發生錯誤」。所以排空預算以上傳為準：
       # 5（preStop sleep）+ 340（granian --workers-kill-timeout，≥ 316 + lifespan 收尾）
       # + 15（安全邊際）= 360。沒有長請求時舊 pod 排空後立刻退出，不會拖慢滾更；
@@ -289,9 +289,8 @@ spec:
                 name: chepb-infra-secret
                 optional: true
           # startup 刻意不打 /api/v1/health（原因同下方 liveness 的說明）：新 pod 啟動時
-          # RAGFlow 若剛好不可達超過下方的 150s 預算，會被誤判啟動失敗而 kill+restart，
-          # 即使程式本身其實沒事（ragflow-reliability-followups — startupProbe 原本跟
-          # liveness 一樣的錯誤，只有 liveness 在 2026-07-15 事故後修過，startup 沒跟著改）。
+          # 下游依賴若剛好不可達超過下方的 150s 預算，會被誤判啟動失敗而 kill+restart，
+          # 即使程式本身其實沒事。
           startupProbe:
             httpGet:
               path: /api/v1/health/live
@@ -315,8 +314,7 @@ spec:
             timeoutSeconds: 1
           # readiness 打 /health/ready，不打 /health：/health 是深度檢查，任一依賴
           # degraded 就回 503，拿它當 readiness 等於讓單一下游降級把所有 pod 移出
-          # Service（2026-09-09：NetworkPolicy 遷移空窗讓 RAGFlow 連不到 Elasticsearch，
-          # 四個依賴只壞這一個，測試區整站不可用）。/health/ready 只由 postgres 與
+          # Service（四個依賴只壞一個就會讓整站不可用）。/health/ready 只由 postgres 與
           # valkey 決定，也就是「沒有它就沒有任何端點能正確回應」的那些依賴。
           # timeout 從 1s 放寬到 3s：這支要併發 ping 兩個依賴，1s 讓健康但偏慢的
           # 依賴就足以翻掉 readiness。
@@ -363,7 +361,7 @@ spec:
           volumeMounts:
             - mountPath: /tmp
               name: tmp
-            # RAGFlow 來源檔的本地鏡像（document_mirror.py，OpenSpec source-document-mirror）。路徑須與
+            # 來源檔的本地鏡像（document_mirror.py，OpenSpec source-document-mirror）。路徑須與
             # settings.document_mirror_dir 的預設一致。PVC 而非 emptyDir：rollout 後仍在，不會每次部署都冷啟動。
             - mountPath: /var/lib/chepb/document-mirror
               name: document-mirror
@@ -389,7 +387,7 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 8Gi
-        # 鏡像內容可由 RAGFlow 重建（DR 模型 rebuild-from-source），不備份；PVC 遺失只是冷啟動。
+        # 鏡像內容可由來源重建（DR 模型 rebuild-from-source），不備份；PVC 遺失只是冷啟動。
         # 同節點的多個 backend pod 共用同一個 RWO PVC（單節點 k3s 環境）；多節點時需換 RWX 或物件儲存。
         - name: document-mirror
           persistentVolumeClaim:

@@ -6,7 +6,7 @@ spec:
   # staging 亦自動排程；schedule 不 override，直接繼承 base（單一真相來源，永不與 prod 分歧）。
   suspend: false
   # base env 寫死 ENVIRONMENT=production（k8s env 優先於 envFrom）；staging 覆蓋回 staging，
-  # 同 patch-audit-interpretation-ragflow-parity-cronjob.yaml 慣例。
+  # 同其他 staging CronJob patch 的慣例。
   jobTemplate:
     spec:
       template:

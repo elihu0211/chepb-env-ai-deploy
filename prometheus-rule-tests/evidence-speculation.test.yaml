@@ -42,4 +42,4 @@ tests:
               namespace: chepb
             exp_annotations:
               summary: "法規諮詢投機證據丟棄率過高（namespace=chepb）"
-              description: "chepb 過去 6 小時需要證據的法規諮詢輪次中，有 66.67% 的投機證據準備沒被採用、整條檢索白做。 先看 chepb_regulations_evidence_speculation_total 的 outcome／field 分布： mismatch 集中在某個 field 代表 predict_turn_state 對該欄位的預測系統性錯誤； failed／task_cancelled 偏高則查檢索子圖本身（RAGFlow、reranker）。"
+              description: "chepb 過去 6 小時需要證據的法規諮詢輪次中，有 66.67% 的投機證據準備沒被採用、整條檢索白做。 先看 chepb_regulations_evidence_speculation_total 的 outcome／field 分布： mismatch 集中在某個 field 代表 predict_turn_state 對該欄位的預測系統性錯誤； failed／task_cancelled 偏高則查檢索子圖本身（知識庫查詢、reranker）。"

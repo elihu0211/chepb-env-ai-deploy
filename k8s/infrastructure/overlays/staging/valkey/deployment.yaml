@@ -51,11 +51,10 @@ spec:
         - ''             # 關閉 RDB 定期存檔（空字串 = 清除所有 save 觸發條件）
         - --maxmemory
         - 128mb
-        # noeviction 同 prod：可淘汰的快取已搬去 chepb-valkey-cache（allkeys-lru，見
-        # ../valkey-cache/），這裡只剩不可淘汰的 state。維持 volatile-lru 的舊理由
-        # （「所有 key 都有 TTL」）從來就不成立——RAGFlow（db1）的佇列與系統 key 沒有
-        # TTL，2026-09 因此累計淘汰 28,254 個 key。maxmemory 從 200mb 降到 128mb：
-        # 實測用量僅 5.8MB，騰出的配額給新增的 valkey-cache 與兩份 exporter。
+        # noeviction 同 prod：可淘汰的快取放在 chepb-valkey-cache（allkeys-lru，見
+        # ../valkey-cache/），這裡只放不可淘汰的 state（佇列與系統 key 沒有 TTL，
+        # 不能被淘汰）。maxmemory 128mb：實測用量僅 5.8MB，其餘配額留給 valkey-cache
+        # 與兩份 exporter。
         - --maxmemory-policy
         - noeviction
         ports:

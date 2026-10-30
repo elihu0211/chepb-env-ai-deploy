@@ -12,8 +12,8 @@ spec:
   # steady-state 上限（check-prod-quota-headroom.py 只讀 spec.replicas，從不看
   # strategy），Recreate 保證任何時刻不超過 1 個 pod——但代價是舊 pod 砍了、新 pod
   # 模型還沒載完這段必然零可用後端（2026-08-25 golden-eval h-09 診斷實測：pod 重建
-  # 後 55-66 秒查詢仍失敗，RAGFlow embedding 全斷）。base（deployment.yaml:8-19）原本
-  # 就是為 replicas=2 設計 maxSurge:0/maxUnavailable:1 來做到「去單點＋零停機」
+  # 後 55-66 秒查詢仍失敗，embedding 全斷）。base（deployment.yaml:8-19）
+  # 是為 replicas=2 設計 maxSurge:0/maxUnavailable:1 來做到「去單點＋零停機」
   # （2026-06-19），prod 因核數上限覆寫成 replicas=1 卻沒跟著調整 strategy，等於
   # 默默放棄了零停機這個目標。
   # 改成 RollingUpdate maxSurge:1/maxUnavailable:0：rollout 期間短暫多一個 pod，此
@@ -76,9 +76,8 @@ spec:
               memory: 16Gi
               cpu: "16"
             # requests.cpu 500m→1500m（2026-10-09，問答優先於解析）：問答每一題都要 embed／rerank，多人同時上線時它是
-            # 瓶頸；ragflow-worker 三個 replica 可燒到 9 核，權重要讓問答鏈在搶核時贏。worker request 降為 100m
-            # （合計 300m），embedding 1500m 在搶核時分到約 5 倍權重，閒置時仍可 burst 到 16 核。
-            # 權重不夠（2026-10-22）：解析時段閘門 P50 仍慢 20%，worker 改為 1 個 replica，上限改由
-            # 「推論執行緒＋worker limits.cpu 加總 ≤ allocatable」把關，見 ragflow-worker-statefulset.yaml。
+            # 瓶頸；權重要讓問答鏈在搶核時贏。解析 worker 的 request 取小（100m），embedding 1500m
+            # 在搶核時分到較大權重，閒置時仍可 burst 到 16 核。總量上限由
+            # 「推論執行緒＋worker limits.cpu 加總 ≤ allocatable」把關，見 check-prod-quota-headroom.py。
             requests:
               cpu: 1500m

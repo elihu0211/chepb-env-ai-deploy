@@ -54,14 +54,12 @@ spec:
         - $(VALKEY_PASSWORD)
         - --maxmemory
         - 256mb
-        # noeviction：這個實例只放不可淘汰的 state（session/SSO/限流/RAGFlow 佇列），
-        # 可淘汰的快取已搬去 chepb-valkey-cache（allkeys-lru）。曾用 volatile-lru
-        # 的理由已不成立：那是在 state／cache 混放同一顆的年代，靠「所有 key 都有
-        # TTL」這個事實上不成立的前提（RAGFlow db1 的佇列與系統 key 從來沒有 TTL，
-        # 2026-09 因此累計淘汰 28,254 個 key）撐住的權宜策略。分離之後這裡不該再有
-        # 任何可以被犧牲的 key——寫爆了要嘛拒絕寫入、嘛靠告警叫人擴容，不能悄悄
-        # 淘汰掉一筆 refresh token 或限流計數器。
-        # maxmemory 256mb（非沿用舊的 400mb）：碰到上限時要嘛拒絕寫入、嘛靠
+        # noeviction：這個實例只放不可淘汰的 state（session/SSO/限流/任務佇列），
+        # 可淘汰的快取放在 chepb-valkey-cache（allkeys-lru）。佇列與系統 key 沒有 TTL，
+        # volatile-lru 無法保護它們；state 實例不該有任何可以被犧牲的 key——
+        # 寫爆了要嘛拒絕寫入、嘛靠告警叫人擴容，不能悄悄淘汰掉一筆 refresh token
+        # 或限流計數器。
+        # maxmemory 256mb：碰到上限時要嘛拒絕寫入、嘛靠
         # ValkeyStateMemoryHigh 告警叫人擴容，留給 RDB fork（存檔時複製寫時複製頁）
         # 與極端場景的緩衝空間，見下方 resources.limits 的計算。
         - --maxmemory-policy

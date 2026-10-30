@@ -38,9 +38,9 @@ spec:
   # 2026-09-29 追蹤：叢集內舊 ZooKeeper 孤兒 PVC 3×8Gi 已清除（它們本來就不在 git 推導值內，所以
   # 這個 ceiling 不變）。叢集實況（kube-state-metrics）從 237Gi 降到 213Gi = 本檔推導的 205Gi ＋
   # langfuse redis 的 chart 預設值 PVC 8Gi（未明寫、無法由 git 推導），仍是實體 195.8GiB 的 109%。
-  # 2026-10-08 +6Gi（205Gi→211Gi）：RAGFlow 來源檔本地鏡像 PVC（chepb-document-mirror，OpenSpec
+  # 2026-10-08 +6Gi（205Gi→211Gi）：來源檔本地鏡像 PVC（chepb-document-mirror，OpenSpec
   # source-document-mirror）。實際用量上限約 3.6GB（prod 全部 PDF，後端 LRU 上限 5Gi），local-path 只佔實際寫入的
-  # 位元組、不佔宣告值。鏡像可由 RAGFlow 重建，不備份。
+  # 位元組、不佔宣告值。鏡像可由來源重建，不備份。
   dataDisk:
     size: 392Gi
     declaredPvcCeiling: 392Gi
@@ -61,7 +61,7 @@ spec:
     coresPerForwardPass: "14"
     # threadBudget ≤ allocatable.cpu；垂直擴展升核後可調高（並同步 ConfigMap）。
     # 8→4（2026-08-07）：capacity 恆為 1（未設 _MAX），8 等於整台節點全部核數，單一
-    # forward pass 期間節點上其餘服務（Prometheus/Loki/ArgoCD/Langfuse/RAGFlow 等）
+    # forward pass 期間節點上其餘服務（Prometheus/Loki/ArgoCD/Langfuse 等）
     # 完全沒有可用核，實測造成連環 Preempted。4 留一半核數給其他服務，見
     # overlays/prod/patches/patch-embedding-runtime-config.yaml 註解。
     # 4→8（2026-08-11，16 核升級）：對齊 base 通用預設值 8——沿用同一個「留一半核數
@@ -90,6 +90,6 @@ spec:
     # metrics-server／cnpg-operator 探針逾時反覆重啟。各服務單獨都合規，沒有人管「加總」。
     # 先降到 9 在 prod 對照吞吐（基準：batch 閘門 2.44 次/秒、佔用均 0.82s、等待均 0.40s、
     # embedding 平均 12.2 核，記於 12 的最後一小時）；吞吐不降才把加總守門寫進本檔。
-    # 加總守門（2026-10-22）：(threadBudget − 1) + 閘門容量 + Σ(ragflow-worker replicas × limits.cpu)
+    # 加總守門（2026-10-22）：(threadBudget − 1) + 閘門容量 + Σ(parse-worker replicas × limits.cpu)
     # ≤ allocatable.cpu，由 check-prod-quota-headroom.py 從 render 推導，不在本檔另存數字。
     threadBudget: "9"

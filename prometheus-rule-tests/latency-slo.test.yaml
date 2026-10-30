@@ -63,7 +63,7 @@ tests:
               namespace: chepb
             exp_annotations:
               summary: "非串流 API p95 > 1s（namespace=chepb）"
-              description: "chepb 過去 1 小時的非串流 /api/v1/* 請求有 10% 超過 1 秒（p95 門檻 5%，至少 50 筆）。先用 http_request_duration_seconds_bucket 依 handler 拆開看是哪支端點、是否集中在單一 pod（rollout、冷啟動），再查它依賴的 PostgreSQL／RAGFlow。"
+              description: "chepb 過去 1 小時的非串流 /api/v1/* 請求有 10% 超過 1 秒（p95 門檻 5%，至少 50 筆）。先用 http_request_duration_seconds_bucket 依 handler 拆開看是哪支端點、是否集中在單一 pod（rollout、冷啟動），再查它依賴的 PostgreSQL。"
 
   # RegulationsConsultTTFTP95High／StreamingAnswerTTFTP95High（每分鐘 0.1 輪，6h 窗約 36 輪）
   #   chepb 法規諮詢：20% > 30s → 法規諮詢那條必須觸發。

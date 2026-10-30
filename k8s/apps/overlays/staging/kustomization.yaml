@@ -30,6 +30,8 @@ resources:
   - ../../base/ragflow-web
   - ../../base/ragflow-worker
   - ../../base/ragflow-datasync
+  # 知識庫解析 worker（W2）：副本數 0，映像建出、tag 改成真值後再開（見 base/parse-worker/deployment.yaml）
+  - ../../base/parse-worker
   # Cluster-scoped PriorityClasses：歷史上由 prod overlay 單一擁有（避免雙 App 同叢集
   # SharedResourceWarning）。staging-server 已無 chepb-apps-prod，staging 必須自己套用，否則
   # 新增的 chepb-staging-bulk 不會出現 → worker FailedCreate（2026-07-25 Degraded）。
@@ -607,3 +609,6 @@ images:
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
     newTag: bm-9cd687bc3b8995bf
+  - name: parse-worker
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
+    newTag: pw-pending

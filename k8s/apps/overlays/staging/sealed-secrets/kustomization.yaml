@@ -18,3 +18,4 @@ resources:
   - litellm-api-key-secret.yaml
   - base-image-pin-reconciler-sealedsecret.yaml
   - chepb-golden-eval-heldout-key.yaml
+  - chepb-kb-sources-s3.yaml

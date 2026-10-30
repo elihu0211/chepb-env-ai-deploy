@@ -15,3 +15,4 @@ resources:
   - litellm-api-key-secret.yaml
   - langfuse-backend-otlp.yaml
   - chepb-golden-eval-heldout-key.yaml
+  - chepb-kb-sources-s3.yaml

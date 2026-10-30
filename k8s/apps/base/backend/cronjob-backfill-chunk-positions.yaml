@@ -22,7 +22,6 @@ spec:
         metadata:
           labels:
             app: chepb-backfill-chunk-positions
-            ragflow-access: "true"
             valkey-cache-access: "true"
         spec:
           serviceAccountName: chepb-backend
@@ -49,8 +48,6 @@ spec:
             env:
             - name: LAW_CATEGORY_MAPPING_PATH
               value: /app/config/law_category_mapping.yaml
-            - name: RAGFLOW_BASE_URL
-              value: http://chepb-ragflow
             - name: TZ
               value: Asia/Taipei
             - name: ENVIRONMENT
@@ -62,9 +59,6 @@ spec:
             envFrom:
             - secretRef:
                 name: chepb-app-secret
-            - secretRef:
-                name: chepb-ragflow-api-secret
-                optional: true
             - secretRef:
                 name: chepb-infra-secret
                 optional: true

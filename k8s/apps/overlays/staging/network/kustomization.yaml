@@ -20,9 +20,6 @@ resources:
   - allow-keycloak-egress.yaml
   - allow-keycloak-config-cli-egress.yaml
   - allow-postgres-ingress.yaml
-  - allow-ragflow-ingress.yaml
-  - allow-ragflow-egress.yaml
-  - allow-ragflow-access-egress.yaml
   - allow-report-citation-alce-egress.yaml
   - allow-embedding-access-egress.yaml
   - allow-valkey-access-egress.yaml
@@ -31,7 +28,6 @@ resources:
   - allow-postgres-access-egress.yaml
   - allow-seaweedfs-access-egress.yaml
   - allow-litellm-access-egress.yaml
-  - allow-elasticsearch-access-egress.yaml
   - allow-embedding-ingress.yaml
   - allow-seaweedfs-ingress.yaml
   - allow-jobs-egress.yaml

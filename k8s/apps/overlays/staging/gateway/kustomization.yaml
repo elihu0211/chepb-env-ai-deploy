@@ -7,7 +7,6 @@ resources:
   - clientsettingspolicy-api.yaml
   - ratelimitpolicy-api.yaml
   - ratelimitpolicy-keycloak.yaml
-  - clientsettingspolicy-ragflow.yaml
   - httproute-frontend.yaml
   - httproute-api.yaml
   - snippetsfilter-block-internal.yaml
@@ -15,5 +14,3 @@ resources:
   - snippetsfilter-keycloak-cookie-httponly.yaml
   - httproute-keycloak.yaml
   - httproute-http-redirect.yaml
-  - certificate-ragflow.yaml
-  - httproute-ragflow.yaml

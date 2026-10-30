@@ -53,9 +53,9 @@ spec:
   superuserSecret:
     name: cnpg-staging-superuser-secret
   # managed.roles 是 list，strategic-merge 對沒有註冊 schema 的 CRD 是整條替換而非
-  # per-item 合併，所以這裡必須列出 staging 完整的四個角色（connectionLimit 與 base
-  # 一致——litellm 的 25 暫時領先 base，見該角色註解——只有 keycloak/ragflow/litellm
-  # 三個 passwordSecret.name 因為 staging 有自己獨立的 sealed secret 而不同；app 角色
+  # per-item 合併，所以這裡必須列出 staging 完整的三個角色（connectionLimit 與 base
+  # 一致——litellm 的 25 暫時領先 base，見該角色註解——只有 keycloak／litellm
+  # 的 passwordSecret.name 因為 staging 有自己獨立的 sealed secret 而不同；app 角色
   # 的 secret 名稱兩邊本來就相同）。
   managed:
     roles:
@@ -73,19 +73,12 @@ spec:
         connectionLimit: 10
         passwordSecret:
           name: cnpg-staging-keycloak-secret
-      - name: ragflow
-        ensure: present
-        login: true
-        inherit: true
-        connectionLimit: 50
-        passwordSecret:
-          name: cnpg-staging-ragflow-secret
       # 20→25（staging 先行，下一支 MR 同步 base）：litellm 經 chepb-postgres Service
       # 走 PgBouncer（transaction pooling），同一 (db, user) 的伺服器端連線最多可開到
       # default_pool_size(20)＋reserve_pool_size(5)=25，角色上限 20 會讓第 21 條被
       # Postgres 以 too many connections for role 拒絕。Pooler CRD 沒有 per-database
       # pool_size，max_user_connections 又是全域值（會連 app 一起壓到 20），所以對齊點
-      # 放在角色上限。keycloak／ragflow 直連 -rw，不受 pooler 上限影響。
+      # 放在角色上限。keycloak 直連 -rw，不受 pooler 上限影響。
       - name: litellm
         ensure: present
         login: true

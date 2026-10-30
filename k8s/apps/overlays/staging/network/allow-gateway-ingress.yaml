@@ -13,7 +13,6 @@ spec:
           - chepb-frontend
           - chepb-basemap
           - chepb-keycloak
-          - chepb-ragflow
   policyTypes:
     - Ingress
   ingress:

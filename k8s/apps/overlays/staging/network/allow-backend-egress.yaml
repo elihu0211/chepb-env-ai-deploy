@@ -66,14 +66,6 @@ spec:
       ports:
         - protocol: TCP
           port: 3000
-    # chepb-ragflow: RAGFlow server API (:80) — retrieval + knowledge upload
-    - to:
-        - podSelector:
-            matchLabels:
-              app: chepb-ragflow
-      ports:
-        - protocol: TCP
-          port: 80
     # Internet egress (LLM endpoints, external OIDC, registry) with RFC1918
     # carve-out to prevent lateral movement to other K8s namespaces.
     - to:

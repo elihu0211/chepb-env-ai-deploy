@@ -6,5 +6,4 @@ resources:
   - database-app.yaml
   - database-keycloak.yaml
   - database-litellm.yaml
-  - database-ragflow.yaml
   - scheduled-backup-postgres.yaml

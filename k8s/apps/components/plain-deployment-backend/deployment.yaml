@@ -26,7 +26,6 @@ spec:
         chepb.dev/postgres-direct-access: "true"
       labels:
         app: chepb-backend
-        ragflow-access: "true"
         embedding-access: "true"
         valkey-access: "true"
         valkey-cache-access: "true"
@@ -241,8 +240,6 @@ spec:
               value: "postgresql://app:$(_PG_PASS)@chepb-postgres-rw:5432/app"
             - name: TZ
               value: Asia/Taipei
-            - name: RAGFLOW_BASE_URL
-              value: http://chepb-ragflow
             - name: GOTENBERG_URL
               value: http://chepb-gotenberg:3000
             # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket；
@@ -289,9 +286,6 @@ spec:
             # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
             - secretRef:
                 name: litellm-api-key-secret
-            - secretRef:
-                name: chepb-ragflow-api-secret
-                optional: true
             # LiteLLM Admin API 呼叫（system_settings LLM 供應商設定）認證用。
             # 同一個 secret 已掛在 litellm-proxy 本身（general_settings.master_key）。
             - secretRef:

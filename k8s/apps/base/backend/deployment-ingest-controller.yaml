@@ -26,7 +26,6 @@ spec:
         chepb.dev/postgres-direct-access: "true"
       labels:
         app: chepb-ingest-controller
-        ragflow-access: "true"
         embedding-access: "true"
         valkey-access: "true"
         postgres-access: "true"
@@ -75,8 +74,6 @@ spec:
               value: "1"
             - name: JSON_LOGS
               value: "true"
-            - name: RAGFLOW_BASE_URL
-              value: http://chepb-ragflow
             - name: EMBEDDING_SERVICE_URL
               value: http://chepb-embedding:80
             - name: METRICS_PORT
@@ -133,9 +130,6 @@ spec:
             # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
             - secretRef:
                 name: chepb-infra-secret
-                optional: true
-            - secretRef:
-                name: chepb-ragflow-api-secret
                 optional: true
           securityContext:
             allowPrivilegeEscalation: false

@@ -25,7 +25,6 @@ data:
   hostname-argocd: argocd.envkm.thu.edu.tw
 
   # ── RAGFlow 法規檢索 admin UI（staging）──
-  hostname-ragflow-staging: chepb-ragflow-staging.envkm.thu.edu.tw
 
   # ── Langfuse LLM observability（staging）──
   hostname-langfuse-staging: chepb-langfuse-staging.envkm.thu.edu.tw

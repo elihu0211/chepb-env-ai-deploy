@@ -117,7 +117,7 @@ spec:
       # https://www.postgresql.org/docs/18/wal-configuration.html
       max_wal_size: 4GB
       # 320 = app role connectionLimit(220，見下方 managed.roles 註解) + keycloak(10)
-      # + ragflow(50) + litellm(20) = 300，留 20 給 CNPG 自身監控連線與人工 psql 操作
+      # + litellm(20) = 250。RAGFlow 角色已移除，多出來的額度留給 CNPG 自身監控連線與人工 psql。
       # （2026-07-15 連接池稽核；原 200 未涵蓋 app role 實際 worst-case，見同區塊註解）。
       # max_connections 屬 postmaster-context 參數，CNPG 套用時會滾動重啟本 instance
       # （單機無 replica，重啟期間會有短暫連線中斷）。
@@ -219,16 +219,6 @@ spec:
         connectionLimit: 10
         passwordSecret:
           name: cnpg-keycloak-secret
-      # RAGFlow metadata DB owner（法規檢索平台）。database 由獨立 Database CRD
-      # （database-ragflow.yaml）建立——CNPG 宣告式 database 是 kind: Database，
-      # 非 cluster.spec.managed.databases（後者非合法欄位，會讓整個 Cluster 被拒）。
-      - name: ragflow
-        ensure: present
-        login: true
-        inherit: true
-        connectionLimit: 50
-        passwordSecret:
-          name: cnpg-ragflow-secret
       # LiteLLM store_model_in_db owner（系統設定頁面自助管理 primary/backup 供應商）。
       # database 由獨立 Database CRD（database-litellm.yaml）建立，同 ragflow 慣例。
       # 2026-09-22：20→25（staging 先行同步）。litellm 經 chepb-postgres Service 走

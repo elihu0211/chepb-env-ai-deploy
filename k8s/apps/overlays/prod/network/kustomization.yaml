@@ -18,9 +18,6 @@ resources:
   - allow-postgres-ingress.yaml
   - allow-cnpg-egress.yaml
   - allow-cnpg-apiserver-cilium.yaml
-  - allow-ragflow-ingress.yaml
-  - allow-ragflow-egress.yaml
-  - allow-ragflow-access-egress.yaml
   - allow-embedding-access-egress.yaml
   - allow-valkey-access-egress.yaml
   - allow-valkey-cache-ingress.yaml
@@ -28,7 +25,6 @@ resources:
   - allow-postgres-access-egress.yaml
   - allow-seaweedfs-access-egress.yaml
   - allow-litellm-access-egress.yaml
-  - allow-elasticsearch-access-egress.yaml
   - allow-embedding-ingress.yaml
   - allow-seaweedfs-ingress.yaml
   - allow-valkey-ingress.yaml

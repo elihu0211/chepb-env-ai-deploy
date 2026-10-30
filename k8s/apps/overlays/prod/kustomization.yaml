@@ -172,7 +172,7 @@ replacements:
   # ── golden eval Job 與 chepb-backend 同源（components/golden-eval，兩區此區塊相同）──
   # 在 overlay 做而不在 component 做：replacements 在本檔 patches 之後執行，複製到的是
   # 已套上本 overlay 後端 patch 的最終值。整組複製後再以 golden-eval-overrides 覆蓋／補上
-  # 評測專屬值。scripts/ci/check-golden-eval-derives-from-backend.py 驗證 render 結果。
+  # 評測專屬值。infra/ci/scripts/check-golden-eval-derives-from-backend.py 驗證 render 結果。
   - source: {kind: Deployment, name: chepb-backend, fieldPath: spec.template.metadata.labels}
     targets:
       - select: {kind: CronJob, name: chepb-run-golden-eval}

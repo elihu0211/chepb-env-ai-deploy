@@ -87,7 +87,7 @@
 # 數週、週排程留三輪）而它的死容器一直釘住映像（2026-08-24／08-28）。要補這個縫隙就必須
 # 有時間上限，不能把上限交給 Pod 物件的壽命。
 #
-# 保留視窗 RETAIN_SECONDS = 48h，由三件事推出，scripts/ci/check-containerd-prune-retention.py
+# 保留視窗 RETAIN_SECONDS = 48h，由三件事推出，infra/ci/scripts/check-containerd-prune-retention.py
 # 逐項守住（改任何一個都會在 CI 叫出來，不靠這段註解記得）：
 #   1. ≥ 所有 Job 的 ttlSecondsAfterFinished（目前最大 86400）：TTL 到期 Job／Pod 物件被刪，
 #      kubelet 自己清容器；本工作不能比 TTL 更早動手，否則 Pod 還在卻讀不到 log。
@@ -172,7 +172,7 @@ spec:
                 capabilities:
                   drop: ["ALL"]
               env:
-                # 48h：下限與上限的推導見檔頭 2026-10-01，由 scripts/ci/check-containerd-prune-retention.py 守住。
+                # 48h：下限與上限的推導見檔頭 2026-10-01，由 infra/ci/scripts/check-containerd-prune-retention.py 守住。
                 - name: RETAIN_SECONDS
                   value: "172800"
               command:

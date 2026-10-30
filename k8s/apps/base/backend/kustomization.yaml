@@ -17,7 +17,7 @@ configMapGenerator:
         argocd.argoproj.io/sync-wave: "-2"
     files:
       - severity_amount_tiers.yaml=severity-amount-tiers-seed.yaml
-  # 以下三份是後端設定的唯一來源：本機開發與測試直接讀同一個檔案（見 chepb.config.Settings），
+  # 以下兩份是後端設定的唯一來源：本機開發與測試直接讀同一個檔案（見 chepb.config.Settings），
   # 叢集內由這裡產生 ConfigMap 掛載到 /app/config/。
   - name: chepb-law-category-mapping
     files:
@@ -31,15 +31,6 @@ configMapGenerator:
         chepb.envkm.thu.edu.tw/managed-by: "openspec:backend-rbac-yaml-configmap"
     files:
       - roles.yaml=rbac-roles.yaml
-  - name: chepb-scoring-weights
-    options:
-      labels:
-        app: chepb-backend
-      annotations:
-        chepb.envkm.thu.edu.tw/source-of-truth: "infra/k8s/apps/base/backend/scoring-weights.yaml"
-        chepb.envkm.thu.edu.tw/managed-by: "openspec:regulations-scoring-weights-k8s-native-config"
-    files:
-      - scoring_weights.yaml=scoring-weights.yaml
   - name: chepb-auth-config
     envs:
       - auth-config.env

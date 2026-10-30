@@ -259,8 +259,6 @@ spec:
                   optional: true
             - name: ROLES_YAML_PATH
               value: /app/config/roles.yaml
-            - name: SCORING_WEIGHTS_YAML_PATH
-              value: /app/config/scoring_weights.yaml
             - name: OTEL_SERVICE_NAME
               value: "chepb-backend"
             # LLM observability data sovereignty — explicit deny by default.
@@ -375,10 +373,6 @@ spec:
               name: rbac-roles
               subPath: roles.yaml
               readOnly: true
-            - mountPath: /app/config/scoring_weights.yaml
-              name: scoring-weights
-              subPath: scoring_weights.yaml
-              readOnly: true
             - mountPath: /tmp
               name: tmp
             # RAGFlow 來源檔的本地鏡像（document_mirror.py，OpenSpec source-document-mirror）。路徑須與
@@ -433,12 +427,6 @@ spec:
             items:
               - key: roles.yaml
                 path: roles.yaml
-        - name: scoring-weights
-          configMap:
-            name: chepb-scoring-weights
-            items:
-              - key: scoring_weights.yaml
-                path: scoring_weights.yaml
         - name: rag-config
           configMap:
             name: chepb-rag-config

@@ -11,12 +11,10 @@ replicas:
 # chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）與
 # chepb-frontend-config 名稱帶內容 hash，理由見 ../../base/backend/kustomization.yaml 開頭。
 configMapGenerator:
-  # 2026-10-30：staging 檢索是 Postgres，入庫改走解析 worker。回退＝刪掉 KNOWLEDGE_INGEST 這行（回到 base 的 ragflow），並把 replicas 的 chepb-parse-worker 改回 0。
+  # KNOWLEDGE_BACKEND／KNOWLEDGE_INGEST 的值在 base（postgres／worker），兩區不再覆寫。
   - name: chepb-knowledge-backend
     behavior: merge
     literals:
-      - KNOWLEDGE_BACKEND=postgres
-      - KNOWLEDGE_INGEST=worker
       # 2026-10-30：窄表 kb.chunk_bigrams 回填完成（103,364 列，統計已重建），權重改回預註冊的 0.3。
       - KB_BM25_WEIGHT=0.3
   - name: chepb-cluster-config

@@ -98,6 +98,12 @@ spec:
     # （"can't shrink existing storage"），改回 10Gi 會讓 Argo sync 失敗並卡住同一個 Cluster 的其他變更
     # （含 3Gi 記憶體）。staging 的 chepb-ssd 是 rancher.io/local-path（allowVolumeExpansion=false），PVC 實際仍是
     # 10Gi、無法擴，但 local-path 不強制容量，名義值無影響；實際上限是節點磁碟。
+    # 這個值**不要再動**，升降都不行：降會被 webhook 拒絕；升則 CNPG 對 PVC 發擴容請求、被 apiserver 以
+    # 「storageclass must support resize」拒絕，operator reconcile 一路報錯。2026-10-29 這就是 Postgres 停機約
+    # 14 分鐘的原因——單實例 pod 因 3Gi 記憶體變更被重建，新 pod 要等 reconcile 放行才建得出來
+    # （13:40～13:55Z），LiteLLM 閘道與 run-migrations 跟著告警。資源變更重啟單實例本身是計畫內的短暫停機；
+    # 拖長到十幾分鐘的是這個卡死。scripts/ci/check-cnpg-storage-never-shrinks.py 兩個方向都擋，
+    # 直到 StorageClass 在基準樹與目前樹都宣告 allowVolumeExpansion: true。
     size: 15Gi
   # Guaranteed QoS（requests＝limits）：CNPG 官方建議 PostgreSQL 一律 Guaranteed，
   # postmaster OOM score 才會壓到 -997、OOM 時先殺子行程而非整個 instance。

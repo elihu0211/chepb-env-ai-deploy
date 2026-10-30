@@ -283,15 +283,13 @@ replacements:
           name: chepb-prod-tls
         fieldPaths:
           - spec.dnsNames.0
-      # chepb-prod-http-redirect：明確指定 301 的目標主機，避免 RequestRedirect
-      # 把攻擊者控制的 Host 反射進 Location。注入到 filter 的 hostname 欄位而
-      # 非 route 的 spec.hostnames——後者會讓 route 從 acme-http01 的 server
-      # block 消失而導致轉址 404，理由見 gateway/httproute-http-redirect.yaml。
+      # chepb-prod-http-redirect：route 帶 hostnames（官方寫法，對稱 staging），
+      # redirect filter 不寫死 hostname，理由見 gateway/httproute-http-redirect.yaml。
       - select:
           kind: HTTPRoute
           name: chepb-prod-http-redirect
         fieldPaths:
-          - spec.rules.0.filters.0.requestRedirect.hostname
+          - spec.hostnames.0
   - source:
       kind: ConfigMap
       name: cluster-domain

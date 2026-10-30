@@ -53,8 +53,6 @@ spec:
               capabilities:
                 drop: [ALL]
             env:
-            - name: LAW_CATEGORY_MAPPING_PATH
-              value: /app/config/law_category_mapping.yaml
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -95,10 +93,6 @@ spec:
               name: moenv-config
               subPath: moenv-config.yaml
               readOnly: true
-            - mountPath: /app/config/law_category_mapping.yaml
-              name: law-category-mapping
-              subPath: law_category_mapping.yaml
-              readOnly: true
           volumes:
           - name: tmp
             emptyDir:
@@ -115,9 +109,3 @@ spec:
               items:
               - key: moenv-config.yaml
                 path: moenv-config.yaml
-          - name: law-category-mapping
-            configMap:
-              name: chepb-law-category-mapping
-              items:
-              - key: law_category_mapping.yaml
-                path: law_category_mapping.yaml

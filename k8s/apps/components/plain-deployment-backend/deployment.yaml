@@ -225,8 +225,6 @@ spec:
               containerPort: 8000
               protocol: TCP
           env:
-            - name: LAW_CATEGORY_MAPPING_PATH
-              value: /app/config/law_category_mapping.yaml
             - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
@@ -257,8 +255,6 @@ spec:
                   name: chepb-kb-sources-s3
                   key: secret_access_key
                   optional: true
-            - name: ROLES_YAML_PATH
-              value: /app/config/roles.yaml
             - name: OTEL_SERVICE_NAME
               value: "chepb-backend"
             # LLM observability data sovereignty — explicit deny by default.
@@ -365,14 +361,6 @@ spec:
               cpu: 100m
               memory: 512Mi
           volumeMounts:
-            - mountPath: /app/config/law_category_mapping.yaml
-              name: law-category-mapping
-              subPath: law_category_mapping.yaml
-              readOnly: true
-            - mountPath: /app/config/roles.yaml
-              name: rbac-roles
-              subPath: roles.yaml
-              readOnly: true
             - mountPath: /tmp
               name: tmp
             # RAGFlow 來源檔的本地鏡像（document_mirror.py，OpenSpec source-document-mirror）。路徑須與
@@ -390,12 +378,6 @@ spec:
               subPath: rag-config.yaml
               readOnly: true
       volumes:
-        - name: law-category-mapping
-          configMap:
-            name: chepb-law-category-mapping
-            items:
-              - key: law_category_mapping.yaml
-                path: law_category_mapping.yaml
         # /tmp 的大小是推導值，不是估計：Starlette 把 multipart 上傳落地到這裡，同時處理中的上傳最多
         # = granian --workers（backend/Dockerfile）× 每個 worker 的並發上限（_MAX_CONCURRENT_INGEST）
         # × 單檔上限（_MAX_UPLOAD_MB）= 2 × 8 × 512 MB = 8Gi。超過 sizeLimit 時 kubelet 驅逐整個 pod
@@ -421,12 +403,6 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 64Mi
-        - name: rbac-roles
-          configMap:
-            name: chepb-rbac-roles
-            items:
-              - key: roles.yaml
-                path: roles.yaml
         - name: rag-config
           configMap:
             name: chepb-rag-config

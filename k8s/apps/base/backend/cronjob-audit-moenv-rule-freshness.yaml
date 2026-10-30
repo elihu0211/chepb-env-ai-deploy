@@ -53,8 +53,6 @@ spec:
               capabilities:
                 drop: [ALL]
             env:
-            - name: LAW_CATEGORY_MAPPING_PATH
-              value: /app/config/law_category_mapping.yaml
             - name: TZ
               value: Asia/Taipei
             - name: ENVIRONMENT
@@ -101,17 +99,7 @@ spec:
             volumeMounts:
             - mountPath: /tmp
               name: tmp
-            - mountPath: /app/config/law_category_mapping.yaml
-              name: law-category-mapping
-              subPath: law_category_mapping.yaml
-              readOnly: true
           volumes:
           - name: tmp
             emptyDir:
               sizeLimit: 100Mi
-          - name: law-category-mapping
-            configMap:
-              name: chepb-law-category-mapping
-              items:
-              - key: law_category_mapping.yaml
-                path: law_category_mapping.yaml

@@ -191,8 +191,6 @@ spec:
               capabilities:
                 drop: [ALL]
             env:
-            - name: LAW_CATEGORY_MAPPING_PATH
-              value: /app/config/law_category_mapping.yaml
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -220,10 +218,6 @@ spec:
                 cpu: "500m"
                 memory: "1Gi"
             volumeMounts:
-            - mountPath: /app/config/law_category_mapping.yaml
-              name: law-category-mapping
-              subPath: law_category_mapping.yaml
-              readOnly: true
             - mountPath: /tmp
               name: tmp
             - mountPath: /etc/chepb/rag-config.yaml
@@ -231,12 +225,6 @@ spec:
               subPath: rag-config.yaml
               readOnly: true
           volumes:
-          - name: law-category-mapping
-            configMap:
-              name: chepb-law-category-mapping
-              items:
-                - key: law_category_mapping.yaml
-                  path: law_category_mapping.yaml
           - name: tmp
             emptyDir:
               sizeLimit: 100Mi

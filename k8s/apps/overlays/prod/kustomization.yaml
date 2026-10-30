@@ -195,20 +195,10 @@ replacements:
   # volumes 逐項複製主容器掛載用到的那幾個（ConfigMap 名稱帶 hash，隨後端一起換）；後端
   # 其餘 volume 只給它的 init container 用，整組搬來會變成沒人掛的 volume。後端主容器新增
   # 掛載而這裡漏列時，check-golden-eval-derives-from-backend.py 會擋下。
-  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=law-category-mapping]"}
-    targets:
-      - select: {kind: CronJob, name: chepb-run-golden-eval}
-        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=law-category-mapping]"]
-        options: {create: true}
   - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=tmp]"}
     targets:
       - select: {kind: CronJob, name: chepb-run-golden-eval}
         fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=tmp]"]
-        options: {create: true}
-  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=rbac-roles]"}
-    targets:
-      - select: {kind: CronJob, name: chepb-run-golden-eval}
-        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=rbac-roles]"]
         options: {create: true}
   - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=rag-config]"}
     targets:

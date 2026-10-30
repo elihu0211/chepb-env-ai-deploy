@@ -98,8 +98,6 @@ spec:
             # 授出一條永遠不會用到的 egress 路由。
             - name: KEYCLOAK_ADMIN_CLIENT_ID
               value: "chepb-staging-admin"
-            - name: ROLES_YAML_PATH
-              value: /app/config/roles.yaml
             - name: OTEL_SERVICE_NAME
               value: "chepb-run-intent-classifier-eval"
             # 同 backend 主 container：評測查詢不該汙染真實使用者流量的觀測資料。
@@ -128,19 +126,9 @@ spec:
               limits:
                 memory: "512Mi"
             volumeMounts:
-            - mountPath: /app/config/roles.yaml
-              name: rbac-roles
-              subPath: roles.yaml
-              readOnly: true
             - mountPath: /tmp
               name: tmp
           volumes:
           - name: tmp
             emptyDir:
               sizeLimit: 64Mi
-          - name: rbac-roles
-            configMap:
-              name: chepb-rbac-roles
-              items:
-              - key: roles.yaml
-                path: roles.yaml

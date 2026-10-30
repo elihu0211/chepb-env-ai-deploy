@@ -54,8 +54,6 @@ spec:
             - -m
             - chepb.cli.run_ingest_controller
           env:
-            - name: LAW_CATEGORY_MAPPING_PATH
-              value: /app/config/law_category_mapping.yaml
             - name: INGEST_CONTROLLER_INTERVAL_S
               value: "60"
             - name: INGEST_CONTROLLER_REQUEUE_LIMIT
@@ -152,10 +150,6 @@ spec:
             # 統一法律分類映射（LAW_CATEGORY_MAPPING_PATH）：_managed_dataset_names() 據此
             # 決定 law-*/rule-* dataset 的自癒範圍；chepb-kb-*/citizen-qa/ruling 走
             # rag-config.yaml 的 divisions，不經 CategoryMapper。
-            - name: law-category-mapping
-              mountPath: /app/config/law_category_mapping.yaml
-              subPath: law_category_mapping.yaml
-              readOnly: true
       volumes:
         - name: tmp
           emptyDir:
@@ -166,9 +160,3 @@ spec:
             items:
               - key: rag-config.yaml
                 path: rag-config.yaml
-        - name: law-category-mapping
-          configMap:
-            name: chepb-law-category-mapping
-            items:
-              - key: law_category_mapping.yaml
-                path: law_category_mapping.yaml

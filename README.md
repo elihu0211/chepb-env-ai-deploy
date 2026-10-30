@@ -73,7 +73,7 @@ Base image（模型、後端依賴）以獨立的低頻 pipeline（[`.gitlab-ci.
 
 ```bash
 kubectl kustomize infra/k8s/apps/overlays/<env>   # 渲染單一 overlay
-bash scripts/ci/validate-kustomize.sh             # 驗證全部 overlay
+bash infra/ci/scripts/validate-kustomize.sh             # 驗證全部 overlay
 uv run --no-project --with pyyaml sh infra/prometheus-rule-tests/run.sh   # 告警規則檢查與測試（需 promtool）
 ```
 

@@ -8,7 +8,7 @@ metadata:
     # Docling／ONNX／pdfium 在 /tmp 與 HOME 下寫快取（同 chepb-parse-worker）。
     ignore-check.kube-linter.io/no-read-only-root-fs: "Docling／ONNX 在 /tmp 與 HOME 下寫快取"
 spec:
-  # 一次性、手動觸發：對已載入 kb、但還沒有現行版本逐句反白幾何的 PDF 補算（rollout-remove-ragflow W5 5.4）。
+  # 一次性、手動觸發：對已載入 kb、但還沒有現行版本逐句反白幾何的 PDF 補算（W5 5.4）。
   # 演算法與解析 worker 同一份，逐句驗收後只回報、不寫入（見 chepb.cli.backfill_sentence_geometry 的 docstring）。
   # 原檔從原檔儲存層（KbSourceStorePort）逐份取、算完即刪；需要辨字的頁用映像內的 RapidOCR（--ocr）。
   # 乾跑（預設行為）：只算、只報告，不寫 kb.sentence_geometry。先跑這個、讀報告，確認後才跑 -apply。

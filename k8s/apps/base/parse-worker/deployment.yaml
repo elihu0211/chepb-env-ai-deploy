@@ -112,6 +112,10 @@ spec:
               cpu: "2"
               memory: "3Gi"
             limits:
+              # CPU 上限是給 check-prod-quota-headroom 的 cpu-bound 加總守門用：沒有上限就不知道解析時段
+              # 會跟 embedding 推論搶多少核（RAGFlow 時期 10/14～10/22 證據閘門 P50 因此慢 20%）。
+              # ≥ 2：頁面 pool 在 1 核會死鎖。
+              cpu: "3"
               memory: "8Gi"
           volumeMounts:
             - name: tmp

@@ -8,9 +8,8 @@ metadata:
     config.kubernetes.io/local-config: "true"
 data:
   # ArgoCD source repo（本 repo 自己的 git URL）唯一真相來源。換 git host 時改此檔
-  # 即可。注入對象：infra/k8s/argocd/ 下 20 個 Application/ApplicationSet/AppProject、
-  # argocd-clusters/twcc/ 2 個 Application、infrastructure/base/argocd/self/
-  # appproject-default.yaml。registry.envdev.thu.edu.tw（container registry，跟這裡的
+  # 即可。注入對象：infra/k8s/argocd/ 下 Application/ApplicationSet/AppProject、
+  # argocd-clusters/twcc/ 2 個 Application。registry.envdev.thu.edu.tw（container registry，跟這裡的
   # git host是分開的概念）不在這個 component 涵蓋範圍——那 7 處分散在 kustomize images
   # transformer／複合字串／sealed-secret 密文裡，replacements 機制構造上到不了，需要時
   # 手動改。

@@ -32,13 +32,6 @@ configMapGenerator:
   - name: chepb-knowledge-backend
     envs:
       - knowledge-backend.env
-  # rag-config.yaml 與 moenv-config.yaml 的單一真相來源皆位於本目錄。
-  - name: chepb-rag-config
-    files:
-      - rag-config.yaml
-  - name: chepb-moenv-config
-    files:
-      - moenv-config.yaml
 
 resources:
   - serviceaccount.yaml

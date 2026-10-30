@@ -50,8 +50,6 @@ spec:
               - python
               - -m
               - chepb.cli.sync_moenv_interpretations
-              - --sync-scope
-              - /etc/chepb/moenv-config.yaml
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -97,27 +95,7 @@ spec:
             volumeMounts:
             - mountPath: /tmp
               name: tmp
-            - mountPath: /etc/chepb/moenv-config.yaml
-              name: moenv-config
-              subPath: moenv-config.yaml
-              readOnly: true
-            - mountPath: /etc/chepb/rag-config.yaml
-              name: rag-config
-              subPath: rag-config.yaml
-              readOnly: true
           volumes:
           - name: tmp
             emptyDir:
               sizeLimit: 100Mi
-          - name: moenv-config
-            configMap:
-              name: chepb-moenv-config
-              items:
-              - key: moenv-config.yaml
-                path: moenv-config.yaml
-          - name: rag-config
-            configMap:
-              name: chepb-rag-config
-              items:
-              - key: rag-config.yaml
-                path: rag-config.yaml

@@ -379,11 +379,6 @@ replacements:
       - select: {kind: CronJob, name: chepb-run-golden-eval}
         fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=tmp]"]
         options: {create: true}
-  - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=rag-config]"}
-    targets:
-      - select: {kind: CronJob, name: chepb-run-golden-eval}
-        fieldPaths: ["spec.jobTemplate.spec.template.spec.volumes.[name=rag-config]"]
-        options: {create: true}
   # 掛載跟著主容器的 volumeMounts 整組複製過來才需要這條；golden eval 是單 process、不設
   # PROMETHEUS_MULTIPROC_DIR（那是 backend/Dockerfile CMD 自己 export 的），這個 volume 不會被寫入。
   - source: {kind: Deployment, name: chepb-backend, fieldPath: "spec.template.spec.volumes.[name=prometheus-multiproc]"}

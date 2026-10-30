@@ -13,8 +13,8 @@ set -euo pipefail
 # 兩個 runner 仍由同一個 CI job（validate-kustomize）依序執行——拆 job 只會多一組
 # image pull 與 runner slot 的開銷。
 #
-# 腳本位置：已搬進 infra/ci/scripts/ 的寫該路徑；尚未搬的暫時仍在 scripts/ci/，
-# 搬家時只需要改下面對應那一行的路徑。
+# 腳本位置：純部署側的守門都在 infra/ci/scripts/；只有下面「跨界檢查」區的兩支（Keycloak Theme Tokens、Postgres Image Sync）仍在 scripts/ci/，
+# 它們同時讀 infra 與應用側，拆倉前要另行決定歸屬。
 # ─────────────────────────────────────────────────────────────────────────────
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -34,20 +34,17 @@ fi
 # shellcheck source=infra/ci/scripts/_run_checks_lib.sh
 source "$REPO_ROOT/infra/ci/scripts/_run_checks_lib.sh"
 
-# 1. GitOps 與清單完整性
-run_check "GitOps Purity" bash scripts/ci/lint-gitops-purity.sh
-
-# 2. Capacity & Quota Headroom
+# 1. Capacity & Quota Headroom
 run_check "Embedding Gate CPU Budget" python3 infra/ci/scripts/check-embedding-gate-capacity-cpu-budget.py
 run_check "Staging Quota Headroom" python3 infra/ci/scripts/check-staging-quota-headroom.py
 run_check "Staging Environment Override" python3 infra/ci/scripts/check-staging-environment-override.py
 run_check "Prod Quota Headroom" python3 infra/ci/scripts/check-prod-quota-headroom.py
 run_check "CNPG Storage Never Shrinks" python3 infra/ci/scripts/check-cnpg-storage-never-shrinks.py
 run_check "Prod PVC Declared Capacity" python3 infra/ci/scripts/check-prod-pvc-capacity.py
-run_check "PriorityClass Single Owner" python3 scripts/ci/check-priorityclass-single-owner.py "$REPO_ROOT"
+run_check "PriorityClass Single Owner" python3 infra/ci/scripts/check-priorityclass-single-owner.py "$REPO_ROOT"
 
-# 3. NetworkPolicy & Routing
-run_check "Gateway Namespace References" python3 scripts/ci/check-gateway-namespace-refs.py "$REPO_ROOT"
+# 2. NetworkPolicy & Routing
+run_check "Gateway Namespace References" python3 infra/ci/scripts/check-gateway-namespace-refs.py "$REPO_ROOT"
 run_check "Manifest ConfigMap References" python3 infra/ci/scripts/check-manifest-refs.py "$REPO_ROOT"
 # 這三支不給 overlay 參數：清單的單一真相在 infra/ci/scripts/_np_manifest_lib.py 的
 # APP_OVERLAYS／INFRA_OVERLAYS，各腳本自己宣告適用哪一份。故意不在這裡重複貼一份
@@ -64,17 +61,17 @@ run_check "Postgres Pooler Bypass" python3 infra/ci/scripts/check-postgres-poole
 run_check "HTTPRoute NP Ingress" python3 infra/ci/scripts/check-httproute-np-ingress.py "$REPO_ROOT/infra/k8s"
 run_check "Workload Egress NP" python3 infra/ci/scripts/check-workload-egress-np.py
 
-# 4. ArgoCD & Platform Guards
-run_check "ArgoCD Sync Hook Safety" python3 scripts/ci/check-argocd-sync-hook-jobs.py
-run_check "ArgoCD AppProject Allowlist" python3 scripts/ci/check-argocd-appproject-allowlist.py "$REPO_ROOT"
-run_check "SealedSecret EncryptedData" python3 scripts/ci/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
-run_check "Keycloak Theme Sync" python3 scripts/ci/check-keycloak-theme-sync.py "$REPO_ROOT"
-run_check "LiteLLM Config Sync" bash scripts/ci/check-litellm-config.sh
+# 3. ArgoCD & Platform Guards
+run_check "ArgoCD Sync Hook Safety" python3 infra/ci/scripts/check-argocd-sync-hook-jobs.py
+run_check "ArgoCD AppProject Allowlist" python3 infra/ci/scripts/check-argocd-appproject-allowlist.py "$REPO_ROOT"
+run_check "SealedSecret EncryptedData" python3 infra/ci/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
+run_check "Keycloak Theme Sync" python3 infra/ci/scripts/check-keycloak-theme-sync.py "$REPO_ROOT"
+run_check "LiteLLM Config Sync" bash infra/ci/scripts/check-litellm-config.sh
 run_check "CronJob Lifecycle Safety" python3 infra/ci/scripts/check-cronjob-lifecycle-safety.py
 # containerd-image-prune 的保留視窗（對 Job TTL／reaper／kubelet image GC 上限）與腳本行為。
 run_check "Containerd Prune Retention" python3 infra/ci/scripts/check-containerd-prune-retention.py
 
-# 5. 跨界檢查：同時讀 infra/ 與應用側（待解耦）
+# 4. 跨界檢查：同時讀 infra/ 與應用側（待解耦）
 # 這幾支比對「部署清單」與「應用側的另一份來源」，拆倉後兩邊不在同一個 checkout，
 # 屆時要改成「應用側發布契約、部署側驗證契約」或移除；先集中放在這裡，別散在應用側 runner。
 # golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，

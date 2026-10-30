@@ -8,6 +8,11 @@
 # 暫停期間 CronJobNotSucceeding／nightly staleness 告警都不會響（兩者都排除 suspend 的 CronJob），解除後起算的
 # 行為見 golden-eval-alerts.yaml 的 GoldenEvalNightlyStale。
 #
+# 命令在解除暫停之後多了一個旗標（2026-10-30）：`--rerun-infra-degraded 1`（base 的命令，不在這個 patch 裡）。
+# 2026-10-30 06:13 上游 LLM 暫時中斷、斷路器開啟，三題 exact_id 被記成降級，nightly 因此失敗；上游降級的題現在
+# 於全部題目跑完後補跑一輪（只補沒有有效答案者，FAIL 與預算耗盡不重跑），仍降級者照舊排出品質分母、計入可用性
+# 降級率。上面「同一組旗標」的 5 輪手動驗證當時沒有這個旗標；它只補降級題，不改變其餘題的判定。
+#
 # 時間：台北 06:00（UTC 22:00）。全量 2026-10-02 在 staging 實測約 80 分鐘，約 07:30 前結束、早於上班時段的真人
 # 流量。不放原本的 02:00：它與 chepb-kg-extraction（UTC 18:00＝台北 02:00，LLM 重度）撞期，兩者共用上游 LLM，
 # 降級超標會被可用性守門判整輪失敗（見告警 GoldenEvalNightlyFailed）。對照 staging 其他 CronJob 的排程，UTC 22:00

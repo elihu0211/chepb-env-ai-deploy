@@ -146,6 +146,15 @@ spec:
               #                          cli/_golden_eval_progress.py。依附 --persist，手動 Job 一併關掉。
               #   --require-heldout      封存集因任何原因沒能跑（缺私鑰、缺檔）就在開跑前失敗，不是跑完 7 小時
               #                          才在報告發現 heldout.status=not_run。
+              #   --rerun-infra-degraded 1  全部題目跑完後，把「上游降級、沒有有效答案」的題（generation_degraded、
+              #                          cause=infra，如上游 LLM 斷路器開啟）再補跑一輪。FAIL（有答案但答錯）不重跑；
+              #                          請求預算耗盡（cause=budget）不重跑。重跑接在全部題目之後，上游中斷多半已恢復；
+              #                          進度帳本把降級結果視為未完成、寫入是 upsert 覆蓋，所以重跑會真的重新執行並落庫，
+              #                          封存集（heldout）同樣重跑。上限 1 輪：重跑緊接著進行，上游真的壞了，多試幾輪
+              #                          只是浪費。報告仍記 invalid_samples.reran_runs／recovered_by_rerun 與逐題
+              #                          infra_reruns；重跑後仍 >20% 降級，可用性守門照樣判整輪失敗。
+              #                          放在 GOLDEN_EVAL_EXTRA_ARGS 之前，手動 Job 才能用
+              #                          scripts/ops/run-golden-eval.sh --rerun-infra-degraded 0 關掉（argparse 取後者）。
               # 手動 Job 不該這樣：實驗常故意失敗、也不該留下基線。scripts/ops/run-golden-eval.sh 在
               # GOLDEN_EVAL_EXTRA_ARGS 後面接 --no-persist --no-fail-on-regression --no-checkpoint-progress --no-require-heldout
               # 關掉它們（argparse 取後者）；要手動產生一筆正式基線才明示 --persist。
@@ -159,6 +168,7 @@ spec:
                 --fail-on-regression \
                 --checkpoint-progress \
                 --require-heldout \
+                --rerun-infra-degraded 1 \
                 ${GOLDEN_EVAL_EXTRA_ARGS}
               RC=$?
               echo "===GOLDEN_EVAL_REPORT_JSON_START==="

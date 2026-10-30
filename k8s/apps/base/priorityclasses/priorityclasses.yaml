@@ -55,7 +55,7 @@ description: "chepb staging bulk/parse workloads — first to evict under memory
 # Batch（CronJob 與由它 `--from=cronjob` 建出的手動 Job）。清單宣告的 sync hook Job 不在此列。ResourceQuota 以這兩個 class 把 namespace 切成
 # 服務與批次兩份預算：批次再多也吃不到服務滾動更新要用的 surge 空間（被配額擋下的 surge
 # pod 會讓 Deployment 永久卡死，被擋下的 Job pod 只是排隊重試）。見
-# scripts/ci/_capacity_manifest_lib.py 的 derive_quota。值取負：低於同節點未指定 class 的
+# infra/ci/scripts/_capacity_manifest_lib.py 的 derive_quota。值取負：低於同節點未指定 class 的
 # 鄰居（priority 0），記憶體壓力下最先被驅逐；從不搶佔，所以不必在節點帳本預留。
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass

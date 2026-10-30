@@ -20,6 +20,7 @@ Kubernetes 部署組態，以 GitOps 管理：宣告式設定存放於 git，由
 | `k8s-node-host/` | k3s 節點主機層設定（不屬 GitOps），見 [k8s-node-host/README.md](k8s-node-host/README.md) |
 | `ci-runner-host/` | CI runner 主機層設定（不屬 GitOps），見 [ci-runner-host/README.md](ci-runner-host/README.md) |
 | `prometheus-rule-tests/` | Prometheus 告警規則的單元測試，以 `run.sh` 執行 |
+| `ci/scripts/` | 驗證部署清單的 CI／hook 腳本（容量與配額、NetworkPolicy、Argo CD 等門禁），隨 `infra/` 走；路徑常數集中在 `_paths.py`。驗證應用程式的腳本留在 `scripts/ci/`，應用側不得讀 `infra/` |
 
 `apps/` 與 `infrastructure/` 的分界：應用層放業務相關的 Deployment、Service、ConfigMap、Job、CronJob；資料儲存（PostgreSQL、Valkey、SeaweedFS）、網路、Gateway、監控與儲存類別屬平台層，不放進 `apps/`。
 

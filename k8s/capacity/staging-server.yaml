@@ -2,7 +2,7 @@
 #
 # 垂直擴展（節點換大台／調整給 chepb-staging 的份額）：改本檔的 allocatable／
 # systemSlack／siblingSteady，再跑
-#   python3 scripts/ci/check-staging-quota-headroom.py
+#   python3 infra/ci/scripts/check-staging-quota-headroom.py
 #
 # ⚠ namespaceChepbStaging.resourceQuota 底下的值是**推導產物，不要手改**：由
 # check-staging-quota-headroom.py 從 staging overlay 的 render 算出，`--write` 會把它跟

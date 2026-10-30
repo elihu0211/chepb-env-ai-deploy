@@ -22,7 +22,7 @@ data:
   # 用獨立 overlay patch 覆寫，不改 base，base 繼續當其他環境的通用預設值。
   #
   # 須與 infra/k8s/capacity/twcc-prod.yaml embedding.threadBudget 同步改
-  # （scripts/ci/check-prod-quota-headroom.py 會擋兩者漂移）。
+  # （infra/ci/scripts/check-prod-quota-headroom.py 會擋兩者漂移）。
   #
   # 4→8（2026-08-11，8c→16c 垂直擴展）：數字剛好回到跟 base 一樣，但仍保留這份
   # override patch，不直接讓 prod 隱性繼承 base 預設——prod 自己的理由（留一半核數

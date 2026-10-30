@@ -235,6 +235,10 @@ spec:
                   key: password
             - name: DATABASE_URL
               value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
+            # 只給 LISTEN 用（platform/pg_listen.py）：PgBouncer transaction pooling 下 LISTEN 收不到通知，
+            # 所以這條直連 CNPG rw（本 pod 已標注 postgres-direct-access，也已有 postgres-access 網路標籤）。
+            - name: DATABASE_DIRECT_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-rw:5432/app"
             - name: TZ
               value: Asia/Taipei
             - name: RAGFLOW_BASE_URL

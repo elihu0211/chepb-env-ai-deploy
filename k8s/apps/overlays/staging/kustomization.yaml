@@ -306,12 +306,6 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-sync-moenv-interpretations
-  - path: patches/patch-backfill-chunk-positions-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-backfill-chunk-positions
   - path: patches/patch-housekeeping-daily-cronjob.yaml
 
     target:
@@ -530,7 +524,7 @@ replacements:
 # 核對過目前部署的 tag 確實存在。但 newName 當時故意沒跟著改的舊值一直留著，
 # 造成 kubelet 拿新 tag 去舊 host（registry.gitlab.com）找，插入認證失敗
 # （該 host 上的 deploy token 隨舊架構淘汰已失效／新 tag 從未推送過去）→
-# chepb-embedding / chepb-ingest-controller 兩個 single-replica workload
+# chepb-embedding 這個 single-replica workload
 # 直接 0/1 中斷。現在補上遷移，跟 frontend 對齊。
 #
 # 2026-08-21：專案第二次遷移，registry 從自架 registry.envdev.thu.edu.tw 切回

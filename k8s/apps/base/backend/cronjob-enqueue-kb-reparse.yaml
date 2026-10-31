@@ -1,0 +1,97 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-enqueue-kb-reparse
+  labels:
+    app: chepb-enqueue-kb-reparse
+spec:
+  # 一次性、手動觸發：把存量文件排進 kb_parse_backfill，由 parse-worker 用現行切法整份重解析（W2 2.4）。
+  # 預設只挑舊流程留下的 succeeded／failed。乾跑不寫入；-apply 才入列。
+  # suspend: true 的 CronJob 而非裸 Job：pod template 不可變，裸 Job 會被 ArgoCD 在部署時重建。
+  #
+  #   kubectl create job --from=cronjob/chepb-enqueue-kb-reparse chepb-enqueue-kb-reparse-$(date +%s) -n chepb-staging
+  #   kubectl logs -n chepb-staging job/<上面的名稱>
+  # 僅供語法合法，實際靠 suspend: true 保證不會自動觸發。
+  schedule: "20 3 1 1 *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 86400
+      backoffLimit: 0
+      # 只寫佇列列，不解析 PDF。
+      activeDeadlineSeconds: 600
+      podFailurePolicy:
+        rules:
+          - action: Ignore
+            onPodConditions:
+              - type: DisruptionTarget
+                status: "True"
+      template:
+        metadata:
+          labels:
+            app: chepb-enqueue-kb-reparse
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: enqueue-kb-reparse
+              image: backend
+              imagePullPolicy: IfNotPresent
+              command:
+                - python
+                - -m
+                - chepb.cli.enqueue_kb_reparse
+              env:
+                - name: _PG_PASS
+                  valueFrom:
+                    secretKeyRef:
+                      name: chepb-postgres-app
+                      key: password
+                - name: DATABASE_URL
+                  value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
+                - name: KNOWLEDGE_BACKEND
+                  value: postgres
+                - name: PYTHONUNBUFFERED
+                  value: "1"
+                - name: JSON_LOGS
+                  value: "true"
+                - name: TZ
+                  value: Asia/Taipei
+              envFrom:
+                - secretRef:
+                    name: chepb-app-secret
+                - secretRef:
+                    name: chepb-infra-secret
+                    optional: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "1"
+                  memory: "512Mi"
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

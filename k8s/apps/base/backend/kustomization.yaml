@@ -63,6 +63,8 @@ resources:
   - service-penalty-enrich-controller.yaml
   - servicemonitor-penalty-enrich-controller.yaml
   - cronjob-classify-concept-facets.yaml
+  - cronjob-enqueue-kb-reparse.yaml
+  - cronjob-enqueue-kb-reparse-apply.yaml
   - service-active.yaml
 
   - servicemonitor.yaml

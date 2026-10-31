@@ -30,8 +30,9 @@ spec:
       ttlSecondsAfterFinished: 86400
       # 失敗多半是資料或原檔問題，重試無益；逐份文件的失敗已列進報告而不會讓整個 Job 失敗。不重試，讓訊號直接出來。
       backoffLimit: 0
-      # 大於 --time-budget（3000 秒）加上一份文件的收尾。
-      activeDeadlineSeconds: 3600
+      # 最壞情形＝--time-budget（3000 秒，只在兩份文件之間檢查）＋最後一份文件的 --doc-timeout（900 秒）＋下載與收尾，
+      # 再留 15 分鐘餘裕讓報告印得出來。舊值 3600 只比預算多 10 分鐘，一份卡死的大檔就讓整輪（含報告）被砍。
+      activeDeadlineSeconds: 4800
       # 批次 class 在節點上最低，被搶佔不該吃掉重試額度（quota-headroom 守門要求第一條是這個）。
       podFailurePolicy:
         rules:
@@ -71,6 +72,9 @@ spec:
                 - "200"
                 - --time-budget
                 - "3000"
+                # 單份文件逾時：超過就殺子行程、記進報告 timed_out，不拖住整輪。
+                - --doc-timeout
+                - "900"
                 - --apply
               env:
                 - name: _PG_PASS

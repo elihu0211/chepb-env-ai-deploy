@@ -22,8 +22,10 @@ spec:
         app: chepb-parse-worker
         postgres-access: "true"
         embedding-access: "true"
-        # 原檔從物件儲存讀（KbSourceStorePort），沒有任何對網際網路的出口。
+        # 原檔從物件儲存讀（KbSourceStorePort）。視覺轉寫只打同 ns 的 litellm-proxy，
+        # 不對網際網路開出口；模型與金鑰沿用 backend 的 chepb-llm-config／litellm-api-key-secret。
         seaweedfs-access: "true"
+        litellm-access: "true"
     spec:
       serviceAccountName: chepb-backend
       automountServiceAccountToken: false
@@ -94,6 +96,12 @@ spec:
             - secretRef:
                 name: chepb-infra-secret
                 optional: true
+            # LLM_BASE_URL／LLM_VISION_MODEL。沒掛上時 worker 啟動日誌是 vision.enabled=false，圖區不轉寫。
+            - configMapRef:
+                name: chepb-llm-config
+            # LLM_API_KEY（從 chepb-app-secret 拆出；見 scripts/ops/reseal-secrets.sh）。
+            - secretRef:
+                name: litellm-api-key-secret
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

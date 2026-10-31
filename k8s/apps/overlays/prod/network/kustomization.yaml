@@ -16,6 +16,7 @@ resources:
   - allow-keycloak-egress.yaml
   - allow-keycloak-config-cli-egress.yaml
   - allow-postgres-ingress.yaml
+  - allow-postgres-pooler-ingress.yaml
   - allow-cnpg-egress.yaml
   - allow-cnpg-apiserver-cilium.yaml
   - allow-embedding-access-egress.yaml

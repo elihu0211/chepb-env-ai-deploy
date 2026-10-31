@@ -1,3 +1,6 @@
+# Postgres 的入口只有一條：應用 workload → Pooler（transaction／session 兩條車道）→ instance。
+# 本檔管 **instance** 的入口；Pooler 的入口見 allow-postgres-pooler-ingress.yaml。
+# workload 不在任何 instance 入口規則裡——直連 -rw 在網路層就不通，不靠 annotation 或 CI 腳本把關。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -7,32 +10,31 @@ spec:
   podSelector:
     matchLabels:
       cnpg.io/cluster: chepb-postgres
+      cnpg.io/podRole: instance
   policyTypes:
     - Ingress
   ingress:
+    # 兩條車道的 Pooler → instance
     - from:
         - podSelector:
             matchLabels:
-              postgres-access: "true"
+              cnpg.io/podRole: pooler
+              cnpg.io/cluster: chepb-postgres
       ports:
         - protocol: TCP
           port: 5432
-    - from:
-        - podSelector:
-            matchLabels:
-              cnpg.io/poolerName: chepb-postgres-pooler-rw
-      ports:
-        - protocol: TCP
-          port: 5432
+    # instance 之間（streaming replication／pg_rewind，5433 為 CNPG 內部 admin port）
     - from:
         - podSelector:
             matchLabels:
               cnpg.io/cluster: chepb-postgres
+              cnpg.io/podRole: instance
       ports:
         - protocol: TCP
           port: 5432
         - protocol: TCP
           port: 5433
+    # CNPG operator 的 instance manager status endpoint
     - from:
         - namespaceSelector:
             matchLabels:
@@ -40,11 +42,9 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
-    # kube-system 的 internal-access-proxy（內網直連）。單獨 podSelector
-    # 只比對同 namespace，proxy pod 在 kube-system、不在 chepb，貼 postgres-access
-    # label 沒有用，必須明確搭配 namespaceSelector 才跨得了 namespace
-    # （2026-08-07 實測踩到：只貼 label 時 nginx stream 轉發被 NetworkPolicy 擋，
-    # 連線建立又被關閉）。
+    # kube-system 的 internal-access-proxy（DBA 內網連線，唯一保留的人工直連入口）。
+    # 單獨 podSelector 只比對同 namespace，必須搭配 namespaceSelector 才跨得了 namespace
+    # （2026-08-07 實測踩到：只貼 label 時 nginx stream 轉發被 NetworkPolicy 擋）。
     - from:
         - namespaceSelector:
             matchLabels:

@@ -10,10 +10,12 @@ spec:
   policyTypes:
     - Egress
   egress:
+    # 只能連 Pooler，不能連 instance
     - to:
         - podSelector:
             matchLabels:
               cnpg.io/cluster: chepb-postgres
+              cnpg.io/podRole: pooler
       ports:
         - protocol: TCP
           port: 5432

@@ -13,8 +13,9 @@ set -euo pipefail
 # 兩個 runner 仍由同一個 CI job（validate-kustomize）依序執行——拆 job 只會多一組
 # image pull 與 runner slot 的開銷。
 #
-# 腳本位置：純部署側的守門都在 infra/ci/scripts/；只有下面「跨界檢查」區的一支（Postgres Image Sync）仍在 scripts/ci/，
-# 它們同時讀 infra 與應用側，拆倉前要另行決定歸屬。
+# 腳本位置：部署側的守門都在 infra/ci/scripts/，不呼叫 scripts/ci。應用側的事實（上傳上限、
+# Postgres 測試映像、登入主題的 token…）一律經契約（backend/deploy-contract.json、
+# frontend/design-tokens.contract.json）取得。
 # ─────────────────────────────────────────────────────────────────────────────
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -81,12 +82,5 @@ run_check "Keycloak Theme Tokens" python3 infra/ci/scripts/sync-keycloak-theme-t
 # golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，
 # 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。
 run_check "Golden Eval Derives From Backend" python3 infra/ci/scripts/check-golden-eval-derives-from-backend.py
-
-# 4. 跨界檢查：同時讀 infra/ 與應用側（待解耦，只剩一支）
-# 這支比對「部署清單」與「應用側的另一份來源」，拆倉後兩邊不在同一個 checkout：
-#   - Postgres Image Sync：CI 資料庫映像與正式區兩處各釘一份，由 Renovate 併成同一個 MR 升級；
-#     若改走契約，Renovate 的 MR 會因契約需重產而變紅，拆倉時應改成 CI 取部署倉的釘選。
-# 正式區與 CI 兩處的 Postgres 映像必須是同一張。
-run_check "Postgres Image Sync" python3 scripts/ci/check-postgres-image-sync.py
 
 run_checks_finish

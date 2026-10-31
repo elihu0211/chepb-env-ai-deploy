@@ -17,6 +17,7 @@ check-app-deploy-contract.py
   - 發布：ArgoCD ApplicationSet 追的 ref == 應用發布環境指標的 tag。
   - 本機同步：`.env` 同步腳本向叢集讀的每個 Secret key／ConfigMap key，清單裡都有宣告
     （SealedSecret 的 encryptedData、kustomize 的 configMapGenerator／ConfigMap、CNPG Cluster）。
+  - 資料庫映像：Postgres Cluster 的 imageName == 應用測試所用的映像（CI 與正式區不得分岔）。
   - 排空預算：preStop sleep + workers-kill-timeout < terminationGracePeriodSeconds（留時間讓 granian
     自己收尾，而不是整個容器被 kubelet SIGKILL）。
   - KEDA：ScaledObject 閾值 == 每 Pod 閘門容量 × 目標使用率；查詢只指向 active backend 且含兩個飽和訊號。
@@ -53,6 +54,7 @@ OVERLAYS = K8S / "apps" / "overlays"
 STAGING_SEALED = OVERLAYS / "staging" / "sealed-secrets"
 CONFIGMAP_KUSTOMIZE_DIRS = (K8S / "apps" / "base" / "backend", OVERLAYS / "staging")
 INFRASTRUCTURE = K8S / "infrastructure"
+POSTGRES_CLUSTER = INFRASTRUCTURE / "base" / "cnpg-core" / "cluster-postgres.yaml"
 # CNPG 依 Cluster 自動產生的 `<cluster>-app` Secret，不經 SealedSecret；改驗 Cluster 有宣告。
 CNPG_APP_SECRETS = {"chepb-postgres-app": "chepb-postgres"}
 
@@ -218,6 +220,19 @@ def check_env_tag_ref(contract: dict[str, Any], appset: dict[str, Any]) -> list[
     return [] if actual == expected else [f"ArgoCD 追的 ref {actual!r} != 應用發布的環境指標 {expected!r}"]
 
 
+def check_postgres_image(contract: dict[str, Any], cluster_text: str) -> list[str]:
+    expected = contract["backend"]["tested_postgres_image"]
+    match = re.search(r"(?m)^\s*imageName:[ \t]+(\S+)", cluster_text)
+    if not match:
+        return ["Postgres Cluster 找不到 imageName（欄位改名或格式變動？）"]
+    if match.group(1) != expected:
+        return [
+            f"Postgres Cluster 的 imageName {match.group(1)} != 應用測試所用的映像 {expected}。"
+            "兩處必須是同一張；Renovate 會一起升級，手動升級時連同 .gitlab-ci.yml 的 IMG_CNPG_POSTGRES 與契約一起改"
+        ]
+    return []
+
+
 def sealed_secret_keys(root: Path) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     for path in sorted((root / STAGING_SEALED).glob("*.yaml")):
@@ -312,6 +327,7 @@ def run(contract: dict[str, Any], root: Path) -> list[str]:
     errors.extend(check_required_config_env(contract, llm_lines))
     errors.extend(check_metrics_mount(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT))))
     errors.extend(check_env_tag_ref(contract, yaml.safe_load((root / APPSET).read_text(encoding="utf-8"))))
+    errors.extend(check_postgres_image(contract, (root / POSTGRES_CLUSTER).read_text(encoding="utf-8")))
     errors.extend(
         check_env_sync_sources(
             contract,
@@ -418,6 +434,11 @@ def _selftest() -> int:
     assert check_env_tag_ref(contract, appset) == []
     appset["spec"]["template"]["spec"]["source"]["targetRevision"] = "main"
     assert check_env_tag_ref(contract, appset), "追錯 ref 必須擋"
+    image = "ghcr.io/cloudnative-pg/postgis:18.6-3.6.4-system-bookworm@sha256:" + "a" * 64
+    pg_contract = {"backend": {"tested_postgres_image": image}}
+    assert check_postgres_image(pg_contract, f"spec:\n  imageName: {image}\n") == []
+    assert check_postgres_image(pg_contract, f"spec:\n  imageName: {image.replace('18.6', '18.7')}\n"), "映像分岔必須擋"
+    assert check_postgres_image(pg_contract, "# imageName 只在註解\nspec: {}\n"), "找不到欄位必須擋（不能靜默略過）"
     sealed = {"app-secret": {"K1", "K2"}}
     cm = {"llm-cm": {"M1"}}.get
     assert check_env_sync_sources(contract, sealed, {"chepb-postgres"}, lambda n: cm(n, set())) == []

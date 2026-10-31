@@ -5,3 +5,4 @@ resources:
   - cilium-hubble-alerts.yaml
   - nginx-gateway-alerts.yaml
   - cluster-critical-alerts.yaml
+  - pgbouncer-pool-alerts.yaml

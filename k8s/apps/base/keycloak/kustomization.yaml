@@ -24,5 +24,3 @@ resources:
   - configmap-realm-env.yaml
   - job-seed-config-cli-client.yaml
   - job-config-cli.yaml
-components:
-  - ../../components/keycloak-theme

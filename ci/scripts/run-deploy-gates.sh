@@ -14,8 +14,7 @@ set -euo pipefail
 # image pull 與 runner slot 的開銷。
 #
 # 腳本位置：部署側的守門都在 infra/ci/scripts/，不呼叫 scripts/ci。應用側的事實（上傳上限、
-# Postgres 測試映像、登入主題的 token…）一律經契約（backend/deploy-contract.json、
-# frontend/design-tokens.contract.json）取得。
+# Postgres 測試映像…）一律經契約（backend/deploy-contract.json）取得。
 # ─────────────────────────────────────────────────────────────────────────────
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -65,7 +64,6 @@ run_check "Workload Egress NP" python3 infra/ci/scripts/check-workload-egress-np
 run_check "ArgoCD Sync Hook Safety" python3 infra/ci/scripts/check-argocd-sync-hook-jobs.py
 run_check "ArgoCD AppProject Allowlist" python3 infra/ci/scripts/check-argocd-appproject-allowlist.py "$REPO_ROOT"
 run_check "SealedSecret EncryptedData" python3 infra/ci/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
-run_check "Keycloak Theme Sync" python3 infra/ci/scripts/check-keycloak-theme-sync.py "$REPO_ROOT"
 run_check "LiteLLM Config Sync" bash infra/ci/scripts/check-litellm-config.sh
 run_check "CronJob Lifecycle Safety" python3 infra/ci/scripts/check-cronjob-lifecycle-safety.py
 # containerd-image-prune 的保留視窗（對 Job TTL／reaper／kubelet image GC 上限）與腳本行為。
@@ -75,9 +73,6 @@ run_check "Containerd Prune Retention" python3 infra/ci/scripts/check-containerd
 # 這是「應用發布契約、部署側驗證」的方向；拆倉後用 CHEPB_APP_CONTRACT 指向 release artifact。
 run_check "App Deploy Contract Selftest" python3 infra/ci/scripts/check-app-deploy-contract.py --selftest
 run_check "App Deploy Contract" python3 infra/ci/scripts/check-app-deploy-contract.py
-# 登入主題的色／圓角／字級／動效取自應用發布的 token 契約（frontend/design-tokens.contract.json），不得手抄；
-# 只讀契約、不讀前端原始碼，不需要 node_modules。
-run_check "Keycloak Theme Tokens" python3 infra/ci/scripts/sync-keycloak-theme-tokens.py "$REPO_ROOT"
 
 # golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，
 # 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。

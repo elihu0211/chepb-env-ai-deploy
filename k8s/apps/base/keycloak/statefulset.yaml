@@ -2,8 +2,6 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: chepb-keycloak
-  annotations:
-    ignore-check.kube-linter.io/no-read-only-root-fs: "Keycloak init container (theme-init) copies files to an emptyDir mount; readOnlyRootFilesystem cannot be set on this third-party init container"
 spec:
   serviceName: chepb-keycloak-headless
   replicas: 1
@@ -39,48 +37,9 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
-      initContainers:
-      - name: theme-init
-        image: busybox:1.38@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
-        securityContext:
-          runAsNonRoot: true
-          runAsUser: 1000
-          allowPrivilegeEscalation: false
-          capabilities:
-            drop: ["ALL"]
-        command:
-        - sh
-        - -c
-        - |
-          set -eu
-          mkdir -p /theme/login/messages /theme/login/resources/css /theme/login/resources/js
-          # 依副檔名複製，新增主題檔只需要列進 components/keycloak-theme/kustomization.yaml
-          # （check-keycloak-theme-sync.py 驗它與 files/ 目錄一致），不必再同步第二份清單。
-          cp /cm-theme/*.ftl /cm-theme/theme.properties /theme/login/
-          cp /cm-theme/messages_*.properties /theme/login/messages/
-          cp /cm-theme/*.css /theme/login/resources/css/
-          cp /cm-theme/*.js /theme/login/resources/js/
-          # themeVersion 是資源網址的快取戳記（template.ftl 的 ?v=）。Keycloak 對主題資源的 max-age 是
-          # 30 天（--spi-theme-static-max-age），戳記不換使用者就會拿到舊 CSS 配新版面。
-          # 由實際供應的 css／js 內容推導：內容不變網址不變、改了就換，不靠人記得遞增。
-          V=$(cat /theme/login/resources/css/*.css /theme/login/resources/js/*.js | sha256sum | cut -c1-12)
-          printf '\nthemeVersion=%s\n' "$V" >> /theme/login/theme.properties
-        resources:
-          limits:
-            cpu: 100m
-            memory: 64Mi
-          requests:
-            cpu: 50m
-            memory: 32Mi
-        volumeMounts:
-        - mountPath: /cm-theme
-          name: chepb-theme-cm
-          readOnly: true
-        - mountPath: /theme
-          name: chepb-theme
       containers:
       - name: keycloak
-        # Custom image: KC + keycloak-events baked in（版本見 Dockerfile） via kc.sh build.
+        # Custom image: KC + keycloak-events + 登入主題 chepb-theme baked in（版本見 Dockerfile）；主題來源 keycloak/theme/。
         # Source: keycloak/Dockerfile (build-kc CI job).
         # Digest pin: update after each build-kc CI push (read from job log or
         # `kubectl get pod -n chepb -l app=chepb-keycloak -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'`).
@@ -188,9 +147,6 @@ spec:
         - mountPath: /opt/keycloak/data/import
           name: kc-import
           readOnly: true
-        - mountPath: /opt/keycloak/themes/chepb-theme
-          name: chepb-theme
-          readOnly: true
       volumes:
       - name: kc-import
         configMap:
@@ -201,9 +157,3 @@ spec:
       - name: kc-tmp
         emptyDir:
           sizeLimit: 256Mi
-      - name: chepb-theme-cm
-        configMap:
-          name: chepb-keycloak-theme
-      - name: chepb-theme
-        emptyDir:
-          sizeLimit: 50Mi

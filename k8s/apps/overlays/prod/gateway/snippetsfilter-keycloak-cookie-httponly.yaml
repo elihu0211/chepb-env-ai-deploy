@@ -1,7 +1,7 @@
 # Keycloak 寫死兩個 cookie 不帶 HttpOnly，realm 設定改不到，只能在 Gateway 補：
 #
 # - KC_AUTH_SESSION_HASH（登入頁發出，60 秒）：給內建 authChecker.js 偵測
-#   「別的分頁已登入」用。自訂主題 components/keycloak-theme/files/template.ftl
+#   「別的分頁已登入」用。自訂主題 keycloak/theme/chepb-theme/login/template.ftl
 #   沒有載入 authChecker.js，頁面上沒有任何 JS 讀它。
 # - KEYCLOAK_SESSION（登入成功後發出）：給 authChecker.js 與 keycloak-js 的
 #   login-status-iframe 用。前端走 HttpOnly cookie＋整頁轉址，沒有

@@ -1,0 +1,22 @@
+# Pooler 的入口：只有貼 postgres-access 的應用 workload 能連，且只到 5432。
+# （Prometheus 掃 9127 見 allow-prometheus-scrape.yaml。）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postgres-pooler-ingress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: chepb-postgres
+      cnpg.io/podRole: pooler
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              postgres-access: "true"
+      ports:
+        - protocol: TCP
+          port: 5432

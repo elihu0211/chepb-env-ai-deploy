@@ -1,3 +1,6 @@
+# Postgres 的入口只有一條：應用 workload → Pooler（transaction／session 兩條車道）→ instance。
+# 本檔管 **instance** 的入口；Pooler 的入口見 allow-postgres-pooler-ingress.yaml。
+# workload 不在任何 instance 入口規則裡——直連 -rw 在網路層就不通，不靠 annotation 或 CI 腳本把關。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -7,20 +10,16 @@ spec:
   podSelector:
     matchLabels:
       cnpg.io/cluster: chepb-postgres
+      cnpg.io/podRole: instance
   policyTypes:
     - Ingress
   ingress:
+    # 兩條車道的 Pooler → instance
     - from:
         - podSelector:
             matchLabels:
-              postgres-access: "true"
-      ports:
-        - protocol: TCP
-          port: 5432
-    - from:
-        - podSelector:
-            matchLabels:
-              cnpg.io/poolerName: chepb-postgres-pooler-rw
+              cnpg.io/podRole: pooler
+              cnpg.io/cluster: chepb-postgres
       ports:
         - protocol: TCP
           port: 5432

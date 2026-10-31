@@ -54,6 +54,7 @@ spec:
                 - python
                 - -m
                 - chepb.cli.enqueue_kb_reparse
+                - --all-parsers
               env:
                 - name: _PG_PASS
                   valueFrom:

@@ -62,7 +62,7 @@ spec:
         ensure: present
         login: true
         inherit: true
-        connectionLimit: 220
+        connectionLimit: 60
         passwordSecret:
           name: chepb-postgres-app
       - name: keycloak

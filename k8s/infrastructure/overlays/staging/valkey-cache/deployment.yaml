@@ -49,6 +49,15 @@ spec:
         - 96mb
         - --maxmemory-policy
         - allkeys-lru
+        # 2026-10-31 Valkey 9.1：補齊 staging activedefrag 與非同步釋放（lazyfree），對齊 prod。
+        - --activedefrag
+        - 'yes'
+        - --lazyfree-lazy-eviction
+        - 'yes'
+        - --lazyfree-lazy-expire
+        - 'yes'
+        - --lazyfree-lazy-server-del
+        - 'yes'
         ports:
         - containerPort: 6379
           protocol: TCP

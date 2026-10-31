@@ -19,11 +19,16 @@ data:
     # Without -dir, weed defaults to /tmp; pod eviction (e.g. ephemeral-storage)
     # wipes volume data and leaves filer metadata pointing at non-existent volumes.
     mkdir -p /data/volumes
+    # 2026-10-31 SeaweedFS 最佳化：
+    # -master.volumeSizeLimitMB=4096：控制單一 volume 在 4GB 滾動，避免預設 30GB 在 50Gi PVC 下無法 compaction。
+    # -volume.max=200 放寬 volume 總量上限，搭配 -volume.readBufferSizeMB=8 加速 S3 GET/Range 循序讀取。
     weed server \
       -dir=/data/volumes \
       -master.port=9333 \
+      -master.volumeSizeLimitMB=4096 \
       -volume.port=8080 \
-      -volume.max=100 \
+      -volume.max=200 \
+      -volume.readBufferSizeMB=8 \
       -filer \
       -s3 \
       -s3.port=8333 \

@@ -89,8 +89,8 @@ spec:
           # mem 1Gi 在大檔批次併發 PUT 下被 OOMKill（10× 實測，SIGKILL 跳過 preStop flush →
           # 未落盤 blob 永久遺失 → parse 期 "can not find file from minio"）。
           # limit 提到 4Gi 杜絕 OOMKill；requests 1Gi 給足實際保留（node 有餘裕）。
+          # 2026-10-31 拿掉 limits.cpu：對齊 datastore 規範，防止備份／上傳／compaction 突波被 CFS 節流。
           limits:
-            cpu: 500m
             memory: 4Gi
             ephemeral-storage: 4Gi
           requests:

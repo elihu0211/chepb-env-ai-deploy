@@ -54,6 +54,14 @@ spec:
         # 碎片整理避免 RSS 長期偏離 maxmemory 太多。
         - --activedefrag
         - 'yes'
+        # 2026-10-31 Valkey 9.1：非同步釋放（lazy-free）避免大型快取物件（法規整棵樹／文件大 JSON）
+        # 在 TTL 到期或 LRU 淘汰時阻塞主執行緒事件循環。
+        - --lazyfree-lazy-eviction
+        - 'yes'
+        - --lazyfree-lazy-expire
+        - 'yes'
+        - --lazyfree-lazy-server-del
+        - 'yes'
         ports:
         - containerPort: 6379
           protocol: TCP

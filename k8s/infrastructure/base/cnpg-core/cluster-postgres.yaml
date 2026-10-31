@@ -97,6 +97,10 @@ spec:
       # 副作用：交易開著時去等外部呼叫超過 30s 的程式會被切斷——那是程式該修的形狀
       # （見 backend/src/chepb/platform/session_guard.py），不是調大這個值的理由。
       idle_in_transaction_session_timeout: 30s
+      # 2026-10-31 PG 18 AIO 與批次讀取最佳化：
+      # io_combine_limit 256kB（預設 128kB），加大 AIO 背景 worker 合併相鄰頁讀取的批次上限，
+      # 加速 kb.chunks 稀疏向量掃描與 Bitmap 掃描；maintenance_io_concurrency 100 對齊 SSD。
+      io_combine_limit: 256kB
       # 2026-10-14：關閉 JIT。本 instance 是 OLTP／檢索負載，短查詢偶爾被估成本超過
       # jit_above_cost 而啟動 LLVM 編譯，編譯耗時反而大於查詢本身。放在 server 端是因為
       # asyncpg 的 jit startup 參數會被 PgBouncer 拒收（backend 起不來）；app 角色另有
@@ -109,6 +113,7 @@ spec:
       log_rotation_size: "0"
       log_truncate_on_rotation: "false"
       logging_collector: "on"
+      maintenance_io_concurrency: "100"
       maintenance_work_mem: 256MB
       # 2026-10-29：未設＝PostgreSQL 預設 1GB。kb schema 的批次載入／回填與 HNSW 重建會在短時間寫出數 GB WAL，
       # 1GB 會讓 checkpoint 由 WAL 量觸發、一直提早做（full_page_writes 下又放大 WAL）。4GB 讓 checkpoint 回到
@@ -122,6 +127,7 @@ spec:
       # max_connections 屬 postmaster-context 參數，CNPG 套用時會滾動重啟本 instance
       # （單機無 replica，重啟期間會有短暫連線中斷）。
       max_connections: "320"
+      max_parallel_maintenance_workers: "4"
       max_parallel_workers: "32"
       max_replication_slots: "32"
       max_worker_processes: "32"
@@ -136,6 +142,8 @@ spec:
       ssl_max_protocol_version: TLSv1.3
       ssl_min_protocol_version: TLSv1.3
       wal_buffers: 16MB
+      # 2026-10-31：開啟 lz4 WAL 壓縮，大幅降低 full_page_writes 與向量寫入時的 WAL 量及 S3 備份頻寬（sighup 生效）。
+      wal_compression: lz4
       wal_keep_size: 512MB
       wal_level: logical
       wal_log_hints: "on"

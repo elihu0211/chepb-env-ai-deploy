@@ -525,7 +525,7 @@ images:
     newTag: bk-9b53051c1afbcebe
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-06c522f3abe1ede5
+    newTag: fe-29534d2059e8a6f2
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
     newTag: emb-bd79c00ba3f5b5f8

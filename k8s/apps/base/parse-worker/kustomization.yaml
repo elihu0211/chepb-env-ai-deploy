@@ -3,5 +3,6 @@ kind: Kustomization
 # 知識庫解析 worker。只由 staging overlay 引用；prod 在驗證完成、經使用者核准後另開 MR 引入。
 resources:
   - deployment.yaml
+  - cronjob-offpeak-burst-controller.yaml
   - cronjob-backfill-sentence-geometry.yaml
   - cronjob-backfill-sentence-geometry-apply.yaml

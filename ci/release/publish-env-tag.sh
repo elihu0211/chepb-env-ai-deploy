@@ -29,13 +29,14 @@ set -euo pipefail
 # tag 只由 CI 寫入、每次移到新的 commit（force-with-lease，單次原子更新），歷史不線性是預期行為；
 # 追溯請看 commit trailer 的 Source-Commit／Pipeline-Id。
 #
-# Usage: publish-env-tag.sh <staging|prod> <fe_tag> <bk_tag> <emb_tag> <bm_tag>
+# Usage: publish-env-tag.sh <staging|prod> <fe_tag> <bk_tag> <emb_tag> <bm_tag> <pw_tag>
 
-ENV_NAME="${1:?Usage: $0 <staging|prod> <fe_tag> <bk_tag> <emb_tag> <bm_tag>}"
+ENV_NAME="${1:?Usage: $0 <staging|prod> <fe_tag> <bk_tag> <emb_tag> <bm_tag> <pw_tag>}"
 FE_TAG="${2:?fe tag}"
 BK_TAG="${3:?bk tag}"
 EMB_TAG="${4:?emb tag}"
 BM_TAG="${5:?bm tag}"
+PW_TAG="${6:?pw tag}"
 SOURCE_SHA="${CI_COMMIT_SHA:?}"
 PIPELINE_ID="${CI_PIPELINE_ID:?}"
 CI_EMAIL="gitlab-ci@${CI_SERVER_HOST:?}"
@@ -79,10 +80,10 @@ else
 fi
 
 git checkout -q --detach "$BASE"
-bash "$SCRIPT_DIR/set-app-image-tags.sh" "$KUSTOMIZATION" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG"
+bash "$SCRIPT_DIR/set-app-image-tags.sh" "$KUSTOMIZATION" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG" "$PW_TAG"
 git add "$KUSTOMIZATION"
 git commit -q --allow-empty -F - <<EOF
-ci: publish ${TAG} (src ${SOURCE_SHA:0:9} / fe ${FE_TAG} / bk ${BK_TAG} / emb ${EMB_TAG} / bm ${BM_TAG})
+ci: publish ${TAG} (src ${SOURCE_SHA:0:9} / fe ${FE_TAG} / bk ${BK_TAG} / emb ${EMB_TAG} / bm ${BM_TAG} / pw ${PW_TAG})
 
 Source-Commit: ${SOURCE_SHA}
 Base-Commit: ${BASE}

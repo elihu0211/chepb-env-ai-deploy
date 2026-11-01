@@ -8,27 +8,24 @@ metadata:
     # Docling／ONNX／pdfium 在 /tmp 與 HOME 下寫快取（同 chepb-parse-worker）。
     ignore-check.kube-linter.io/no-read-only-root-fs: "Docling／ONNX 在 /tmp 與 HOME 下寫快取"
 spec:
-  # 一次性、手動觸發：對已載入 kb、但還沒有現行版本逐句反白幾何的 PDF 補算（W5 5.4）。
-  # 演算法與解析 worker 同一份，逐句驗收後只寫入通過驗收的句子（沒通過的、對不上的切片、需要辨字卻沒辨字的頁都列進報告，不猜）（見 chepb.cli.backfill_sentence_geometry 的 docstring）。
-  # 原檔從原檔儲存層（KbSourceStorePort）逐份取、算完即刪；需要辨字的頁用映像內的 RapidOCR（--ocr）。
-  # --apply：真的寫入（以文件 generation 為條件，期間文件換版就不寫）。只在乾跑報告（exact_ratio、反例）經使用者確認後觸發。
-  # suspend: true 的 CronJob 而非裸 Job：比照 chepb-purge-delisted-statutes，pod template 不可變，
-  # 裸 Job 會被 ArgoCD 在部署時重建。回填與 5.5 驗收做完後，把 chepb-backfill-sentence-geometry 兩個檔案從 base 移除。
-  #
-  # 一輪最多 --limit 份、--time-budget 秒；沒做完的下一輪接著做（只挑「現行版本還沒有幾何」的文件）：
-  #   kubectl create job --from=cronjob/chepb-backfill-sentence-geometry-apply \
-  #     backfill-sentence-geometry-apply-$(date +%s) -n chepb-staging
-  #   kubectl logs -n chepb-staging job/<上面的名稱>   # 結尾是 JSON 報告：counts、exact_ratio、各類反例樣本
-  # 僅供語法合法，實際靠 suspend: true 保證不會自動觸發；與其他一次性 CronJob 的分鐘錯開（配額守門以同分鐘啟動的總量推導批次配額，疊在一起會要求調高配額）。
-  schedule: "20 3 1 1 *"
-  suspend: true
+  # 排程回填：映像 tag 由 CI 寫進各環境 overlay，這裡不改 tag。staging 與 prod 都吃這份 base。
+  # 演算法與解析 worker 同一份。只挑「現行版本（generation＋切句與矩形算法）一列都沒有」的 PDF，
+  # 逐句驗收後寫入通過的句子（見 chepb.cli.backfill_sentence_geometry）。沒有缺的文件時這一輪立刻結束。
+  # 切句或矩形算法換版、新映像上線後，下一輪自動重算；一輪最多 --limit 份、--time-budget 秒，沒做完的下一輪接著做。
+  # 用 CronJob 而不是裸 Job：裸 Job 會被 ArgoCD 在部署時重建。乾跑那支仍暫停，不從這裡手動建 Job。
+  # 每兩小時的第 17 分，與其他批次錯開分鐘（配額守門以同分鐘可同時啟動的總量推導）。
+  # activeDeadlineSeconds（4800）短於間隔（7200），Forbid 才不會被一輪長跑永久擋住。
+  schedule: "17 */2 * * *"
+  timeZone: "Etc/UTC"
+  suspend: false
+  startingDeadlineSeconds: 600
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
-      ttlSecondsAfterFinished: 86400
-      # 失敗多半是資料或原檔問題，重試無益；逐份文件的失敗已列進報告而不會讓整個 Job 失敗。不重試，讓訊號直接出來。
+      # 不設 ttlSecondsAfterFinished：排程中的 CronJob 靠 historyLimit 回收，TTL 會在下一輪之前刪掉完成的 Job
+      # （check-cronjob-lifecycle-safety）。失敗多半是資料或原檔問題，重試無益；逐份文件的失敗已列進報告。
       backoffLimit: 0
       # 最壞情形＝--time-budget（3000 秒，只在兩份文件之間檢查）＋最後一份文件的 --doc-timeout（900 秒）＋下載與收尾，
       # 再留 15 分鐘餘裕讓報告印得出來。舊值 3600 只比預算多 10 分鐘，一份卡死的大檔就讓整輪（含報告）被砍。

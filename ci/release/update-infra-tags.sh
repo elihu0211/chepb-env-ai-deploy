@@ -9,9 +9,10 @@ FE_TAG="${FRONTEND_IMAGE_TAG:-}"
 BK_TAG="${BACKEND_IMAGE_TAG:-}"
 EMB_TAG="${EMBEDDING_IMAGE_TAG:-}"
 BM_TAG="${BASEMAP_IMAGE_TAG:-}"
+PW_TAG="${PARSE_WORKER_IMAGE_TAG:-}"
 
 # Fail hard on missing tags — an empty newTag: breaks ArgoCD manifest parsing.
-if [ -z "$FE_TAG" ] || [ -z "$BK_TAG" ] || [ -z "$EMB_TAG" ] || [ -z "$BM_TAG" ]; then
+if [ -z "$FE_TAG" ] || [ -z "$BK_TAG" ] || [ -z "$EMB_TAG" ] || [ -z "$BM_TAG" ] || [ -z "$PW_TAG" ]; then
   echo "ERROR: image tag dotenv 缺失（build artifact 可能已過期）。" >&2
   echo "請重跑本 commit 的 pipeline 後再部署。" >&2
   exit 1
@@ -24,7 +25,7 @@ fi
 TOOLS="$(mktemp -d)"
 cp "$CI_PROJECT_DIR"/infra/ci/release/{set-image-tag,set-app-image-tags,promote-prod-via-mr,publish-env-tag}.sh "$TOOLS"/
 
-bash "$TOOLS/set-app-image-tags.sh" "$KUSTOMIZATION" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG"
+bash "$TOOLS/set-app-image-tags.sh" "$KUSTOMIZATION" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG" "$PW_TAG"
 
 # main 上的 overlay newTag 是紀錄；ArgoCD 實際部署的是
 # 下面 publish-env-tag.sh 發布的 deploy/<env> tag。映像 tag 沒變不代表不用發布：manifest-only
@@ -35,15 +36,15 @@ else
   git add "$KUSTOMIZATION"
 
   if [ "$ENV_NAME" = "staging" ]; then
-    git commit -m "ci: deploy to staging (fe $FE_TAG / bk $BK_TAG / emb $EMB_TAG / bm $BM_TAG)"
+    git commit -m "ci: deploy to staging (fe $FE_TAG / bk $BK_TAG / emb $EMB_TAG / bm $BM_TAG / pw $PW_TAG)"
     git push origin "HEAD:${CI_COMMIT_REF_NAME}"
   else
     # prod 不直接 push main：改走側分支 + 開 MR + 立即合併，讓每次 promote 留下可審查的
     # diff／稽核紀錄，tag 本身仍是這次 pipeline 算出、通過 container-scan 的確定值
     # （評估過 Argo CD Image Updater 的 registry 輪詢模式取代——它看不到 container-scan
     # 這個 CI 閘門，會繞過 CVE 掃描，故不採用）。
-    bash "$TOOLS/promote-prod-via-mr.sh" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG"
+    bash "$TOOLS/promote-prod-via-mr.sh" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG" "$PW_TAG"
   fi
 fi
 
-bash "$TOOLS/publish-env-tag.sh" "$ENV_NAME" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG"
+bash "$TOOLS/publish-env-tag.sh" "$ENV_NAME" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG" "$PW_TAG"

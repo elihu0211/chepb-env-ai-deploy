@@ -18,22 +18,23 @@ set -uo pipefail
 #
 # 最後一步「push HEAD:main」不是原子操作：pipeline #1817 實測撞過，fetch 之後、
 # push 之前 main 被另一支併行合併的 MR 搶先推進，non-fast-forward 被拒。這裡的
-# 三個 tag 值是呼叫端算好的確定值（與 main 目前在哪個 commit 無關），所以重試
-# 策略是整段重算：reset 到最新 main、用 set-image-tag.sh 重新蓋一次同樣的三個
+# 這組 tag 值是呼叫端算好的確定值（與 main 目前在哪個 commit 無關），所以重試
+# 策略是整段重算：reset 到最新 main、用 set-app-image-tags.sh 重新蓋一次同樣的
 # tag、重新 commit／push，而不是對舊 commit 做 rebase／cherry-pick。
 #
 # 這台 project runner 是單一 concurrency、跨 job 重複使用同一份 /builds 工作目錄
 # （非每次全新 clone），上一次執行留下的本機分支會讓下一次 `git checkout -b`
 # 直接報 "branch already exists" 而非真正重跑——`checkout -B` 改成不論本機是否已
 # 有殘留一律強制建立／重置，讓重試與「這是全新 workspace」兩種情境行為一致。
-FE_TAG="${1:?Usage: $0 <fe_tag> <bk_tag> <emb_tag> <bm_tag>}"
+FE_TAG="${1:?Usage: $0 <fe_tag> <bk_tag> <emb_tag> <bm_tag> <pw_tag>}"
 BK_TAG="${2:?}"
 EMB_TAG="${3:?}"
 BM_TAG="${4:?}"
+PW_TAG="${5:?}"
 
 KUSTOMIZATION="infra/k8s/apps/overlays/prod/kustomization.yaml"
 BRANCH="promote-prod-${CI_PIPELINE_IID}"
-TITLE="ci: promote to prod (fe $FE_TAG / bk $BK_TAG / emb $EMB_TAG / bm $BM_TAG)"
+TITLE="ci: promote to prod (fe $FE_TAG / bk $BK_TAG / emb $EMB_TAG / bm $BM_TAG / pw $PW_TAG)"
 MAX_ATTEMPTS=5
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 START_HEAD="$(git rev-parse HEAD)"
@@ -81,7 +82,7 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   git fetch origin main
   git checkout -q -f --detach origin/main
   git branch -D "$BRANCH"
-  bash "$SCRIPT_DIR/set-app-image-tags.sh" "$KUSTOMIZATION" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG"
+  bash "$SCRIPT_DIR/set-app-image-tags.sh" "$KUSTOMIZATION" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG" "$PW_TAG"
   git add "$KUSTOMIZATION"
   sleep "$((attempt * 3))"
 done

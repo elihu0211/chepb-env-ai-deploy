@@ -6,7 +6,7 @@ metadata:
     app: chepb-offpeak-burst-controller
 spec:
   # 離峰動態伸縮控制器：
-  # 每 10 分鐘依據台灣時區（UTC+8）作息（平日 19:00~07:30、週末全天）與前台閒置度（15 分鐘冷卻），
+  # 每 10 分鐘依台灣時區作息（平日時段見 KB_PARSE_PEAK_START／KB_PARSE_PEAK_END，週末全天離峰）與前台閒置度（15 分鐘冷卻），
   # 自適應將決策（ECO 模式 vs BURST 模式）寫入 Valkey 集中式狀態（chepb:kb:burst_mode:status）。
   # 前台互動搶佔時自動降回 ECO 模式，保障同仁操作零延遲；夜間與假日高並行清空積壓。
   schedule: "*/10 * * * *"

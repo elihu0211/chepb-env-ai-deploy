@@ -50,6 +50,6 @@ spec:
     # 節點預算＝allocatable − systemSlack − siblingSteady。
     resourceQuota:
       requestsMemory: 27Gi
-      requestsCpu: "6"
+      requestsCpu: "8"
       batchRequestsMemory: 6Gi
       batchRequestsCpu: "2"

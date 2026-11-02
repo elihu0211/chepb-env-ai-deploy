@@ -88,5 +88,6 @@ spec:
     # 先降到 9 在 prod 對照吞吐（基準：batch 閘門 2.44 次/秒、佔用均 0.82s、等待均 0.40s、
     # embedding 平均 12.2 核，記於 12 的最後一小時）；吞吐不降才把加總守門寫進本檔。
     # 加總守門（2026-10-22）：(threadBudget − 1) + 閘門容量 + Σ(parse-worker replicas × limits.cpu)
+    # + 未暫停且 limits.cpu ≥ 2 的 CronJob 上限
     # ≤ allocatable.cpu，由 check-prod-quota-headroom.py 從 render 推導，不在本檔另存數字。
     threadBudget: "9"

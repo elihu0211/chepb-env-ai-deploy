@@ -276,6 +276,81 @@ def _cron_field(expr: str, lo: int, hi: int) -> set[int]:
     return out
 
 
+def embedding_runtime(docs: list[dict], namespace: str) -> tuple[int, str | None, bool, int]:
+    """(replicas, thread budget, configmap resolved, gate capacity max) for chepb-embedding."""
+    reps = 0
+    pod_spec = None
+    for d in docs:
+        if d.get("kind") != "Deployment" or (d.get("metadata") or {}).get("name") != "chepb-embedding":
+            continue
+        ns = ((d.get("metadata") or {}).get("namespace")) or ""
+        if ns not in ("", namespace):
+            continue
+        r = (d.get("spec") or {}).get("replicas")
+        reps = 1 if r is None else int(r)
+        pod_spec = pod_template_spec(d)
+        break
+    if pod_spec is None:
+        return reps, None, False, 0
+    data = referenced_configmap_data(docs, pod_spec, "chepb-embedding-runtime-config")
+    if data is None:
+        return reps, None, False, 0
+    budget = str(data["EMBEDDING_THREAD_BUDGET"]).strip() if "EMBEDDING_THREAD_BUDGET" in data else None
+    capacity_max = int(data.get("EMBEDDING_GATE_CAPACITY_MAX", data.get("EMBEDDING_GATE_CAPACITY", "1")))
+    return reps, budget, True, capacity_max
+
+
+def deployment_cpu_limit(docs: list[dict], namespace: str, name: str) -> tuple[int, float]:
+    """(replicas, containers limits.cpu 合計)。找不到時 (0, 0.0)。"""
+    for d in docs:
+        if d.get("kind") != "Deployment" or (d.get("metadata") or {}).get("name") != name:
+            continue
+        ns = ((d.get("metadata") or {}).get("namespace")) or ""
+        if ns not in ("", namespace):
+            continue
+        r = (d.get("spec") or {}).get("replicas")
+        pod = pod_template_spec(d) or {}
+        per = sum(
+            parse_cpu((((c.get("resources") or {}).get("limits")) or {}).get("cpu"))
+            for c in pod.get("containers") or []
+        )
+        return (1 if r is None else int(r)), per
+    return 0, 0.0
+
+
+def cpu_bound_total(
+    thread_budget: float, capacity_max: int, worker_reps: int, worker_cpu: float, cron_cpu: float = 0.0
+) -> float:
+    """embedding 推論執行緒 + 解析上限 + 會排程的重 CPU CronJob 上限。"""
+    return max(thread_budget - 1, 0) + capacity_max + worker_reps * worker_cpu + cron_cpu
+
+
+def unsuspended_heavy_cron_cpu(docs: list[dict], *, namespace: str, floor: float = 2.0) -> list[tuple[str, float]]:
+    """會排程、且 CPU 上限至少 *floor* 核的 CronJob：(name, limits.cpu)。
+
+    頁面池在 1 核會死鎖，所以這類工作的上限就是它會燒的量。暫停的不計：它不會被放行。
+    """
+    rows: list[tuple[str, float]] = []
+    for d in docs:
+        if d.get("kind") != "CronJob":
+            continue
+        ns = ((d.get("metadata") or {}).get("namespace")) or ""
+        if ns not in ("", namespace):
+            continue
+        spec = d.get("spec") or {}
+        if spec.get("suspend") is True:
+            continue
+        pod = pod_template_spec(d) or {}
+        cpu_v = sum(
+            parse_cpu((((c.get("resources") or {}).get("limits")) or {}).get("cpu"))
+            for c in pod.get("containers") or []
+        )
+        if cpu_v + 1e-9 < floor:
+            continue
+        rows.append(((d.get("metadata") or {}).get("name") or "", cpu_v))
+    return rows
+
+
 def cron_start_peak(docs: list[dict]) -> tuple[float, int, str, list[str]]:
     """Worst-case (cpu, mem, "HH:MM", names) of CronJobs able to fire together.
 
@@ -290,6 +365,8 @@ def cron_start_peak(docs: list[dict]) -> tuple[float, int, str, list[str]]:
         if d.get("kind") != "CronJob":
             continue
         spec = d.get("spec") or {}
+        if spec.get("suspend") is True:
+            continue  # 不會啟動，不占批次配額尖峰
         fields = str(spec.get("schedule") or "").split()
         if len(fields) != 5:
             continue  # @daily & friends: no minute granularity to reason about
@@ -305,19 +382,19 @@ def cron_start_peak(docs: list[dict]) -> tuple[float, int, str, list[str]]:
                 (d.get("metadata") or {}).get("name") or "",
             )
         )
-    best = (0.0, 0, "--:--", [])
+    best_mem = (0.0, 0, "--:--", [])
+    best_cpu = 0.0
     for hour in range(24):
         for minute in range(60):
             hit = [j for j in jobs if minute in j[0] and hour in j[1]]
             mem_v = sum(j[3] for j in hit)
-            if mem_v > best[1]:
-                best = (
-                    sum(j[2] for j in hit),
-                    mem_v,
-                    f"{hour:02d}:{minute:02d}",
-                    sorted(j[4] for j in hit),
-                )
-    return best
+            cpu_v = sum(j[2] for j in hit)
+            if cpu_v > best_cpu:
+                best_cpu = cpu_v
+            if mem_v > best_mem[1]:
+                best_mem = (cpu_v, mem_v, f"{hour:02d}:{minute:02d}", sorted(j[4] for j in hit))
+    # CPU 配額取所有分鐘的最大請求。只取記憶體尖峰那一分鐘會漏掉落在別的分鐘、請求較大的工作。
+    return best_cpu, best_mem[1], best_mem[2], best_mem[3]
 
 
 def container_memory_requests(pod_spec: dict) -> int:
@@ -684,6 +761,52 @@ def main() -> None:
     ]
     cpu_peak, mem_peak, when, names = cron_start_peak(crons)
     assert (mem_peak, when, names) == (3 * 1024**3, "14:00", ["every10", "weekly"])
+    paused = {
+        "kind": "CronJob",
+        "metadata": {"name": "paused"},
+        "spec": {
+            "suspend": True,
+            "schedule": "0 14 * * *",
+            "jobTemplate": {
+                "spec": {
+                    "template": {
+                        "spec": {"containers": [{"resources": {"requests": {"memory": "9Gi", "cpu": "3"}}}]}
+                    }
+                }
+            },
+        },
+    }
+    assert cron_start_peak([*crons, paused])[1:] == (mem_peak, when, names)
+    heavy = unsuspended_heavy_cron_cpu(
+        [
+            {
+                "kind": "CronJob",
+                "metadata": {"name": "geometry", "namespace": "chepb"},
+                "spec": {
+                    "suspend": False,
+                    "jobTemplate": {"spec": {"template": {"spec": {"containers": [{"resources": {"limits": {"cpu": "3"}}}]} }}},
+                },
+            },
+            {
+                "kind": "CronJob",
+                "metadata": {"name": "paused-heavy", "namespace": "chepb"},
+                "spec": {
+                    "suspend": True,
+                    "jobTemplate": {"spec": {"template": {"spec": {"containers": [{"resources": {"limits": {"cpu": "3"}}}]} }}},
+                },
+            },
+            {
+                "kind": "CronJob",
+                "metadata": {"name": "light", "namespace": "chepb"},
+                "spec": {
+                    "suspend": False,
+                    "jobTemplate": {"spec": {"template": {"spec": {"containers": [{"resources": {"limits": {"cpu": "1"}}}]} }}},
+                },
+            },
+        ],
+        namespace="chepb",
+    )
+    assert heavy == [("geometry", 3.0)]
 
     print("[_capacity_manifest_lib] OK: all selftests passed")
 

@@ -89,6 +89,10 @@ from _capacity_manifest_lib import (  # noqa: E402
     parse_mem,
     pod_template_spec,
     set_quota_hard,
+    cpu_bound_total,
+    deployment_cpu_limit,
+    embedding_runtime,
+    unsuspended_heavy_cron_cpu,
 )
 
 
@@ -130,7 +134,7 @@ def informational_limits(docs: list[dict]) -> None:
         info(f"    {fmt_gi(total):>9}  {name}  reps={reps}")
 
 
-def evaluate(docs: list[dict], node_cpu: float, node_mem: int) -> tuple[int, dict]:
+def evaluate(docs: list[dict], node_cpu: float, node_mem: int, alloc_cpu: float | None = None) -> tuple[int, dict]:
     derived = derive_quota(docs, NAMESPACE, node_cpu=node_cpu, node_mem=node_mem)
     for line in format_derivation(derived):
         info(line)
@@ -144,7 +148,34 @@ def evaluate(docs: list[dict], node_cpu: float, node_mem: int) -> tuple[int, dic
         return 1, derived
     info("OK: services / batch quotas match the derivation, services fit the node budget")
     informational_limits(docs)
+    if alloc_cpu is not None and (msg := _cpu_bound_error(docs, alloc_cpu)):
+        error(msg)
+        return 1, derived
     return 0, derived
+
+
+def _cpu_bound_error(docs: list[dict], alloc_cpu: float) -> str | None:
+    _reps, budget, resolved, capacity_max = embedding_runtime(docs, NAMESPACE)
+    if not resolved or budget is None:
+        return None
+    worker_reps, worker_cpu = deployment_cpu_limit(docs, NAMESPACE, "chepb-parse-worker")
+    cron_rows = unsuspended_heavy_cron_cpu(docs, namespace=NAMESPACE)
+    cron_cpu = sum(cpu_v for _, cpu_v in cron_rows)
+    runnable = cpu_bound_total(parse_cpu(budget), capacity_max, worker_reps, worker_cpu, cron_cpu)
+    cron_desc = ", ".join(f"{name} {cpu_v:g}" for name, cpu_v in cron_rows) or "none"
+    info(
+        f"cpu-bound: embedding ({parse_cpu(budget):g} − 1) + {capacity_max} + parse-worker {worker_reps} × {worker_cpu:g} "
+        f"+ heavy-crons {cron_cpu:g} ({cron_desc}) = {runnable:g} vs allocatable.cpu={alloc_cpu}"
+    )
+    if runnable > alloc_cpu + 1e-6:
+        return (
+            f"embedding inference threads + parse-worker CPU limits + heavy crons = {runnable:g} > "
+            f"allocatable.cpu={alloc_cpu} — parsing would contend with online rerank/embedding; "
+            "lower worker replicas × limits.cpu (limits.cpu ≥ 2: the page pool deadlocks at size 1), "
+            "EMBEDDING_THREAD_BUDGET, or keep the heavy CronJob suspended"
+        )
+    info("OK: embedding inference threads + parse worker CPU fit allocatable.cpu")
+    return None
 
 
 def write_derived(repo_root: Path, derived: dict) -> None:
@@ -306,7 +337,9 @@ def main() -> int:
         error(str(exc))
         return 1
     node_cpu, node_mem = node_budget(repo_root)
-    rc, derived = evaluate(docs, node_cpu, node_mem)
+    spec = yaml.safe_load((repo_root / PROFILE).read_text())["spec"]
+    alloc_cpu = parse_cpu(os.environ.get("CHEPB_NODE_ALLOCATABLE_CPU", spec["allocatable"]["cpu"]))
+    rc, derived = evaluate(docs, node_cpu, node_mem, alloc_cpu)
     if rc and args.write:
         write_derived(repo_root, derived)
         return 0

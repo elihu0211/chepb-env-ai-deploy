@@ -18,7 +18,7 @@ spec:
   rules:
     # master realm 與 admin console 收回內部限定 — 對外一律 404，僅供
     # `kubectl port-forward svc/chepb-keycloak 8280:8080`
-    # （見 infra/keycloak/bootstrap/README.md；原指的 docs repo handbook/ 已退役）。
+    # （見 infra/keycloak-bootstrap/README.md；原指的 docs repo handbook/ 已退役）。
     # VPN 保護計畫綁定未來 TWCC 遷移（TWCC VFW），現階段以「內部限定」取代公開曝露。
     #
     # 與 prod 同樣沒掛下方的 ResponseHeaderModifier，理由見 prod 那一份。

@@ -5,7 +5,7 @@ set -euo pipefail
 # run-deploy-gates.sh
 #
 # 部署清單側的合併 fast-gate runner：容量／配額、NetworkPolicy／路由、ArgoCD／平台守門。
-# 檢查的對象是 infra/ 底下的清單（infra/k8s、infra/k8s-node-host、infra/keycloak）。
+# 檢查的對象是 infra/ 底下的清單（infra/k8s、infra/k8s-node-host、infra/keycloak-bootstrap）。
 # 應用側（Dockerfile、後端／前端程式、CI 設定）的守門在 scripts/ci/run-app-gates.sh。
 #
 # 為什麼分兩個 runner：infra/ 之後要能整棵搬進 chepb-deploy，runner 與它呼叫的腳本

@@ -2,7 +2,7 @@
 
 冪等腳本，用於建立後端呼叫 Keycloak Admin API 所需的 client 與第一個 `system_admin` 帳號，取代在 Admin Console 手動操作。
 
-[← infra](../../README.md)
+[← infra](../README.md)
 
 ## 認證模型
 
@@ -23,8 +23,8 @@
 ## 使用
 
 ```bash
-bash infra/keycloak/bootstrap/ensure-admin-client.sh --realm <realm>
-bash infra/keycloak/bootstrap/ensure-system-admin.sh --realm <realm> --username <帳號名稱>
+bash infra/keycloak-bootstrap/ensure-admin-client.sh --realm <realm>
+bash infra/keycloak-bootstrap/ensure-system-admin.sh --realm <realm> --username <帳號名稱>
 ```
 
 前置條件：本機已設定 `kubectl` 且有目標叢集的 context（腳本依 `--realm` 選用），對應 namespace 的 `chepb-keycloak` StatefulSet 已在執行。

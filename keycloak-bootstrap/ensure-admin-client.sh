@@ -4,7 +4,7 @@
 # 而異（chepb → chepb-admin；chepb-staging → chepb-staging-admin，見 lib.sh resolve_client_id）。
 # 取代 KC Admin Console 手動點擊步驟（見 handbook C02-Keycloak-Admin-Client-Runbook）。
 #
-# Usage: bash infra/keycloak/bootstrap/ensure-admin-client.sh --realm <chepb|chepb-staging>
+# Usage: bash infra/keycloak-bootstrap/ensure-admin-client.sh --realm <chepb|chepb-staging>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 # shellcheck source=./lib.sh

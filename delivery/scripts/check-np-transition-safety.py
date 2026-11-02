@@ -48,7 +48,7 @@ they are not checked; a rename replaces every pod anyway and is better handled a
 an add-then-remove pair.
 
 Usage:
-  python3 infra/ci/scripts/check-np-transition-safety.py [--base REV] [--head REV]
+  python3 infra/delivery/scripts/check-np-transition-safety.py [--base REV] [--head REV]
   --base defaults to origin/main; --head defaults to the working tree.
 
 Exit 0: every preserved connection survives both interleavings.

@@ -9,7 +9,7 @@
 
 from pathlib import Path
 
-# 本檔位於 <倉庫根>/infra/ci/scripts/；拆倉後改成對應的深度。
+# 本檔位於 <倉庫根>/infra/delivery/scripts/；拆倉後改成對應的深度。
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # Kubernetes 清單樹（相對倉庫根）。

@@ -7,7 +7,7 @@ a NetworkPolicy ingress rule allowing traffic from the Gateway namespace
 (nginx-gateway) or any namespace (broad selector).
 
 Usage (from repo root):
-  python3 infra/ci/scripts/check-httproute-np-ingress.py [<k8s-dir>]
+  python3 infra/delivery/scripts/check-httproute-np-ingress.py [<k8s-dir>]
   k8s-dir defaults to infra/k8s
 
 Exit 0: all HTTPRoute backends are covered

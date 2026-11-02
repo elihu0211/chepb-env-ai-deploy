@@ -15,7 +15,7 @@
 # 這道防線存在的理由是「失敗被吃掉」比「失敗太晚才看到」嚴重得多。
 #
 # 輸出：成功的檢查只印一行；失敗的才印完整輸出（避免 pyright／ruff 的長輸出淹沒 log）。
-# 自測：bash infra/ci/scripts/_run_checks_lib.sh --selftest（由 run-guard-selftests.sh 自動發現）。
+# 自測：bash infra/delivery/scripts/_run_checks_lib.sh --selftest（由 run-guard-selftests.sh 自動發現）。
 #
 # 本檔是 scripts/ci/_run_checks_lib.sh 的副本（除了這段自測路徑與下面的同步說明，內容逐行一致）：
 # 部署側 runner 不得 source 應用側目錄，否則 infra/ 拆倉時會帶不走。同步由 app runner 的

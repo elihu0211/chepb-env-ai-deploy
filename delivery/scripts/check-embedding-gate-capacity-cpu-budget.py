@@ -30,8 +30,8 @@ EMBEDDING_GATE_CAPACITY_MAX，未設則取 EMBEDDING_GATE_CAPACITY（兩者都�
 env，閘門建構時以前者夾住後者，見 embedding/settings.py）。
 
 Usage:
-  python3 infra/ci/scripts/check-embedding-gate-capacity-cpu-budget.py
-  python3 infra/ci/scripts/check-embedding-gate-capacity-cpu-budget.py --selftest
+  python3 infra/delivery/scripts/check-embedding-gate-capacity-cpu-budget.py
+  python3 infra/delivery/scripts/check-embedding-gate-capacity-cpu-budget.py --selftest
 """
 from __future__ import annotations
 

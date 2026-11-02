@@ -9,7 +9,7 @@ check-containerd-prune-retention.py
      STALE_THRESHOLD_SECONDS。Pod 物件還在、容器卻已被移除，`kubectl logs` 就回
      `unable to retrieve container logs`（2026-10-01 staging 實測：已結束的 100 個 Pod
      有 96 個節點上已無任何容器）。視窗短於這些值，就是在這些 Pod 物件還活著的期間讀不到 log。
-   - 上限：kubelet 的 imageMaximumGCAge（infra/k8s-node-host/kubelet/*/50-chepb-node.conf）。
+   - 上限：kubelet 的 imageMaximumGCAge（infra/hosts/k8s-node/kubelet/*/50-chepb-node.conf）。
      視窗長過「映像未被使用 N 天一律回收」，容器就把映像釘過了 kubelet 的回收期限。
 
 2. 行為：把該 CronJob 的 shell 腳本用假 crictl 實跑，確認
@@ -23,8 +23,8 @@ check-containerd-prune-retention.py
    Exited container），不是任何一個可以 grep 的字面值。
 
 用法（repo root）：
-  python3 infra/ci/scripts/check-containerd-prune-retention.py
-  python3 infra/ci/scripts/check-containerd-prune-retention.py --selftest
+  python3 infra/delivery/scripts/check-containerd-prune-retention.py
+  python3 infra/delivery/scripts/check-containerd-prune-retention.py --selftest
 
 Exit 0：通過。Exit 1：至少一項違規。
 Dependencies: python3 + pyyaml + 系統 sh
@@ -49,7 +49,7 @@ SCRIPT_NAME = "check-containerd-prune-retention"
 PRUNE_CRONJOB = "containerd-image-prune"
 PRUNE_CONTAINER = "prune"
 REAPER_CRONJOB = "stale-job-reaper"
-KUBELET_CONF_GLOB = "infra/k8s-node-host/kubelet/*/50-chepb-node.conf"
+KUBELET_CONF_GLOB = "infra/hosts/k8s-node/kubelet/*/50-chepb-node.conf"
 
 
 def info(msg: str) -> None:
@@ -398,7 +398,7 @@ def main() -> int:
     if violations:
         for v in violations:
             error(f"  ✗ {v}")
-        error("見 infra/ci/scripts/check-containerd-prune-retention.py 的 docstring 與該 CronJob 檔頭 2026-10-01 段落")
+        error("見 infra/delivery/scripts/check-containerd-prune-retention.py 的 docstring 與該 CronJob 檔頭 2026-10-01 段落")
         return 1
     info(
         f"RETAIN_SECONDS={retain}：下限 {max(floors.values())}（{len(floors)} 項）、"

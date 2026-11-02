@@ -174,7 +174,7 @@ replacements:
   # ── golden eval Job 與 chepb-backend 同源（components/golden-eval，兩區此區塊相同）──
   # 在 overlay 做而不在 component 做：replacements 在本檔 patches 之後執行，複製到的是
   # 已套上本 overlay 後端 patch 的最終值。整組複製後再以 golden-eval-overrides 覆蓋／補上
-  # 評測專屬值。infra/ci/scripts/check-golden-eval-derives-from-backend.py 驗證 render 結果。
+  # 評測專屬值。infra/delivery/scripts/check-golden-eval-derives-from-backend.py 驗證 render 結果。
   - source: {kind: Deployment, name: chepb-backend, fieldPath: spec.template.metadata.labels}
     targets:
       - select: {kind: CronJob, name: chepb-run-golden-eval}
@@ -311,7 +311,7 @@ replacements:
 # scripts/ci/build-app-image.sh）。原本這三個 newName 刻意維持舊 host，等下一次
 # promote-to-prod 真的成功執行、產出新 tag 後再一併更新——但那次 promote（本次修
 # CI_JOB_TOKEN 認證問題後跑成功的第一次）只更新了 newTag（該流程設計本來就不動
-# newName，見 infra/ci/release/set-image-tag.sh 開頭註解），沒有跟著補這一步，導致新
+# newName，見 infra/delivery/release/set-image-tag.sh 開頭註解），沒有跟著補這一步，導致新
 # tag 對到舊 host、直接讓 prod backend/frontend/embedding 全部
 # ImagePullBackOff（deploy-token-13295470 隨舊架構淘汰已失效，跟 staging 同一天
 # 撞到的問題一致，見 overlays/staging/kustomization.yaml 同一天的對應記錄）。

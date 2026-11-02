@@ -40,8 +40,8 @@ which only complete CronJob specs declare in this repo):
    stall handling stays inside the container (`--stall-seconds`).
 
 Usage (from repo root):
-  python3 infra/ci/scripts/check-cronjob-lifecycle-safety.py [<k8s-dir>]
-  python3 infra/ci/scripts/check-cronjob-lifecycle-safety.py --selftest
+  python3 infra/delivery/scripts/check-cronjob-lifecycle-safety.py [<k8s-dir>]
+  python3 infra/delivery/scripts/check-cronjob-lifecycle-safety.py --selftest
 
 Exit 0: no violations. Exit 1: at least one CronJob violates a rule.
 Dependencies: python3 + pyyaml
@@ -213,7 +213,7 @@ def main() -> int:
             info(f"  ✓ {name}")
 
     if failed:
-        error("Some CronJobs violate lifecycle-safety rules. See infra/ci/scripts/check-cronjob-lifecycle-safety.py docstring.")
+        error("Some CronJobs violate lifecycle-safety rules. See infra/delivery/scripts/check-cronjob-lifecycle-safety.py docstring.")
         return 1
 
     info("All CronJob specs pass lifecycle-safety checks. ✓")

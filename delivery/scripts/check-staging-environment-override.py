@@ -16,8 +16,8 @@ had this override; cleanup-sessions was the one silent gap. This check makes
 that class of gap fail CI instead of failing quietly in staging.
 
 Usage (from repo root):
-  python3 infra/ci/scripts/check-staging-environment-override.py [<k8s-dir>]
-  python3 infra/ci/scripts/check-staging-environment-override.py --selftest
+  python3 infra/delivery/scripts/check-staging-environment-override.py [<k8s-dir>]
+  python3 infra/delivery/scripts/check-staging-environment-override.py --selftest
 
 Exit 0: every hardcoded-production workload has an effective staging override.
 Exit 1: at least one is missing or ineffective.
@@ -111,7 +111,7 @@ def main() -> int:
             info(f"  ✓ {kind}/{name} -- staging override in {patch_path.name}")
 
     if failed:
-        error("Some workloads will run with ENVIRONMENT=production on staging. See infra/ci/scripts/check-staging-environment-override.py docstring.")
+        error("Some workloads will run with ENVIRONMENT=production on staging. See infra/delivery/scripts/check-staging-environment-override.py docstring.")
         return 1
 
     info("All hardcoded-production workloads have an effective staging override. ✓")

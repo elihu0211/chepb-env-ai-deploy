@@ -163,7 +163,7 @@ spec:
         # 實測當天 13:05 起可用空間從 64.7GB 以約 4.5GB/h 掉到 42.1GB（18:05），若有下面
         # 的預測告警，約 15:00 就會寄出 critical，比驅逐早三小時。
         #
-        # 門檻依據（來自 infra/k8s-node-host/kubelet/60-chepb-disk-eviction.conf）：
+        # 門檻依據（來自 infra/hosts/k8s-node/kubelet/60-chepb-disk-eviction.conf）：
         #   evictionSoft imagefs.available 20%（持續 2 分鐘）→ 開始驅逐
         #   evictionMinimumReclaim 5% → 驅逐要一路清到 25% 可用才停
         #   evictionHard imagefs.available 15% → 立即終止、不給寬限

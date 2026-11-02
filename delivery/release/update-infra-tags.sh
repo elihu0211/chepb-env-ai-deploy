@@ -19,11 +19,11 @@ if [ -z "$FE_TAG" ] || [ -z "$BK_TAG" ] || [ -z "$EMB_TAG" ] || [ -z "$BM_TAG" ]
 fi
 
 # 之後的步驟會 checkout 別的 commit（promote 的重試與收尾、publish 的基底），工作樹裡的
-# infra/ci/release 隨時會換成別的版本甚至消失：2026-09-15 首次 promote 就是 promote-prod-via-mr.sh
+# infra/delivery/release 隨時會換成別的版本甚至消失：2026-09-15 首次 promote 就是 promote-prod-via-mr.sh
 # 收尾切回 runner 殘留的舊本機 main，接著 publish-env-tag.sh 找不到（exit 127）。
 # 先把要用的工具複製出來，一律從這份副本呼叫。
 TOOLS="$(mktemp -d)"
-cp "$CI_PROJECT_DIR"/infra/ci/release/{set-image-tag,set-app-image-tags,promote-prod-via-mr,publish-env-tag}.sh "$TOOLS"/
+cp "$CI_PROJECT_DIR"/infra/delivery/release/{set-image-tag,set-app-image-tags,promote-prod-via-mr,publish-env-tag}.sh "$TOOLS"/
 
 bash "$TOOLS/set-app-image-tags.sh" "$KUSTOMIZATION" "$FE_TAG" "$BK_TAG" "$EMB_TAG" "$BM_TAG" "$PW_TAG"
 

@@ -2,7 +2,7 @@
 
 k3s 節點**主機層**設定：手動在節點上套用的一次性設定，納入版控是為了可重現、可 review。**不屬 GitOps 範圍**——Argo CD 只管叢集內的 API 物件，這一層在 API server 之下。新增節點時須各套用一次，不會隨叢集自動散佈。
 
-[← infra](../README.md)
+[← infra](../../README.md)
 
 | 檔案 | 內容 | 套用後是否重啟 k3s |
 |------|------|--------------------|
@@ -15,7 +15,7 @@ k3s 節點**主機層**設定：手動在節點上套用的一次性設定，納
 
 ## Registry mirror
 
-預設情況下，節點上每個映像都各自對外拉取，任一上游不可用或撤下 tag 就會使整個叢集無法建立新 pod。`registries.yaml` 將上游 registry 導向 [`ci-runner-host/`](../ci-runner-host/README.md) 提供的 pull-through cache，`endpoint` 只列 mirror：mirror 回錯誤時 containerd 會自動回退到上游，mirror 掛掉不會變成新的單點故障。專案私有 registry 的映像走 `imagePullSecret`，不改道。
+預設情況下，節點上每個映像都各自對外拉取，任一上游不可用或撤下 tag 就會使整個叢集無法建立新 pod。`registries.yaml` 將上游 registry 導向 [`ci-runner/`](../ci-runner/README.md) 提供的 pull-through cache，`endpoint` 只列 mirror：mirror 回錯誤時 containerd 會自動回退到上游，mirror 掛掉不會變成新的單點故障。專案私有 registry 的映像走 `imagePullSecret`，不改道。
 
 containerd **每次 pull 都會重讀** `certs.d/<registry>/hosts.toml`，寫入後即刻生效，不需重啟 k3s。
 
@@ -41,7 +41,7 @@ server = "<上游位址>"
 TOML
 ```
 
-Mirror 位址與各 registry 的埠號以 `registries.yaml` 為準，並須與 `ci-runner-host/docker-compose.registry-mirrors.yml` 一致。
+Mirror 位址與各 registry 的埠號以 `registries.yaml` 為準，並須與 `ci-runner/docker-compose.registry-mirrors.yml` 一致。
 
 **驗證**：不要只看 `crictl pull` 成功——節點上已有該映像時它直接回 `Image is up to date`，沒有碰網路，證明不了 mirror 有被走到。改拿一個 mirror **尚未快取**的 repo，比對拉取前後 mirror 的 catalog：
 
@@ -70,7 +70,7 @@ k3s 預設把 `pinned_images.sandbox` 寫成**簡名** `rancher/mirrored-pause:3
 既有映像的標籤只有在 CRI 再次參照它時才會依設定補上，所以 `apply` 重啟後會 `crictl pull` 一次——這是 CRI 原生的路徑，標籤補得上就同時證明名稱比對已經對得上。
 
 ```bash
-scp infra/k8s-node-host/apply-sandbox-pin.sh <account>@<host>:/tmp/
+scp infra/hosts/k8s-node/apply-sandbox-pin.sh <account>@<host>:/tmp/
 sudo bash /tmp/apply-sandbox-pin.sh preflight   # 唯讀
 sudo bash /tmp/apply-sandbox-pin.sh apply       # 備份 → 追加一行 → 重啟 → pull → 驗收
 sudo bash /tmp/apply-sandbox-pin.sh verify      # 唯讀
@@ -103,14 +103,14 @@ kubelet 調校（資源保留、驅逐門檻、image GC）以 k3s 官方的 kube
 
 ```bash
 # 將整個目錄送上節點
-scp -r infra/k8s-node-host <account>@<host>:/tmp/k8s-node-host
+scp -r infra/hosts/k8s-node <account>@<host>:/tmp/k8s-node
 
 # 在節點上執行；<節點> 為 kubelet/ 下的子目錄名
-sudo bash /tmp/k8s-node-host/apply-kubelet-config.sh <節點> preflight   # 唯讀
-sudo bash /tmp/k8s-node-host/apply-kubelet-config.sh <節點> apply       # 備份 → 放檔 → 刪旗標 → 重啟 → 驗證
+sudo bash /tmp/k8s-node/apply-kubelet-config.sh <節點> preflight   # 唯讀
+sudo bash /tmp/k8s-node/apply-kubelet-config.sh <節點> apply       # 備份 → 放檔 → 刪旗標 → 重啟 → 驗證
 # 若 apply 說階段二暫不放入：等 image GC 回收空間後再檢查並補上
-sudo bash /tmp/k8s-node-host/apply-kubelet-config.sh <節點> preflight
-sudo bash /tmp/k8s-node-host/apply-kubelet-config.sh <節點> phase2
+sudo bash /tmp/k8s-node/apply-kubelet-config.sh <節點> preflight
+sudo bash /tmp/k8s-node/apply-kubelet-config.sh <節點> phase2
 ```
 
 `apply`／`phase2` 結束時會自動 `verify`。人工確認：
@@ -127,7 +127,7 @@ kubectl --context <ctx> get node -o jsonpath='{.items[0].metadata.annotations.k3
 `apply` 前的 `config.yaml` 與 drop-in 目錄備份在節點的 `/root/k3s-kubelet-config-backup/<時間戳>/`：
 
 ```bash
-sudo bash /tmp/k8s-node-host/apply-kubelet-config.sh <節點> rollback [時間戳]   # 省略時取最新一份
+sudo bash /tmp/k8s-node/apply-kubelet-config.sh <節點> rollback [時間戳]   # 省略時取最新一份
 ```
 
 只想拿掉磁碟驅逐門檻時，刪除 `<drop-in 目錄>/60-chepb-disk-eviction.conf` 後 `sudo systemctl restart k3s` 即可。
@@ -155,11 +155,11 @@ sudo bash /tmp/k8s-node-host/apply-kubelet-config.sh <節點> rollback [時間�
 - 結果在 `journalctl -u chepb-grow-fs.service`；`chepb-grow-fs --check` 唯讀列出每個檔案系統的裝置／檔案系統大小。
 
 ```bash
-scp -r infra/k8s-node-host <account>@<host>:/tmp/k8s-node-host
-sudo bash /tmp/k8s-node-host/apply-data-disk-grow.sh preflight   # 唯讀
-sudo bash /tmp/k8s-node-host/apply-data-disk-grow.sh apply       # 放檔 → 啟用 timer → 立即跑一次
-sudo bash /tmp/k8s-node-host/apply-data-disk-grow.sh verify      # 唯讀
-sudo bash /tmp/k8s-node-host/apply-data-disk-grow.sh remove      # 停用並移除，不動檔案系統
+scp -r infra/hosts/k8s-node <account>@<host>:/tmp/k8s-node
+sudo bash /tmp/k8s-node/apply-data-disk-grow.sh preflight   # 唯讀
+sudo bash /tmp/k8s-node/apply-data-disk-grow.sh apply       # 放檔 → 啟用 timer → 立即跑一次
+sudo bash /tmp/k8s-node/apply-data-disk-grow.sh verify      # 唯讀
+sudo bash /tmp/k8s-node/apply-data-disk-grow.sh remove      # 停用並移除，不動檔案系統
 ```
 
 換掉 `local-path-provisioner` 改用支援 `allowVolumeExpansion` 的 CSI（Longhorn、TopoLVM 等）是另一條路，解的是 PVC 層級擴充；本節處理的是節點資料碟本身，兩者不互相取代。

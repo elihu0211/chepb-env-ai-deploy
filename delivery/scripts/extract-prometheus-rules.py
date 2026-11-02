@@ -21,8 +21,8 @@ infra/k8s/apps/overlays/staging/observability/prometheus-rules.yaml 就在那之
 * 含 `kind: PrometheusRule` 字樣的檔案 YAML 解析失敗：不能當成「不是規則檔」略過。
 
 用法：
-  python3 infra/ci/scripts/extract-prometheus-rules.py OUT_DIR
-  python3 infra/ci/scripts/extract-prometheus-rules.py --selftest
+  python3 infra/delivery/scripts/extract-prometheus-rules.py OUT_DIR
+  python3 infra/delivery/scripts/extract-prometheus-rules.py --selftest
 """
 from __future__ import annotations
 

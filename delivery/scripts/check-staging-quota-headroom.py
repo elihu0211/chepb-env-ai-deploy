@@ -43,9 +43,9 @@ deadlock. Capacity is governed by requests; container limits remain for OOM /
 CFS bounds only.
 
 Usage (from repo root):
-  python3 infra/ci/scripts/check-staging-quota-headroom.py
-  python3 infra/ci/scripts/check-staging-quota-headroom.py --write   # apply derived hard
-  python3 infra/ci/scripts/check-staging-quota-headroom.py --selftest
+  python3 infra/delivery/scripts/check-staging-quota-headroom.py
+  python3 infra/delivery/scripts/check-staging-quota-headroom.py --write   # apply derived hard
+  python3 infra/delivery/scripts/check-staging-quota-headroom.py --selftest
 
 Exit 0: committed hard equals the derived hard.
 Exit 1: drift, missing quota, or kustomize/render failure.

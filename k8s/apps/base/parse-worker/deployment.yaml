@@ -113,12 +113,14 @@ spec:
           resources:
             # 記憶體由「每個子行程處理幾批」決定而不隨頁數增長（IsolatedPageParser）。本機 442 頁掃描檔實測
             # 子行程峰值約 3GB；request 取 3Gi、limit 8Gi 留給 Docling＋ONNX 同時載入的瞬間。x86 叢集實測後收斂。
-            # CPU 不設 limit。CFS 配額會在節點空閒時仍把解析掐住。request 100m 只當權重，低於 embedding
-            # 的 1500m：兩邊同時跑時問答鏈分到較多時間；空閒時 KB_PARSE_THREADS 用得到的核都給解析。
             requests:
-              cpu: 100m
+              cpu: "2"
               memory: "3Gi"
             limits:
+              # CPU 上限是給 check-prod-quota-headroom 的 cpu-bound 加總守門用：沒有上限就不知道解析時段
+              # 會跟 embedding 推論搶多少核。
+              # ≥ 2：頁面 pool 在 1 核會死鎖。
+              cpu: "3"
               memory: "8Gi"
           volumeMounts:
             - name: tmp

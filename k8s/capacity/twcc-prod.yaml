@@ -89,6 +89,4 @@ spec:
     # embedding 平均 12.2 核，記於 12 的最後一小時）；吞吐不降才把加總守門寫進本檔。
     # 加總守門（2026-10-22）：(threadBudget − 1) + 閘門容量 + Σ(parse-worker replicas × limits.cpu)
     # ≤ allocatable.cpu，由 check-prod-quota-headroom.py 從 render 推導，不在本檔另存數字。
-    # 2026-11-02：解析拿掉 limits.cpu。守門改為 KB_PARSE_THREADS ≤ allocatable，
-    # 且 parse request < embedding request。空核由 CFS 權重分配，不再把兩個上限加總。
     threadBudget: "9"

@@ -109,13 +109,6 @@ patches:
       version: v1
       kind: Deployment
       name: chepb-embedding
-  # 解析執行緒。base 不設 CPU limit；正式區用 8，空核才吃得到。見 patch 檔。
-  - path: patches/patch-parse-worker-deployment.yaml
-    target:
-      group: apps
-      version: v1
-      kind: Deployment
-      name: chepb-parse-worker
   # 執行緒預算（EMBEDDING_THREAD_BUDGET）跟排程資源脫鉤，走獨立 ConfigMap patch，見
   # patch 檔內註解與 base embedding/runtime-config.env 的設計說明（比照 staging 既有做法）。
   - path: patches/patch-embedding-runtime-config.yaml

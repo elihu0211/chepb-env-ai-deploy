@@ -16,7 +16,7 @@ Kubernetes 部署組態，以 GitOps 管理：宣告式設定存放於 git，由
 | `k8s/sealed-secrets/` | Vendored Sealed Secrets Helm chart（上游 chart 文件見 `chart/README.md`） |
 | `k8s/capacity/` | 叢集容量 profile，見 [k8s/capacity/README.md](k8s/capacity/README.md) |
 | `k8s/schemas/` | kubeconform 使用的 vendored schema，見 [k8s/schemas/README.md](k8s/schemas/README.md) |
-| `keycloak/bootstrap/` | Keycloak 管理 client 與初始管理員的冪等建立腳本，見 [keycloak/bootstrap/README.md](keycloak/bootstrap/README.md) |
+| `keycloak-bootstrap/` | Keycloak 管理 client 與初始管理員的冪等建立腳本，見 [keycloak-bootstrap/README.md](keycloak-bootstrap/README.md) |
 | `k8s-node-host/` | k3s 節點主機層設定（不屬 GitOps），見 [k8s-node-host/README.md](k8s-node-host/README.md) |
 | `ci-runner-host/` | CI runner 主機層設定（不屬 GitOps），見 [ci-runner-host/README.md](ci-runner-host/README.md) |
 | `prometheus-rule-tests/` | Prometheus 告警規則的單元測試，以 `run.sh` 執行 |

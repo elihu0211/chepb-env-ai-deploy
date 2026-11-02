@@ -9,7 +9,7 @@ Kubernetes 部署組態，以 GitOps 管理：宣告式設定存放於 git，由
 | 路徑 | 內容 |
 |------|------|
 | `k8s/apps/` | 應用工作負載（Backend、Frontend、Keycloak、LiteLLM、Embedding、Parse Worker 等），Kustomize base／components／overlays |
-| `k8s/infrastructure/` | 平台元件：資料儲存、網路、Gateway、監控、儲存類別等 |
+| `k8s/infrastructure/` | 本倉自管的平台元件：資料儲存、網路、Gateway、儲存類別等；叢集共用的監控堆疊與平台告警由 `cluster-deploy` 倉部署，不在此 |
 | `k8s/argocd/` | Argo CD bootstrap、Application、ApplicationSet、AppProject |
 | `k8s/argocd-clusters/` | 各叢集專屬 overlay，決定該叢集要同步哪些環境 |
 | `k8s/components/` | 跨層共用的 Kustomize Component |
@@ -23,7 +23,7 @@ Kubernetes 部署組態，以 GitOps 管理：宣告式設定存放於 git，由
 | `delivery/release/` | 發布腳本：移動 `deploy/<env>` tag、更新 overlay 映像 tag、prod 晉升 MR |
 | `delivery/scripts/` | 驗證部署清單的 CI／hook 腳本（容量與配額、NetworkPolicy、Argo CD 等門禁），隨 `infra/` 走；路徑常數集中在 `_paths.py`。驗證應用程式的腳本留在 `scripts/ci/`，應用側不得讀 `infra/` |
 
-`apps/` 與 `infrastructure/` 的分界：應用層放業務相關的 Deployment、Service、ConfigMap、Job、CronJob；資料儲存（PostgreSQL、Valkey、SeaweedFS）、網路、Gateway、監控與儲存類別屬平台層，不放進 `apps/`。
+`apps/` 與 `infrastructure/` 的分界：應用層放業務相關的 Deployment、Service、ConfigMap、Job、CronJob；資料儲存（PostgreSQL、Valkey、SeaweedFS）、網路、Gateway 與儲存類別屬平台層，不放進 `apps/`。應用自己的告警規則（`k8s/apps/base/alerts/`）屬應用層，隨 `deploy/<env>` tag 發布；叢集共用的監控堆疊與平台告警在 `cluster-deploy` 倉。
 
 ## Kustomize 結構
 

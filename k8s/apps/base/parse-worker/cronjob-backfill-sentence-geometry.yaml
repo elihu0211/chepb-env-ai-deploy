@@ -115,12 +115,10 @@ spec:
                 capabilities:
                   drop: [ALL]
               resources:
-                # 每份文件的 PDF 解析在用完即丟的子行程裡跑，峰值約 3GB；CPU 上限 ≥ 2（頁面 pool 在 1 核會死鎖），
-                # 也是 quota-headroom 加總守門要的上限。
-                # request 只要 1 核：批次配額（chepb-staging-batch-quota／chepb-batch-quota）是 2 核，被其他
-                # 批次 Pod 占去 20m 時，request 2 核會被配額擋下、Job 一直 FailedCreate；實際用量靠 limit 內的突發。
+                # 每份文件的 PDF 解析在用完即丟的子行程裡跑，峰值約 3GB。頁面池在 1 核會死鎖，所以上限至少 2。
+                # 請求等於上限：排程只看請求，少報會在預算已滿時仍被放行，再衝到上限去擠問答。
                 requests:
-                  cpu: "1"
+                  cpu: "3"
                   memory: "3Gi"
                 limits:
                   cpu: "3"

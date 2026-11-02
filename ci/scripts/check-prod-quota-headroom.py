@@ -13,7 +13,9 @@ Prod (TWCC) namespace ResourceQuotas + cluster capacity profile gate.
   embedding.replicas ≤ floor(allocatable.cpu / coresPerForwardPass)
   EMBEDDING_THREAD_BUDGET ≤ allocatable.cpu  and  == profile.threadBudget
   (EMBEDDING_THREAD_BUDGET − 1) + gate capacity_max
-      + Σ(parse-worker replicas × limits.cpu)  ≤ allocatable.cpu
+      + Σ(parse-worker replicas × limits.cpu)
+      + Σ(unsuspended CronJob limits.cpu, when that limit is ≥ 2)
+      ≤ allocatable.cpu
 
 node budget = allocatable − systemSlack − siblingSteady (the other namespaces on the
 node), all from the capacity profile. The derivation and why the namespace is split
@@ -77,6 +79,7 @@ from _capacity_manifest_lib import (  # noqa: E402
     hpa_max_replicas,
     load_docs,
     parse_cpu,
+    unsuspended_heavy_cron_cpu,
     parse_mem,
     pod_effective_requests,
     pod_template_spec,
@@ -196,14 +199,16 @@ def parse_worker_cpu(docs: list[dict]) -> tuple[int, float]:
     return 0, 0.0
 
 
-def cpu_bound_runnable(thread_budget: float, capacity_max: int, worker_reps: int, worker_cpu: float) -> float:
+def cpu_bound_runnable(
+    thread_budget: float, capacity_max: int, worker_reps: int, worker_cpu: float, cron_cpu: float = 0.0
+) -> float:
     """同機 CPU 密集工作同時燒得到的核數：embedding 推論執行緒＋解析 worker 的 CFS 上限。
 
     各自合規（embedding 有自己的 limits 守門、worker 有自己的 limits）不代表加總放得下：
     2026-10-10 全節點約 40 條可運行執行緒對 14.8 核（PSI 0.96）；10/14～10/22 解析時段證據閘門
     P50 慢 20%。CPU 權重只分時間片，擋不住批次佔用同一顆實體核心，所以上限要用加總守。
     """
-    return max(thread_budget - 1, 0) + capacity_max + worker_reps * worker_cpu
+    return max(thread_budget - 1, 0) + capacity_max + worker_reps * worker_cpu + cron_cpu
 
 
 def kustomize_build(repo: Path, overlay: Path) -> str:
@@ -299,16 +304,20 @@ def evaluate(docs: list[dict], profile: dict) -> tuple[int, dict]:
         if w_reps and w_cpu <= 0:
             error(f"{PARSE_WORKER[0]}/{PARSE_WORKER[1]} has no limits.cpu — its CPU cannot be bounded against embedding")
             rc = 1
-        runnable = cpu_bound_runnable(b, emb_capacity_max, w_reps, w_cpu)
+        cron_rows = unsuspended_heavy_cron_cpu(docs, namespace=NS)
+        cron_cpu = sum(cpu_v for _, cpu_v in cron_rows)
+        runnable = cpu_bound_runnable(b, emb_capacity_max, w_reps, w_cpu, cron_cpu)
+        cron_desc = ", ".join(f"{name} {cpu_v:g}" for name, cpu_v in cron_rows) or "none"
         info(
             f"cpu-bound: embedding ({b:g} − 1) + {emb_capacity_max} + parse-worker {w_reps} × {w_cpu:g} "
-            f"= {runnable:g} vs allocatable.cpu={alloc_cpu}"
+            f"+ heavy-crons {cron_cpu:g} ({cron_desc}) = {runnable:g} vs allocatable.cpu={alloc_cpu}"
         )
         if runnable > alloc_cpu + 1e-6:
             error(
-                f"embedding inference threads + parse-worker CPU limits = {runnable:g} > allocatable.cpu={alloc_cpu} "
-                "— parsing would contend with online rerank/embedding; lower worker replicas × limits.cpu "
-                "(limits.cpu ≥ 2: the page pool deadlocks at size 1) or EMBEDDING_THREAD_BUDGET"
+                f"embedding inference threads + parse-worker CPU limits + heavy crons = {runnable:g} > "
+                f"allocatable.cpu={alloc_cpu} — parsing would contend with online rerank/embedding; "
+                "lower worker replicas × limits.cpu (limits.cpu ≥ 2: the page pool deadlocks at size 1), "
+                "EMBEDDING_THREAD_BUDGET, or keep the heavy CronJob suspended"
             )
             rc = 1
         else:
@@ -481,6 +490,9 @@ def selftest() -> int:
     # 加總：(9 − 1) + 3 + 1 × 3 = 14 ≤ 14.8；三個 replica 時 20 必須擋下。
     if cpu_bound_runnable(9, 3, 1, 3.0) != 14 or cpu_bound_runnable(9, 3, 3, 3.0) <= 14.8:
         error("selftest: embedding + parse worker CPU sum mis-derived")
+        return 1
+    if cpu_bound_runnable(9, 3, 1, 3.0, 3.0) <= 14.8:
+        error("selftest: an unsuspended 3-core cron must push prod over allocatable")
         return 1
     worker = load_docs(
         "kind: Deployment\nmetadata: {name: chepb-parse-worker, namespace: chepb}\nspec:\n  replicas: 2\n"

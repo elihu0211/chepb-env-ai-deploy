@@ -30,10 +30,10 @@ spec:
         - protocol: TCP
           port: 4000
         # redis_exporter sidecar（chepb-valkey／chepb-valkey-cache），見
-        # infrastructure/base/monitoring/servicemonitor-valkey.yaml
+        # cluster-deploy 倉 manifests/base/monitoring/servicemonitor-valkey.yaml
         - protocol: TCP
           port: 9121
-        # pgbouncer（CNPG Pooler）metrics，見 infrastructure/base/monitoring/podmonitor-cnpg-pooler.yaml
+        # pgbouncer（CNPG Pooler）metrics，見 cluster-deploy 倉 manifests/base/monitoring/podmonitor-cnpg-pooler.yaml
         - protocol: TCP
           port: 9127
         # llm-upstream-probe（blackbox-exporter /probe），見 base/llm-upstream-probe/servicemonitor.yaml

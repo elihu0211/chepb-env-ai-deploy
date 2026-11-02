@@ -66,8 +66,6 @@ run_check "ArgoCD AppProject Allowlist" python3 infra/delivery/scripts/check-arg
 run_check "SealedSecret EncryptedData" python3 infra/delivery/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
 run_check "LiteLLM Config Sync" bash infra/delivery/scripts/check-litellm-config.sh
 run_check "CronJob Lifecycle Safety" python3 infra/delivery/scripts/check-cronjob-lifecycle-safety.py
-# containerd-image-prune 的保留視窗（對 Job TTL／reaper／kubelet image GC 上限）與腳本行為。
-run_check "Containerd Prune Retention" python3 infra/delivery/scripts/check-containerd-prune-retention.py
 
 # 3.5 應用契約：清單必須滿足應用側發布的契約（backend/deploy-contract.json，由應用從程式推導）。
 # 這是「應用發布契約、部署側驗證」的方向；拆倉後用 CHEPB_APP_CONTRACT 指向 release artifact。

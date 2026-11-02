@@ -10,7 +10,7 @@ job 消費）走同一支抽取邏輯。
 
 為什麼掃整棵 infra/k8s 而不是固定一個 rules/ 目錄
 ------------------------------------------------
-!1906 最初的 run.sh 只掃 infra/k8s/infrastructure/base/monitoring/rules/，而
+!1906 最初的 run.sh 只掃 infra/k8s/apps/base/alerts/，而
 infra/k8s/apps/overlays/staging/observability/prometheus-rules.yaml 就在那之外，
 從來沒被 `promtool check rules` 看過。寫死目錄等於新規則檔放到別處就靜默脫離閘門。
 

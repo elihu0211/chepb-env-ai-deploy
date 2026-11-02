@@ -7,3 +7,4 @@ resources:
   - chepb-alerts.yaml
   - llm-upstream-alerts.yaml
   - golden-eval-alerts.yaml
+  - pgbouncer-pool-alerts.yaml

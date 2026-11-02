@@ -81,6 +81,12 @@ spec:
           jqPathExpressions:
             - .spec.replicas
             - .spec.template.spec.containers[] | select(.name == "parse-worker") | .env[] | select(.name == "KB_PARSE_BACKFILL_CONCURRENCY") | .value
+        # 離峰把嵌入執行緒從 ConfigMap 改成字面值，尖峰再還原。selfHeal 不能把這筆改回去。
+        - group: apps
+          kind: Deployment
+          name: chepb-embedding
+          jqPathExpressions:
+            - .spec.template.spec.containers[] | select(.name == "embedding") | .env[] | select(.name == "EMBEDDING_NUM_THREADS")
         - group: apps
           kind: Deployment
           managedFieldsManagers:

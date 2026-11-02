@@ -323,7 +323,7 @@ replacements:
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-3ecda20e317f66d6
+    newTag: bk-a59458e034fdc19a
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
     newTag: fe-1c88e8568d080a61
@@ -335,4 +335,4 @@ images:
     newTag: bm-9cd687bc3b8995bf
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-aab8c7e646cc2adc
+    newTag: pw-128ad070b81c3b0a

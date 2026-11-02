@@ -77,7 +77,6 @@ spec:
               cpu: "16"
             # requests.cpu 500m→1500m（2026-10-09，問答優先於解析）：問答每一題都要 embed／rerank，多人同時上線時它是
             # 瓶頸；權重要讓問答鏈在搶核時贏。解析 worker 的 request 取小（100m），embedding 1500m
-            # 在搶核時分到較大權重，閒置時仍可 burst 到 16 核。總量上限由
-            # 「推論執行緒＋worker limits.cpu 加總 ≤ allocatable」把關，見 check-prod-quota-headroom.py。
+            # 在搶核時分到較大權重。解析不設 CPU limit，空閒時依 KB_PARSE_THREADS 使用空核。
             requests:
               cpu: 1500m

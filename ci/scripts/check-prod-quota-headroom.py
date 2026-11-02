@@ -12,8 +12,9 @@ Prod (TWCC) namespace ResourceQuotas + cluster capacity profile gate.
   no quota sets limits.memory / limits.cpu
   embedding.replicas ≤ floor(allocatable.cpu / coresPerForwardPass)
   EMBEDDING_THREAD_BUDGET ≤ allocatable.cpu  and  == profile.threadBudget
-  (EMBEDDING_THREAD_BUDGET − 1) + gate capacity_max
-      + Σ(parse-worker replicas × limits.cpu)  ≤ allocatable.cpu
+  parse-worker sets no limits.cpu
+  KB_PARSE_THREADS ≤ allocatable.cpu
+  parse-worker requests.cpu < embedding requests.cpu
 
 node budget = allocatable − systemSlack − siblingSteady (the other namespaces on the
 node), all from the capacity profile. The derivation and why the namespace is split
@@ -54,8 +55,9 @@ BATCH_QUOTA_NAME = "chepb-batch-quota"
 BATCH_CLASS = "chepb-prod-batch"
 NS = "chepb"
 QUOTA = K8S / "infrastructure/base/namespace/resourcequota.yaml"
-# 跟 embedding 同機搶核的 CPU 密集批次：知識庫解析 worker（Docling／OCR）。它的 limits.cpu 就是它燒得到的量
-# （三個 replica × 3 核實測合計 8.5 核），見 infra/k8s/apps/base/parse-worker/deployment.yaml。
+# 跟 embedding 同機搶核的 CPU 密集批次：知識庫解析 worker（Docling／OCR）。
+# 不設 limits.cpu（空閒時 CFS 配額會把解析掐住）。執行緒數是 KB_PARSE_THREADS，
+# 搶核時靠 request 權重讓 embedding 大於解析。
 PARSE_WORKER = ("Deployment", "chepb-parse-worker")
 
 
@@ -180,30 +182,72 @@ def find_embedding(docs: list[dict]) -> tuple[int, str | None, bool, int]:
     return reps, budget, True, capacity_max
 
 
-def parse_worker_cpu(docs: list[dict]) -> tuple[int, float]:
-    """(replicas, 每個 pod 的 containers limits.cpu 合計)；找不到時 (0, 0.0)。"""
+def _container_cpu(container: dict, key: str) -> float:
+    return parse_cpu((((container.get("resources") or {}).get(key)) or {}).get("cpu"))
+
+
+def _env_int(container: dict, name: str) -> int | None:
+    for item in container.get("env") or []:
+        if item.get("name") == name and item.get("value") not in (None, ""):
+            return int(str(item["value"]).strip())
+    return None
+
+
+def parse_worker_shape(docs: list[dict]) -> tuple[int, float, int | None, float]:
+    """(replicas, requests.cpu, KB_PARSE_THREADS or None, limits.cpu)。init container 不算。"""
     kind, name = PARSE_WORKER
     for d in docs:
         if d.get("kind") != kind or (d.get("metadata") or {}).get("name") != name or not in_chepb(d):
             continue
         r = (d.get("spec") or {}).get("replicas")
-        pod_spec = pod_template_spec(d) or {}
-        per = sum(
-            parse_cpu((((c.get("resources") or {}).get("limits")) or {}).get("cpu"))
-            for c in pod_spec.get("containers") or []
+        containers = (pod_template_spec(d) or {}).get("containers") or []
+        threads = None
+        for container in containers:
+            found = _env_int(container, "KB_PARSE_THREADS")
+            if found is not None:
+                threads = found
+        return (
+            1 if r is None else int(r),
+            sum(_container_cpu(c, "requests") for c in containers),
+            threads,
+            sum(_container_cpu(c, "limits") for c in containers),
         )
-        return (1 if r is None else int(r)), per
-    return 0, 0.0
+    return 0, 0.0, None, 0.0
 
 
-def cpu_bound_runnable(thread_budget: float, capacity_max: int, worker_reps: int, worker_cpu: float) -> float:
-    """同機 CPU 密集工作同時燒得到的核數：embedding 推論執行緒＋解析 worker 的 CFS 上限。
+def embedding_cpu_request(docs: list[dict]) -> float | None:
+    for d in docs:
+        if d.get("kind") != "Deployment" or (d.get("metadata") or {}).get("name") != "chepb-embedding":
+            continue
+        if not in_chepb(d):
+            continue
+        containers = (pod_template_spec(d) or {}).get("containers") or []
+        return sum(_container_cpu(c, "requests") for c in containers)
+    return None
 
-    各自合規（embedding 有自己的 limits 守門、worker 有自己的 limits）不代表加總放得下：
-    2026-10-10 全節點約 40 條可運行執行緒對 14.8 核（PSI 0.96）；10/14～10/22 解析時段證據閘門
-    P50 慢 20%。CPU 權重只分時間片，擋不住批次佔用同一顆實體核心，所以上限要用加總守。
-    """
-    return max(thread_budget - 1, 0) + capacity_max + worker_reps * worker_cpu
+
+def check_parse_worker_cpu(docs: list[dict], alloc_cpu: float, embedding_request: float | None) -> list[str]:
+    """解析不設 CPU limit；執行緒數不超過機器；request 小於 embedding，搶核時問答鏈權重較大。"""
+    reps, req, threads, limit = parse_worker_shape(docs)
+    if not reps:
+        return []
+    who = f"{PARSE_WORKER[0]}/{PARSE_WORKER[1]}"
+    errors: list[str] = []
+    if limit > 0:
+        errors.append(
+            f"{who} sets limits.cpu={limit:g}. A CPU limit throttles parsing while the node is idle; "
+            "remove it and bound the process with KB_PARSE_THREADS."
+        )
+    if threads is None:
+        errors.append(f"{who} must set KB_PARSE_THREADS")
+    elif threads > alloc_cpu + 1e-6:
+        errors.append(f"KB_PARSE_THREADS={threads} > allocatable.cpu={alloc_cpu:g}")
+    if embedding_request is not None and req >= embedding_request - 1e-9:
+        errors.append(
+            f"parse-worker requests.cpu={req:g} >= embedding requests.cpu={embedding_request:g}. "
+            "Under contention the Q&A chain must receive the larger share."
+        )
+    return errors
 
 
 def kustomize_build(repo: Path, overlay: Path) -> str:
@@ -261,7 +305,7 @@ def evaluate(docs: list[dict], profile: dict) -> tuple[int, dict]:
     max_emb = int(alloc_cpu // cores_per_pass) if cores_per_pass > 0 else 0
     if max_emb < 1:
         max_emb = 1  # always allow 1; CFS will throttle — HA needs more CPU in profile
-    emb_reps, emb_budget, emb_cm_resolved, emb_capacity_max = find_embedding(docs)
+    emb_reps, emb_budget, emb_cm_resolved, _emb_capacity_max = find_embedding(docs)
     if not emb_cm_resolved:
         error(
             "Deployment/chepb-embedding does not reference a rendered "
@@ -295,24 +339,14 @@ def evaluate(docs: list[dict], profile: dict) -> tuple[int, dict]:
         else:
             info("OK: EMBEDDING_THREAD_BUDGET matches profile and ≤ allocatable.cpu")
 
-        w_reps, w_cpu = parse_worker_cpu(docs)
-        if w_reps and w_cpu <= 0:
-            error(f"{PARSE_WORKER[0]}/{PARSE_WORKER[1]} has no limits.cpu — its CPU cannot be bounded against embedding")
+        messages = check_parse_worker_cpu(docs, alloc_cpu, embedding_cpu_request(docs))
+        for message in messages:
+            error(message)
             rc = 1
-        runnable = cpu_bound_runnable(b, emb_capacity_max, w_reps, w_cpu)
-        info(
-            f"cpu-bound: embedding ({b:g} − 1) + {emb_capacity_max} + parse-worker {w_reps} × {w_cpu:g} "
-            f"= {runnable:g} vs allocatable.cpu={alloc_cpu}"
-        )
-        if runnable > alloc_cpu + 1e-6:
-            error(
-                f"embedding inference threads + parse-worker CPU limits = {runnable:g} > allocatable.cpu={alloc_cpu} "
-                "— parsing would contend with online rerank/embedding; lower worker replicas × limits.cpu "
-                "(limits.cpu ≥ 2: the page pool deadlocks at size 1) or EMBEDDING_THREAD_BUDGET"
-            )
-            rc = 1
-        else:
-            info("OK: embedding inference threads + parse worker CPU fit allocatable.cpu")
+        if not messages:
+            reps, req, threads, _limit = parse_worker_shape(docs)
+            info(f"parse-worker: replicas={reps} KB_PARSE_THREADS={threads} requests.cpu={req:g}")
+            info("OK: parse worker has no CPU limit and a smaller request than embedding")
 
     return rc, derived
 
@@ -478,17 +512,42 @@ def selftest() -> int:
     if not any("podFailurePolicy" in e for e in check_split_quotas(never, d, **split)):
         error("selftest: a Never CronJob without the DisruptionTarget Ignore rule must fail")
         return 1
-    # 加總：(9 − 1) + 3 + 1 × 3 = 14 ≤ 14.8；三個 replica 時 20 必須擋下。
-    if cpu_bound_runnable(9, 3, 1, 3.0) != 14 or cpu_bound_runnable(9, 3, 3, 3.0) <= 14.8:
-        error("selftest: embedding + parse worker CPU sum mis-derived")
-        return 1
     worker = load_docs(
         "kind: Deployment\nmetadata: {name: chepb-parse-worker, namespace: chepb}\nspec:\n  replicas: 2\n"
-        "  template:\n    spec:\n      containers:\n        - {name: worker, resources: {limits: {cpu: '3'}}}\n"
-        "      initContainers:\n        - {name: w, resources: {limits: {cpu: '1'}}}\n"
+        "  template:\n    spec:\n      containers:\n"
+        "        - {name: worker, env: [{name: KB_PARSE_THREADS, value: '8'}],"
+        " resources: {requests: {cpu: 100m}, limits: {memory: 8Gi}}}\n"
+        "      initContainers:\n"
+        "        - {name: w, env: [{name: KB_PARSE_THREADS, value: '1'}],"
+        " resources: {limits: {cpu: '1'}, requests: {cpu: '1'}}}\n"
+        "---\n"
+        "kind: Deployment\nmetadata: {name: chepb-embedding, namespace: chepb}\nspec:\n"
+        "  template:\n    spec:\n      containers:\n        - {name: embedding, resources: {requests: {cpu: 1500m}}}\n"
     )
-    if parse_worker_cpu(worker) != (2, 3.0) or parse_worker_cpu(docs) != (0, 0.0):
-        error(f"selftest: parse_worker_cpu read {parse_worker_cpu(worker)} (init containers must not count)")
+    if parse_worker_shape(worker) != (2, 0.1, 8, 0.0) or parse_worker_shape(docs) != (0, 0.0, None, 0.0):
+        error(f"selftest: parse_worker_shape read {parse_worker_shape(worker)} (init containers must not count)")
+        return 1
+    passed = check_parse_worker_cpu(worker, 14.8, embedding_cpu_request(worker))
+    if passed:
+        error(f"selftest: a worker with 8 threads and a 100m request must pass: {passed}")
+        return 1
+    capped = load_docs(
+        "kind: Deployment\nmetadata: {name: chepb-parse-worker, namespace: chepb}\nspec:\n  replicas: 1\n"
+        "  template:\n    spec:\n      containers:\n"
+        "        - {name: worker, env: [{name: KB_PARSE_THREADS, value: '8'}],"
+        " resources: {requests: {cpu: '2'}, limits: {cpu: '3'}}}\n"
+    )
+    capped_errors = check_parse_worker_cpu(capped, 14.8, 1.5)
+    if not any("limits.cpu" in e for e in capped_errors) or not any("requests.cpu" in e for e in capped_errors):
+        error(f"selftest: a CPU limit and a request above embedding must fail, got {capped_errors}")
+        return 1
+    unbounded = load_docs(
+        "kind: Deployment\nmetadata: {name: chepb-parse-worker, namespace: chepb}\nspec:\n  replicas: 1\n"
+        "  template:\n    spec:\n      containers:\n"
+        "        - {name: worker, env: [{name: KB_PARSE_THREADS, value: '32'}], resources: {requests: {cpu: 100m}}}\n"
+    )
+    if not any("allocatable" in e for e in check_parse_worker_cpu(unbounded, 14.8, 1.5)):
+        error("selftest: KB_PARSE_THREADS above allocatable must fail")
         return 1
     info("selftest OK")
     return 0

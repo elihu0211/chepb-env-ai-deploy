@@ -1,0 +1,13 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-parse-worker
+spec:
+  template:
+    spec:
+      containers:
+        - name: parse-worker
+          env:
+            # Docling 與 RapidOCR 共用。不設 CPU limit，這個數就是空閒時用得到的核。
+            - name: KB_PARSE_THREADS
+              value: "8"

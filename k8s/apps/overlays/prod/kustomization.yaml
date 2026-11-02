@@ -60,6 +60,7 @@ components:
   # 與 chepb-backend 同源的部分由下方 replacements 帶入。觸發用 scripts/ops/run-golden-eval.sh。
   - ../../components/golden-eval
 patches:
+  - path: patches/patch-offpeak-burst-cpu-budget.yaml
   # keycloak/patch-kc-hostname.yaml 恢復（2026-08-05 commit 5953bf702 曾移除，理由
   # 是當時 external-url 指向沒有 HTTPRoute 的佔位 IP，動態解析被當成暫時的權宜
   # 之計；沒考慮到「瀏覽器走外部網域登入 vs backend 走內部 ClusterIP refresh」這個

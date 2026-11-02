@@ -87,6 +87,7 @@ components:
   # 與 chepb-backend 同源的部分由下方 replacements 帶入。觸發用 scripts/ops/run-golden-eval.sh。
   - ../../components/golden-eval
 patches:
+  - path: patches/patch-offpeak-burst-cpu-budget.yaml
   # backend 擴縮上限：staging 沒有多人流量，維持原 HPA 的 4（prod 為 6，以 50 題同時為設計目標）；
   # 6 會讓 staging 配額推導超出節點預算（check-staging-quota-headroom）。
   - target:

@@ -73,6 +73,14 @@ spec:
         # associative-list rules and causing ComparisonError.
         # managedFieldsManagers strips k3s-owned fields from the dry-run
         # response before ArgoCD parses them, allowing ServerSideDiff to work.
+        # 離峰控制器每 10 分鐘改 chepb-parse-worker 的副本數與回填槽位。
+        # 這兩個欄位不跟 git 對齊，否則 selfHeal 會把爆發縮回 overlay 的 1。
+        - group: apps
+          kind: Deployment
+          name: chepb-parse-worker
+          jqPathExpressions:
+            - .spec.replicas
+            - .spec.template.spec.containers[] | select(.name == "parse-worker") | .env[] | select(.name == "KB_PARSE_BACKFILL_CONCURRENCY") | .value
         - group: apps
           kind: Deployment
           managedFieldsManagers:

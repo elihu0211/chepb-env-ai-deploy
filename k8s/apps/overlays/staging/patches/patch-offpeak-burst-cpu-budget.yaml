@@ -1,0 +1,26 @@
+# staging 節點 27.6 核、嵌入 thread budget 12、gate 3、解析 limits.cpu 3。
+# 另有 chepb-backfill-sentence-geometry-apply 的 3 核。
+# (12−1)+3+3+3×3 = 26 ≤ 27.6，爆發上限 3。
+# 數字對齊 capacity/staging-server.yaml、embedding runtime config、quota headroom 的 heavy cron。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-offpeak-burst-controller
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: offpeak-burst-controller
+              env:
+                - name: KB_PARSE_NODE_ALLOCATABLE_CPU
+                  value: "27.6"
+                - name: KB_PARSE_EMBEDDING_THREAD_BUDGET
+                  value: "12"
+                - name: KB_PARSE_EMBEDDING_GATE_CAPACITY
+                  value: "3"
+                - name: KB_PARSE_WORKER_CPU_LIMIT
+                  value: "3"
+                - name: KB_PARSE_HEAVY_CRON_CPU
+                  value: "3"

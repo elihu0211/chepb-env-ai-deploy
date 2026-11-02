@@ -1,0 +1,10 @@
+# 只能改 chepb-parse-worker 這一支 Deployment（副本數與回填槽位環境變數）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chepb-offpeak-burst-controller
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["chepb-parse-worker"]
+    verbs: ["get", "patch"]

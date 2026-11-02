@@ -7,8 +7,9 @@ metadata:
 spec:
   # 離峰動態伸縮控制器：
   # 每 10 分鐘依台灣時區作息（平日時段見 KB_PARSE_PEAK_START／KB_PARSE_PEAK_END，週末全天離峰）與前台閒置度（15 分鐘冷卻），
-  # 自適應將決策（ECO 模式 vs BURST 模式）寫入 Valkey 集中式狀態（chepb:kb:burst_mode:status）。
-  # 前台互動搶佔時自動降回 ECO 模式，保障同仁操作零延遲；夜間與假日高並行清空積壓。
+  # 自適應將決策寫入 Valkey（chepb:kb:burst_mode:status），並套用到 chepb-parse-worker 的副本數與回填槽位。
+  # 槽位與副本數相同。節點 CPU 加總（KB_PARSE_NODE_ALLOCATABLE_CPU 等，由 overlay 注入）放不下時維持 1。
+  # 前台互動搶佔時自動降回 1，保障同仁操作；夜間與假日在加總以內清空積壓。
   schedule: "*/10 * * * *"
   timeZone: "Asia/Taipei"
   concurrencyPolicy: Forbid
@@ -33,8 +34,8 @@ spec:
             valkey-access: "true"
             valkey-cache-access: "true"
         spec:
-          serviceAccountName: chepb-backend
-          automountServiceAccountToken: false
+          serviceAccountName: chepb-offpeak-burst-controller
+          automountServiceAccountToken: true
           restartPolicy: Never
           imagePullSecrets:
             - name: chepb-registry-secret

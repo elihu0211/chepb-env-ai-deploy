@@ -11,6 +11,7 @@ resources:
   - allow-backend-egress.yaml
   - allow-loadtest.yaml
   - allow-stale-job-reaper-apiserver-cilium.yaml
+  - allow-offpeak-burst-apiserver-cilium.yaml
   - allow-reconcile-base-image-pin-apiserver-cilium.yaml
   - allow-litellm-egress.yaml
   - allow-llm-upstream-probe-egress.yaml

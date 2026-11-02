@@ -1,7 +1,7 @@
 # ClusterCapacityProfile — TWCC 正式區節點容量 SSOT（垂直擴展入口）
 #
 # 雲原生慣例：單節點 VPS 垂直擴展時，只改本檔的 allocatable，再跑
-#   python3 infra/ci/scripts/check-prod-quota-headroom.py --write
+#   python3 infra/delivery/scripts/check-prod-quota-headroom.py --write
 # ResourceQuota 的 hard 由該腳本推導並寫回（不要手改）；embedding thread budget／
 # replicas 仍依輸出調整。禁止在各 overlay 註解寫死「8 vCPU／64Gi／v.2xsuper」。
 #
@@ -22,7 +22,7 @@ spec:
     # 記憶體照既有慣例（舊值 55Gi 亦低於當時實測值）取底數，不用小數。
     # 2026-09-22 16→14800m：kubelet 補上 kube-reserved cpu 1＋system-reserved cpu 200m
     # （原本 CPU 完全沒保留；記憶體保留 4Gi→4.5Gi，allocatable 56.79→56.29Gi，底數仍是
-    # 56Gi）。設定與實測依據見 infra/k8s-node-host/kubelet/twcc/50-chepb-node.conf。
+    # 56Gi）。設定與實測依據見 infra/hosts/k8s-node/kubelet/twcc/50-chepb-node.conf。
     cpu: "14800m"
     memory: 56Gi
   # 資料碟（/data，/dev/vdb）：local-path PV、containerd 映像、kubelet 全部共用這一顆。

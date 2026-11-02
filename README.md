@@ -17,10 +17,11 @@ Kubernetes 部署組態，以 GitOps 管理：宣告式設定存放於 git，由
 | `k8s/capacity/` | 叢集容量 profile，見 [k8s/capacity/README.md](k8s/capacity/README.md) |
 | `k8s/schemas/` | kubeconform 使用的 vendored schema，見 [k8s/schemas/README.md](k8s/schemas/README.md) |
 | `keycloak-bootstrap/` | Keycloak 管理 client 與初始管理員的冪等建立腳本，見 [keycloak-bootstrap/README.md](keycloak-bootstrap/README.md) |
-| `k8s-node-host/` | k3s 節點主機層設定（不屬 GitOps），見 [k8s-node-host/README.md](k8s-node-host/README.md) |
-| `ci-runner-host/` | CI runner 主機層設定（不屬 GitOps），見 [ci-runner-host/README.md](ci-runner-host/README.md) |
+| `hosts/k8s-node/` | k3s 節點主機層設定（不屬 GitOps），見 [hosts/k8s-node/README.md](hosts/k8s-node/README.md) |
+| `hosts/ci-runner/` | CI runner 主機層設定（不屬 GitOps），見 [hosts/ci-runner/README.md](hosts/ci-runner/README.md) |
 | `prometheus-rule-tests/` | Prometheus 告警規則的單元測試，以 `run.sh` 執行 |
-| `ci/scripts/` | 驗證部署清單的 CI／hook 腳本（容量與配額、NetworkPolicy、Argo CD 等門禁），隨 `infra/` 走；路徑常數集中在 `_paths.py`。驗證應用程式的腳本留在 `scripts/ci/`，應用側不得讀 `infra/` |
+| `delivery/release/` | 發布腳本：移動 `deploy/<env>` tag、更新 overlay 映像 tag、prod 晉升 MR |
+| `delivery/scripts/` | 驗證部署清單的 CI／hook 腳本（容量與配額、NetworkPolicy、Argo CD 等門禁），隨 `infra/` 走；路徑常數集中在 `_paths.py`。驗證應用程式的腳本留在 `scripts/ci/`，應用側不得讀 `infra/` |
 
 `apps/` 與 `infrastructure/` 的分界：應用層放業務相關的 Deployment、Service、ConfigMap、Job、CronJob；資料儲存（PostgreSQL、Valkey、SeaweedFS）、網路、Gateway、監控與儲存類別屬平台層，不放進 `apps/`。
 
@@ -48,7 +49,7 @@ main 合併
   → Argo CD 偵測 tag 移動，同步對應環境
 ```
 
-應用層的 Argo CD Application 追蹤的是 `deploy/<env>` **tag**，而非 `main`。tag 指向的 commit 同時包含該次 pipeline 來源 commit 的 manifest 與同一條 pipeline 建出的映像 tag，由 `infra/ci/release/publish-env-tag.sh` 移動，因此 manifest 與映像一定同步上線：
+應用層的 Argo CD Application 追蹤的是 `deploy/<env>` **tag**，而非 `main`。tag 指向的 commit 同時包含該次 pipeline 來源 commit 的 manifest 與同一條 pipeline 建出的映像 tag，由 `infra/delivery/release/publish-env-tag.sh` 移動，因此 manifest 與映像一定同步上線：
 
 - 應用 overlay 的變更在 `main` 合併後不會立即生效，須等 pipeline 走到對應的 `update-infra-*` job。
 - 追溯某次部署的來源：查看 `deploy/<env>` tag 所指 commit 的 `Source-Commit`／`Pipeline-Id` trailer。
@@ -73,7 +74,7 @@ Base image（模型、後端依賴）以獨立的低頻 pipeline（[`.gitlab-ci.
 
 ```bash
 kubectl kustomize infra/k8s/apps/overlays/<env>   # 渲染單一 overlay
-bash infra/ci/scripts/validate-kustomize.sh             # 驗證全部 overlay
+bash infra/delivery/scripts/validate-kustomize.sh             # 驗證全部 overlay
 uv run --no-project --with pyyaml sh infra/prometheus-rule-tests/run.sh   # 告警規則檢查與測試（需 promtool）
 ```
 

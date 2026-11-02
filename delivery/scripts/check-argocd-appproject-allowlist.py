@@ -37,8 +37,8 @@ rglob Application 的 source path。2026-10-10 的 `keda.sh/ScaledObject` 寫在
   解出實際值），僅檢查 repoURL。
 
 執行：
-    python3 infra/ci/scripts/check-argocd-appproject-allowlist.py <root>
-    python3 infra/ci/scripts/check-argocd-appproject-allowlist.py .
+    python3 infra/delivery/scripts/check-argocd-appproject-allowlist.py <root>
+    python3 infra/delivery/scripts/check-argocd-appproject-allowlist.py .
 
 依賴：PyYAML
 """

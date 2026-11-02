@@ -8,7 +8,7 @@ kind: Component
 # 標籤不在這裡寫，而是由引用本 component 的 overlay 以 replacements 從 chepb-backend 複製。
 # replacements 必須寫在 overlay：component 的轉換在 overlay 自己的 patches 之前執行，放在
 # 這裡會漏掉 overlay 對後端 env 的 patch（prod 的 Langfuse 端點、staging 的 Keycloak client）。
-# 兩區的 replacements 區塊相同；infra/ci/scripts/check-golden-eval-derives-from-backend.py 驗證
+# 兩區的 replacements 區塊相同；infra/delivery/scripts/check-golden-eval-derives-from-backend.py 驗證
 # render 結果確實與 chepb-backend 一致。
 resources:
   - cronjob-run-golden-eval.yaml

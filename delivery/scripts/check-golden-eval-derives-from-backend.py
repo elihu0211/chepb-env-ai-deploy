@@ -17,8 +17,8 @@ Job 則會帶著不完整的設定跑。2026-09-11 prod 手動 apply 的那份�
 ConfigMap 名稱、網路標籤、Keycloak client 全部停在 staging 當天的樣子，沒有任何東西會發現。
 
 Usage:
-  python3 infra/ci/scripts/check-golden-eval-derives-from-backend.py
-  python3 infra/ci/scripts/check-golden-eval-derives-from-backend.py --selftest
+  python3 infra/delivery/scripts/check-golden-eval-derives-from-backend.py
+  python3 infra/delivery/scripts/check-golden-eval-derives-from-backend.py --selftest
 """
 
 from __future__ import annotations

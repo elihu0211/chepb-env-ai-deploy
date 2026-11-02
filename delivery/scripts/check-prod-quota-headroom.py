@@ -30,9 +30,9 @@ namespace grows.
 Capacity SSOT: infra/k8s/capacity/twcc-prod.yaml
 
 Usage:
-  python3 infra/ci/scripts/check-prod-quota-headroom.py
-  python3 infra/ci/scripts/check-prod-quota-headroom.py --write     # apply derived hard
-  python3 infra/ci/scripts/check-prod-quota-headroom.py --selftest
+  python3 infra/delivery/scripts/check-prod-quota-headroom.py
+  python3 infra/delivery/scripts/check-prod-quota-headroom.py --write     # apply derived hard
+  python3 infra/delivery/scripts/check-prod-quota-headroom.py --selftest
 """
 from __future__ import annotations
 

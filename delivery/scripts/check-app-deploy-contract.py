@@ -23,8 +23,8 @@ check-app-deploy-contract.py
   - KEDA：ScaledObject 閾值 == 每 Pod 閘門容量 × 目標使用率；查詢只指向 active backend 且含兩個飽和訊號。
 
 Usage（從倉庫根）：
-  python3 infra/ci/scripts/check-app-deploy-contract.py
-  python3 infra/ci/scripts/check-app-deploy-contract.py --selftest
+  python3 infra/delivery/scripts/check-app-deploy-contract.py
+  python3 infra/delivery/scripts/check-app-deploy-contract.py --selftest
 
 Exit 0: 清單滿足契約。Exit 1: 有違反。
 Dependencies: python3 + pyyaml

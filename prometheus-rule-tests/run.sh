@@ -3,7 +3,7 @@
 # `promtool test rules` on every *.test.yaml in this directory.
 #
 # promtool only understands plain rule files (top-level `groups:`), so each
-# PrometheusRule's `.spec` is extracted by infra/ci/scripts/extract-prometheus-rules.py
+# PrometheusRule's `.spec` is extracted by infra/delivery/scripts/extract-prometheus-rules.py
 # under its original basename; *.test.yaml files here reference rule files by
 # that basename.
 #
@@ -22,7 +22,7 @@ if [ "${1:-}" = "--prebuilt" ]; then
 else
   WORK="$(mktemp -d)"
   trap 'rm -rf "$WORK"' EXIT
-  python3 "$ROOT/infra/ci/scripts/extract-prometheus-rules.py" "$WORK"
+  python3 "$ROOT/infra/delivery/scripts/extract-prometheus-rules.py" "$WORK"
 fi
 
 cd "$WORK"

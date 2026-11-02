@@ -75,8 +75,8 @@ policy beyond DNS today, and gotenberg's is deliberate. Widening the scope is
 a manifest decision, not a script fix.
 
 Usage (from repo root):
-  python3 infra/ci/scripts/check-workload-egress-np.py [<overlay> ...]
-  python3 infra/ci/scripts/check-workload-egress-np.py --selftest
+  python3 infra/delivery/scripts/check-workload-egress-np.py [<overlay> ...]
+  python3 infra/delivery/scripts/check-workload-egress-np.py --selftest
   Defaults to the apps prod + staging overlays.
 
 Exit 0: every Job/CronJob pod is covered by an effective egress policy

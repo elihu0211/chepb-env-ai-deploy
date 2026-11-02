@@ -9,7 +9,7 @@ if [ -z "${KC_IMAGE_DIGEST:-}" ]; then
 fi
 : "${KC_IMAGE_NAME:?build-kc dotenv missing KC_IMAGE_NAME — see build-kc-image.sh}"
 : "${KC_IMAGE_TAG:?build-kc dotenv missing KC_IMAGE_TAG — see build-kc-image.sh}"
-bash "$CI_PROJECT_DIR/infra/ci/release/pin-kc-digest.sh" "$KUSTOMIZATION" "$KC_IMAGE_DIGEST" "$KC_IMAGE_NAME" "$KC_IMAGE_TAG"
+bash "$CI_PROJECT_DIR/infra/delivery/release/pin-kc-digest.sh" "$KUSTOMIZATION" "$KC_IMAGE_DIGEST" "$KC_IMAGE_NAME" "$KC_IMAGE_TAG"
 
 if git diff --exit-code -- "$KUSTOMIZATION"; then
   echo "KC digest already up to date, skipping commit."

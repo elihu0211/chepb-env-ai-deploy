@@ -112,7 +112,7 @@ def main(argv: list[str]) -> int:
                     f"❌ UNREVIEWED: Sync-hook Job '{name}' ({rel})\n"
                     f"   Imperative Sync-hook Jobs run on every reconcile, outside ArgoCD's diff.\n"
                     f"   Prefer a declarative resource. If genuinely needed, add '{name}' to\n"
-                    f"   ALLOWLIST in infra/ci/scripts/check-argocd-sync-hook-jobs.py and justify it in the MR."
+                    f"   ALLOWLIST in infra/delivery/scripts/check-argocd-sync-hook-jobs.py and justify it in the MR."
                 )
 
     if violations:

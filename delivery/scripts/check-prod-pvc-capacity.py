@@ -32,8 +32,8 @@ zookeeper.enabled=false，PVC 是舊殘留）——所以本守門的推導值�
 infra/k8s/capacity/twcc-prod.yaml
 
 Usage:
-  python3 infra/ci/scripts/check-prod-pvc-capacity.py
-  python3 infra/ci/scripts/check-prod-pvc-capacity.py --selftest
+  python3 infra/delivery/scripts/check-prod-pvc-capacity.py
+  python3 infra/delivery/scripts/check-prod-pvc-capacity.py --selftest
 """
 from __future__ import annotations
 

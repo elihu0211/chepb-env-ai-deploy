@@ -17,8 +17,8 @@ check-manifest-refs.py
 CNPG / 手動建立，kustomize output 不一定包含 Secret 本體。
 
 執行：
-    python3 infra/ci/scripts/check-manifest-refs.py <root>
-    python3 infra/ci/scripts/check-manifest-refs.py .
+    python3 infra/delivery/scripts/check-manifest-refs.py <root>
+    python3 infra/delivery/scripts/check-manifest-refs.py .
 
 依賴：PyYAML（py3-yaml on Alpine, pyyaml on pip）、kubectl（PATH 上）
 """

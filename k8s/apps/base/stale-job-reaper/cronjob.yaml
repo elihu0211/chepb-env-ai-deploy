@@ -7,7 +7,7 @@
 # 舊 pod，每個都各自釘住一個獨立 backend image tag（4.4~6GB／個）。
 #
 # 一度想比照 successfulJobsHistoryLimit 的精神幫全部 CronJob 補
-# `ttlSecondsAfterFinished`，但 infra/ci/scripts/check-cronjob-lifecycle-safety.py
+# `ttlSecondsAfterFinished`，但 infra/delivery/scripts/check-cronjob-lifecycle-safety.py
 # 明確禁止兩者並存——2026-07-16（MR !3877）已經因為同一組合出過一次相反方向
 # 的事故：ttlSecondsAfterFinished 比排程間隔短，把 successfulJobsHistoryLimit: 2
 # 該保留的歷史記錄提前砍到只剩 0-1 筆，稽核追不回。這代表 CronJob 產生的 Job
@@ -21,7 +21,7 @@
 # successfulJobsHistoryLimit 治理的 Job 一律跳過，不重蹈 2026-07-16 的覆轍。
 #
 # 48h 足夠隔天查昨天失敗的手動 Job log。原本也對齊 kubelet imageMinimumGCAge=48h；
-# 該值 2026-09-22 已改回官方預設 2m（infra/k8s-node-host/kubelet/），查 log 這個
+# 該值 2026-09-22 已改回官方預設 2m（infra/hosts/k8s-node/kubelet/），查 log 這個
 # 理由仍成立，所以 48h 不跟著改。
 #
 # 部署後首次執行（2026-08-28T11:00Z）即撞 activeDeadlineSeconds 被砍——查 Loki

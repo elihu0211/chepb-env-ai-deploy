@@ -38,7 +38,7 @@ those are declared by the author via the label and verified by
 ``check-np-capability-labels.py``.
 
 Usage:
-  python3 infra/ci/scripts/check-workload-connection-labels.py [overlay ...]
+  python3 infra/delivery/scripts/check-workload-connection-labels.py [overlay ...]
   Defaults to apps prod + staging overlays.
 
 Exit 0: every literal connection has its capability label.

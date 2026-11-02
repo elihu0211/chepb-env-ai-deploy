@@ -39,7 +39,7 @@ import yaml
 # Which overlays the NP guards check -- the single source of truth.
 #
 # Each guard used to hard-code its own identical copy of this list, and every
-# call site (lefthook pre-push, infra/ci/scripts/run-deploy-gates.sh) pasted
+# call site (lefthook pre-push, infra/delivery/scripts/run-deploy-gates.sh) pasted
 # a third and fourth. The copies were already out of sync before this was
 # centralised: pre-push ran check-np-capability-labels.py over four overlays
 # while CI ran it over two, so the last line of defence covered less than the

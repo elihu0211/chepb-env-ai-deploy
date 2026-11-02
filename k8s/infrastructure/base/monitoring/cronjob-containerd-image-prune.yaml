@@ -31,7 +31,7 @@
 # 副本即可涵蓋全部。若未來擴成多節點，這裡需要改成每個 node 各跑一份（如
 # DaemonSet 搭配定時觸發，而非單純 CronJob），屆時要重新設計，不能照搬。
 # 排程頻率對齊 kubelet 自己跑 image GC 檢查的節奏（housekeeping loop 預設每分鐘
-# 量級，image GC 判斷約每 5 分鐘一輪，見 infra/k8s-node-host/kubelet/ 那組
+# 量級，image GC 判斷約每 5 分鐘一輪，見 infra/hosts/k8s-node/kubelet/ 那組
 # threshold 設定與上方 journalctl 觀察到的 5 分鐘間隔）——這支補強 job 用同樣
 # 頻率跟上，而不是等一小時，讓「dead container 剛被清掉、image 變成真正可刪」
 # 到「這支 job 真的把它清掉」之間的延遲盡量接近 kubelet 原生 GC 本身的反應
@@ -63,7 +63,7 @@
 # 2026-09-22：kubelet GC 又一次整天「freed 0 bytes」，這次不是 dead container，
 # 是 minimum-image-ttl-duration=48h——prod 一天十幾次 promote，最近 48 小時拉過的
 # 映像全部受保護。已改回官方預設 2m，kubelet 設定改以 drop-in 版控在
-# infra/k8s-node-host/kubelet/（原本藏在各節點 /etc/rancher/k3s/config.yaml）。
+# infra/hosts/k8s-node/kubelet/（原本藏在各節點 /etc/rancher/k3s/config.yaml）。
 #
 # 2026-10-01：每 5 分鐘清光所有 Exited container，連 Pod 物件還在的也清——`kubectl logs`
 # 因此在容器結束後 0～5 分鐘內就回 `unable to retrieve container logs for containerd://…`。
@@ -87,13 +87,13 @@
 # 數週、週排程留三輪）而它的死容器一直釘住映像（2026-08-24／08-28）。要補這個縫隙就必須
 # 有時間上限，不能把上限交給 Pod 物件的壽命。
 #
-# 保留視窗 RETAIN_SECONDS = 48h，由三件事推出，infra/ci/scripts/check-containerd-prune-retention.py
+# 保留視窗 RETAIN_SECONDS = 48h，由三件事推出，infra/delivery/scripts/check-containerd-prune-retention.py
 # 逐項守住（改任何一個都會在 CI 叫出來，不靠這段註解記得）：
 #   1. ≥ 所有 Job 的 ttlSecondsAfterFinished（目前最大 86400）：TTL 到期 Job／Pod 物件被刪，
 #      kubelet 自己清容器；本工作不能比 TTL 更早動手，否則 Pod 還在卻讀不到 log。
 #   2. ≥ stale-job-reaper 的 STALE_THRESHOLD_SECONDS（48h）：手動 Job 的 Pod 物件最長活到
 #      那時，同樣不能先被抽掉容器。
-#   3. ≤ kubelet 的 imageMaximumGCAge（168h，infra/k8s-node-host/kubelet/）：保留期若超過
+#   3. ≤ kubelet 的 imageMaximumGCAge（168h，infra/hosts/k8s-node/kubelet/）：保留期若超過
 #      「映像未被使用 7 天一律回收」，就等於替它設了一個永遠到不了的保護。
 # 超過視窗的歷史輸出在 Loki（保留 31 天）。
 #
@@ -140,7 +140,7 @@ spec:
   # 且全部避開 */10 所在的整 10 分。週期仍是每 5 分鐘，清理頻率與行為不變。
   # 本支排最前面。原本的理由是「若 prune 誤動到 sandbox image，兩分鐘後的
   # ensure-sandbox-image 會把它補回來」；該支已移除（sandbox 映像現在由 containerd 的
-  # pinned 標籤保護，見 infra/k8s-node-host/README.md「sandbox 映像的 pinned」），
+  # pinned 標籤保護，見 infra/hosts/k8s-node/README.md「sandbox 映像的 pinned」），
   # 本支也早已不刪任何映像，相位維持原樣只是不必動。
   schedule: "1-59/5 * * * *"
   timeZone: "Etc/UTC"
@@ -172,7 +172,7 @@ spec:
                 capabilities:
                   drop: ["ALL"]
               env:
-                # 48h：下限與上限的推導見檔頭 2026-10-01，由 infra/ci/scripts/check-containerd-prune-retention.py 守住。
+                # 48h：下限與上限的推導見檔頭 2026-10-01，由 infra/delivery/scripts/check-containerd-prune-retention.py 守住。
                 - name: RETAIN_SECONDS
                   value: "172800"
               command:
@@ -254,7 +254,7 @@ spec:
                   echo "image 數：$($C images -q | wc -l)"
                   echo "已結束 container：$($C ps -a -q --state Exited | wc -l)"
                   echo "非 Ready sandbox：$($C pods -q --state NotReady | wc -l)"
-                  echo "（image 回收由 kubelet 原生 GC 負責，門檻見 repo 的 infra/k8s-node-host/kubelet/）"
+                  echo "（image 回收由 kubelet 原生 GC 負責，門檻見 repo 的 infra/hosts/k8s-node/kubelet/）"
               resources:
                 requests:
                   cpu: "10m"

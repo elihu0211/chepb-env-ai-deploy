@@ -198,7 +198,7 @@ spec:
           resources:
             requests:
               # ⚠️ memory 刻意取範圍下限（256-512Mi 的下限）：實測
-              # `python3 infra/ci/scripts/check-staging-quota-headroom.py` 在落地當下
+              # `python3 infra/delivery/scripts/check-staging-quota-headroom.py` 在落地當下
               # 384Mi 會讓 requests.memory 的 steady_hpa_max+CHANGE_BUDGET 觸頂
               # （40.03Gi > hard 40Gi，實測數字），256Mi 才勉強在 hard=40Gi 內
               # （headroom 只剩約 94Mi，margin 極薄）。這代表 staging 這顆單節點

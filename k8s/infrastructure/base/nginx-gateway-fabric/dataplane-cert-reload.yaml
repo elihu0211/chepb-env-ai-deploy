@@ -71,7 +71,7 @@ spec:
   concurrencyPolicy: Forbid
   # GC 交給 history limit，不另設 ttlSecondsAfterFinished——兩者並用時 TTL controller
   # 可能在下次排程前就刪掉已完成的 Job，讓 history limit 失真
-  # （infra/ci/scripts/check-cronjob-lifecycle-safety.py 會擋）。「一次性 Job 必帶 ttl」那條
+  # （infra/delivery/scripts/check-cronjob-lifecycle-safety.py 會擋）。「一次性 Job 必帶 ttl」那條
   # 教訓（2026-08-28 磁碟耗盡）針對的是手動建立的 Job，CronJob 本來就有 history limit。
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1

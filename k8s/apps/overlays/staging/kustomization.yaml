@@ -32,7 +32,7 @@ resources:
   # SharedResourceWarning）。staging-server 已無 chepb-apps-prod，staging 必須自己套用，否則
   # 新增的 chepb-staging-bulk 不會出現 → worker FailedCreate（2026-07-25 Degraded）。
   # TWCC prod 與 staging 分叢集時兩邊各自 apply 同內容即可；勿再假設「只有 prod 會建」。
-  # 應用告警（chepb-alerts／llm-upstream-alerts／golden-eval-alerts）：隨應用版本發布。
+  # 應用告警（chepb-alerts／llm-upstream-alerts／golden-eval-alerts／pgbouncer-pool-alerts）：隨應用版本發布。
   - ../../base/alerts
   - ../../base/priorityclasses
   - default-sa-no-automount.yaml

@@ -164,7 +164,7 @@ spec:
             description: "maxmemory-policy 應為 noeviction，任何淘汰都代表設定已經漂移。"
 
     # Node CPU pressure (NodeCPUPressureHigh/Critical) previously duplicated here
-    # (added 2026-08-06, back when infra/k8s/infrastructure/base/monitoring/rules/
+    # (added 2026-08-06, back when cluster-deploy 倉 manifests/base/monitoring/rules/
     # cluster-critical-alerts.yaml was only wired to the prod overlay). Removed
     # 2026-08-25: the base rule now reaches staging-server too via the independent
     # `infrastructure-monitoring` Application (see application-infrastructure-

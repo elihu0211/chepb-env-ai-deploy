@@ -106,6 +106,9 @@ spec:
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true
+          # ignoreDifferences 預設只拿來算 diff。ServerSideApply 仍把 git 的整份期望狀態寫入，
+          # 離峰改過的副本數與回填槽位會被蓋回 overlay 的 1。2026-11-02 21:22 正式區同步新映像時發生過。
+          - RespectIgnoreDifferences=true
           # ⚠ 勿加 Force=true：它是 conflict 時 delete/recreate 的 destructive client-side
           #   選項，若 app overlay 之後納入大型 CRD 會走破壞性路徑。ServerSideApply 已能
           #   取得 field ownership（涵蓋原本想用 Force 解決的 kubectl drift），故毋須 Force。

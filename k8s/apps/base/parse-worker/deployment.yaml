@@ -26,6 +26,9 @@ spec:
         # 不對網際網路開出口；模型與金鑰沿用 backend 的 chepb-llm-config／litellm-api-key-secret。
         seaweedfs-access: "true"
         litellm-access: "true"
+        # 視覺轉寫與向量快取打 chepb-valkey-cache。egress／ingress 都認這個標籤；
+        # 沒有它時 default-deny 丟掉 6379，客戶端只看得到連線逾時。
+        valkey-cache-access: "true"
     spec:
       serviceAccountName: chepb-backend
       automountServiceAccountToken: false

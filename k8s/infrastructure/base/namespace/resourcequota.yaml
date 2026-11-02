@@ -21,7 +21,7 @@ metadata:
 spec:
   hard:
     requests.memory: "28Gi"
-    requests.cpu: "10"
+    requests.cpu: "8"
   scopeSelector:
     matchExpressions:
       - scopeName: PriorityClass

@@ -116,6 +116,8 @@ patches:
       version: v1
       kind: ConfigMap
       name: chepb-embedding-runtime-config
+  # 句子幾何回補：正式區暫停，見 patch 檔。staging 不套這份。
+  - path: patches/patch-geometry-backfill-suspend.yaml
   # litellm store_model_in_db：base 預設 staging 密鑰名稱，prod 覆寫成 cnpg-litellm-secret
   - path: patches/litellm-deployment.yaml
     target:

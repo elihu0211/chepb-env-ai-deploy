@@ -1126,6 +1126,54 @@ spec:
               唯一巡檢，停擺時 pin 不會自動補。查最近一次 Job 的 Pod log（Pod 已被回收時改查
               Loki）；常見根因是 GitLab token 失效或輪替寫回 Secret 的 RBAC／apiserver egress 壞了。
 
+        # 守門類 CronJob（offpeak-burst-controller、housekeeping-frequent、stale-job-reaper、
+        # data-init、bootstrap-*、ngf-dataplane-cert-reload）失敗只進日誌：CronJobFailed 是
+        # warning、依政策走 null receiver，CronJobNotSucceeding 最低還要一天才亮。2026-11-02
+        # offpeak 兩區同時 BackoffLimitExceeded（之後自癒）就是這個缺口——沒有任何會推到人的訊號。
+        #
+        # 「連續失敗才通知」用 staleness 表達，不數失敗次數（Job 物件會被 history 擠掉、數不準）：
+        # 距上次成功超過 3 個排程週期 = 連續約三輪沒成功。週期由 kube-state-metrics 從該 CronJob 自己的
+        # cron 算出（next − last schedule），*/10 → 30 分鐘、每小時 → 3 小時；下限 30 分鐘。單次失敗
+        # 下一輪就好的自癒案例（上述 11-02）停在 1~2 輪，不會達標。與 BaseImagePinReconcilerStale
+        # 同一套判準，只是改成依各自排程自校準。
+        #
+        # unless 兩條：suspend 的不報；上一輪還在跑（status_active > 0）的不報——data-init 首次載入法規
+        # 可跑到 activeDeadlineSeconds 4 小時，期間 last_successful_time 當然不動，那不是失敗。真卡死
+        # 的會被 activeDeadline 砍成 Failed，active 歸零後這條照樣亮。
+        #
+        # 範圍刻意只列守門類名稱，不是所有 CronJob（其餘仍是 warning 走日誌，避免 critical 通膨）。
+        # 從未成功過的新 CronJob 沒有 last_successful_time 序列，交給 CronJobNotSucceeding 第二分支。
+        # 基礎設施層的 containerd-image-prune、cilium-host-ip-sync、etcd-backup 的 manifest 不在本倉
+        # （etcd-backup 另有 EtcdBackupStale），不在此處理。
+        - alert: GuardCronJobConsecutiveFailures
+          expr: |
+            (
+              (
+                time() - (
+                  kube_cronjob_status_last_successful_time{
+                    namespace=~"chepb|chepb-staging|nginx-gateway",
+                    cronjob=~"chepb-offpeak-burst-controller|chepb-housekeeping-frequent|stale-job-reaper|prod-data-init|staging-data-init|chepb-bootstrap-.*|ngf-dataplane-cert-reload"
+                  } > 0
+                )
+              )
+                >
+              on (namespace, cronjob) clamp_min(
+                3 * (kube_cronjob_next_schedule_time - kube_cronjob_status_last_schedule_time), 1800
+              )
+            )
+              unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
+              unless on (namespace, cronjob) (kube_cronjob_status_active > 0)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "守門 CronJob {{ $labels.cronjob }} 連續約三輪沒有成功（{{ $labels.namespace }}）"
+            description: >-
+              {{ $labels.namespace }}/{{ $labels.cronjob }} 距上次成功執行已
+              {{ $value | humanizeDuration }}，超過三個排程週期（最低 30 分鐘）。單次失敗下一輪會自癒，
+              連續失敗代表守門功能停擺。查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；
+              確定不需要時暫停該 CronJob（suspend），暫停的不會告警。
+
     - name: chepb.kg_integrity
       rules:
         # chepb-kg-audit 成功 = 知識圖譜的四個硬性 invariant 全過（見

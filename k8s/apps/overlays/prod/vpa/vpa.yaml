@@ -1,0 +1,294 @@
+# 正式區 VPA（僅出建議）：全部 updateMode: "Off"。
+#
+# 目的：叢集的 requests 佔用（CPU 60%／記憶體 51%）遠高於實測（26%／34%），需要 recommender 的
+# 實測建議值當調降依據。這裡只產生建議，不套用。
+#
+# 為什麼 Off 不會改動 pod：
+# - vpa-updater 只驅逐 updateMode 為 Auto／Recreate 的 VPA 所管的 pod；Off／Initial 一律不碰。
+# - vpa-admission-controller 的 mutating webhook 只在 pod 建立時改寫 Initial／Auto／Recreate 的 pod；
+#   Off 的 VPA 回傳「不修改」。
+# - 全部設 controlledValues: RequestsOnly，即使日後有人誤改模式，也不會動 limits。
+# 歷史教訓（git log --grep=vpa）：Initial／Auto 曾使 litellm 冷啟動 OOM、embedding requests 被灌到
+# quota 邊緣而整個排不進去、datastore limits 被等比例縮放。要升回 Initial／Auto，須先處理
+# requests 為排程真值（門禁 check-prod-quota-headroom.py 從 manifest 驗算）與 apps／infra 兩個
+# Application 的發布時序競態，不是改一個欄位。
+#
+# 讀建議值（觀察 8 天以上、涵蓋離峰與尖峰後再讀）：
+#   kubectl --context twcc-prod -n chepb get vpa
+#   kubectl --context twcc-prod -n chepb get vpa <name> -o yaml   # status.recommendation.containerRecommendations
+# lowerBound／target／upperBound 對照 manifest 的 requests：requests 應落在 target 到 upperBound 之間，
+# 遠高於 upperBound 的才是可調降的對象。調降走一般 MR 改 manifest 並過容量門禁，不由 VPA 自動套用。
+#
+# 不納入：
+# - chepb-postgres（CNPG Cluster 的 pod，由 operator 擁有並以 Cluster.spec.resources 設定資源，
+#   VPA 無法對 Cluster 的 pod 做有意義的回寫；建議值請另用 kubectl top／Prometheus 判讀）。
+# - chepb-valkey／chepb-valkey-cache：pod 內 valkey 與 redis-exporter 的記憶體建議值會貼近 recommender
+#   的 pod 下限（pod-recommendation-min-memory-mb），不是實測值（見 2026-09-22 datastore 事故註解）。
+# - chepb-basemap、llm-upstream-probe：requests 僅 10m／32Mi 量級，調降無實益。
+# - chepb-frontend 只看記憶體：它已有 CPU 型 HPA（hpa-frontend），同一資源維度不得同時由
+#   HPA 與 VPA 驅動。chepb-backend 的 HPA 是 KEDA 外部指標（飽和度），與 VPA 的 CPU／記憶體不衝突。
+# - maxAllowed 比照各 workload 的 limits（embedding 取節點可配置核數內的 8 核／8Gi）封頂，
+#   避免 recommender 在尖峰樣本下吐出失控的建議。
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-backend
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-backend
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 50m
+          memory: 256Mi
+        maxAllowed:
+          cpu: "2"
+          memory: 3Gi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-frontend
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-frontend
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        controlledResources: [memory]
+        minAllowed:
+          memory: 32Mi
+        maxAllowed:
+          memory: 256Mi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-embedding
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-embedding
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 500m
+          memory: 1Gi
+        maxAllowed:
+          cpu: "8"
+          memory: 8Gi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-parse-worker
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-parse-worker
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 250m
+          memory: 512Mi
+        maxAllowed:
+          cpu: "3"
+          memory: 8Gi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-litellm
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: litellm-proxy
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 50m
+          memory: 256Mi
+        maxAllowed:
+          cpu: "1"
+          memory: 3Gi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-gotenberg
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-gotenberg
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 10m
+          memory: 64Mi
+        maxAllowed:
+          cpu: "1"
+          memory: 1Gi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-penalty-embed-controller
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-penalty-embed-controller
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 10m
+          memory: 64Mi
+        maxAllowed:
+          cpu: 500m
+          memory: 768Mi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-penalty-enrich-controller
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-penalty-enrich-controller
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 10m
+          memory: 64Mi
+        maxAllowed:
+          cpu: 500m
+          memory: 768Mi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-pooler-rw
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-postgres-pooler-rw
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 10m
+          memory: 32Mi
+        maxAllowed:
+          cpu: 200m
+          memory: 128Mi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-pooler-session
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-postgres-pooler-session
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 10m
+          memory: 32Mi
+        maxAllowed:
+          cpu: 200m
+          memory: 128Mi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-keycloak
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: chepb-keycloak
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 50m
+          memory: 256Mi
+        maxAllowed:
+          cpu: 500m
+          memory: 1Gi
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-seaweedfs
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: chepb-seaweedfs
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 50m
+          memory: 256Mi
+        maxAllowed:
+          cpu: 500m
+          memory: 4Gi

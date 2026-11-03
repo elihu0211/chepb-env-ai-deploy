@@ -78,8 +78,10 @@ spec:
   startingDeadlineSeconds: 600
   jobTemplate:
     spec:
-      backoffLimit: 2
-      activeDeadlineSeconds: 300
+      backoffLimit: 0
+      # 腳本內每個 kubectl 逾時 60 秒、共三次呼叫，最壞約 180 秒；期限留足餘裕讓腳本
+      # 先自己失敗並留下 error 日誌，而不是被 Job 期限無聲殺掉
+      activeDeadlineSeconds: 600
       template:
         metadata:
           labels:
@@ -129,23 +131,40 @@ spec:
                   NS=nginx-gateway
                   SECRET=cluster-gateway-nginx-agent-tls
                   SELECTOR=gateway.networking.k8s.io/gateway-name=cluster-gateway
+                  START=$SECONDS
+
+                  # 結構化日誌（Loki：| json | level="error"）。2026-11-03 實測腳本本體只有兩次
+                  # kubectl 呼叫，成功那輪卻跑 2m44s、下一輪撞 300 秒期限——Job 被 DeadlineExceeded
+                  # 殺掉時 pod 連同日誌一起被清，事後什麼都查不到。所以每步都記耗時，且
+                  # 每個 kubectl 都有自己的逾時，讓腳本在期限之前自己失敗並留下 error 記錄。
+                  log() {
+                    printf '{"level":"%s","msg":"%s","elapsed_s":%s}\n' "$1" "$2" "$((SECONDS - START))"
+                  }
+                  trap 'log error "步驟失敗 exit=$? line=$LINENO"' ERR
+                  # --request-timeout 只管單次 HTTP 請求；外層 timeout 兜住整個指令（含發現階段重試）
+                  kc() { timeout 60 kubectl --request-timeout=30s "$@"; }
 
                   # 憑證生效時間（epoch）
-                  NB=$(kubectl -n "$NS" get secret "$SECRET" -o jsonpath='{.data.tls\.crt}' \
+                  NB=$(kc -n "$NS" get secret "$SECRET" -o jsonpath='{.data.tls\.crt}' \
                        | base64 -d | openssl x509 -noout -startdate | cut -d= -f2)
                   NB_EPOCH=$(date -u -d "$NB" +%s)
-                  echo "憑證 notBefore=$NB (epoch $NB_EPOCH)"
+                  log info "憑證 notBefore=$NB (epoch $NB_EPOCH)"
+
+                  # 先收進變數再迴圈：管線在 set -e 下不會傳遞 kubectl 失敗（pipefail 只認最後
+                  # 一個 stage 的整體結果），收進變數讓 kubectl 失敗直接中止
+                  PODS=$(kc -n "$NS" get pods -l "$SELECTOR" \
+                    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.creationTimestamp}{"\n"}{end}')
+                  log info "已取得 data plane pod 清單"
 
                   # 逐一比對 data plane pod
-                  kubectl -n "$NS" get pods -l "$SELECTOR" \
-                    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.creationTimestamp}{"\n"}{end}' \
-                  | while read -r POD CREATED; do
-                      [ -z "$POD" ] && continue
-                      C_EPOCH=$(date -u -d "$CREATED" +%s)
-                      if [ "$C_EPOCH" -lt "$NB_EPOCH" ]; then
-                        echo "重載 $POD：啟動於 $CREATED，早於憑證生效時間，不可能持有現行憑證"
-                        kubectl -n "$NS" delete pod "$POD" --wait=false
-                      else
-                        echo "略過 $POD：啟動於 $CREATED，已在憑證生效之後"
-                      fi
-                    done
+                  while read -r POD CREATED; do
+                    [ -z "$POD" ] && continue
+                    C_EPOCH=$(date -u -d "$CREATED" +%s)
+                    if [ "$C_EPOCH" -lt "$NB_EPOCH" ]; then
+                      log warning "重載 $POD：啟動於 $CREATED，早於憑證生效時間，不可能持有現行憑證"
+                      kc -n "$NS" delete pod "$POD" --wait=false
+                    else
+                      log info "略過 $POD：啟動於 $CREATED，已在憑證生效之後"
+                    fi
+                  done <<< "$PODS"
+                  log info "完成"

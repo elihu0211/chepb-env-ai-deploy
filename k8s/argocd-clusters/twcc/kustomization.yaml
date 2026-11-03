@@ -12,6 +12,7 @@ kind: Kustomization
 # （由 cluster-root App-of-Apps 管轄）。本 overlay 僅管理業務應用。
 resources:
   - ../../argocd
+  - application-langfuse-prod-helm.yaml
   # 2026-08-04：TWCC 專屬密文，見 ../../argocd/kustomization.yaml 移除
   # gitlab-chepb-repo-sealedsecret.yaml 那行的說明。
   - gitlab-chepb-repo-sealedsecret.yaml
@@ -54,12 +55,19 @@ patches:
             namespace: chepb
             path: infra/k8s/infrastructure/overlays/prod
             server: https://kubernetes.default.svc
-  # langfuse-helm（staging 版）整個資源移除：帶 resources-finalizer，ArgoCD 會自動
-  # 連鎖刪除 langfuse namespace 底下所有資源，不需要另外手動 kubectl delete。
-  - patch: |-
-      apiVersion: argoproj.io/v1alpha1
-      kind: Application
-      metadata:
-        name: langfuse-helm
-        namespace: argocd
-      $patch: delete
+
+# 本站專屬 Langfuse Application 的注入值：ConfigMap 來自 ../../argocd 已套用的 component，
+# 這裡不能再宣告一次（同名 ConfigMap 會 build 失敗）。
+
+replacements:
+  - source:
+      kind: ConfigMap
+      name: git-source
+      fieldPath: data.git-repo-url
+    targets:
+      - select:
+          group: argoproj.io
+          kind: Application
+          name: langfuse-prod-helm
+        fieldPaths:
+          - spec.sources.0.repoURL

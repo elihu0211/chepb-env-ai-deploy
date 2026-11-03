@@ -7,8 +7,6 @@ kind: Kustomization
 # 本目錄專注於 chepb 業務租戶應用、專屬資料庫與租戶可觀測性。
 resources:
   - application-chepb-root.yaml
-  - application-langfuse-helm.yaml
-  - application-langfuse-prod-helm.yaml
   - appproject-chepb.yaml
   - appset-chepb-apps.yaml
   - appset-chepb-infrastructure.yaml
@@ -22,17 +20,6 @@ components:
 replacements:
   - source:
       kind: ConfigMap
-      name: cluster-domain
-      fieldPath: data.url-langfuse-staging
-    targets:
-      - select:
-          group: argoproj.io
-          kind: Application
-          name: langfuse-helm
-        fieldPaths:
-          - spec.sources.1.helm.valuesObject.langfuse.nextauth.url
-  - source:
-      kind: ConfigMap
       name: git-source
       fieldPath: data.git-repo-url
     targets:
@@ -42,18 +29,6 @@ replacements:
           name: chepb-root
         fieldPaths:
           - spec.source.repoURL
-      - select:
-          group: argoproj.io
-          kind: Application
-          name: langfuse-helm
-        fieldPaths:
-          - spec.sources.0.repoURL
-      - select:
-          group: argoproj.io
-          kind: Application
-          name: langfuse-prod-helm
-        fieldPaths:
-          - spec.sources.0.repoURL
       - select:
           group: argoproj.io
           kind: ApplicationSet

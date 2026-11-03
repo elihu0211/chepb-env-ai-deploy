@@ -14,6 +14,7 @@ kind: Kustomization
 # 把 env 換掉即可 onboard，不需要重新推導 JSON6902 index。
 resources:
   - ../../argocd
+  - application-langfuse-helm.yaml
   # 2026-08-04：staging-server 專屬密文，見 ../../argocd/kustomization.yaml 移除
   # gitlab-chepb-repo-sealedsecret.yaml 那行的說明。
   - gitlab-chepb-repo-sealedsecret.yaml
@@ -59,12 +60,29 @@ patches:
             namespace: chepb-staging
             path: infra/k8s/infrastructure/overlays/staging
             server: https://kubernetes.default.svc
-  # langfuse-prod-helm 整個資源移除：它帶 resources-finalizer，ArgoCD 會自動連鎖刪除
-  # langfuse-prod namespace 底下所有資源，不需要另外手動 kubectl delete。
-  - patch: |-
-      apiVersion: argoproj.io/v1alpha1
-      kind: Application
-      metadata:
-        name: langfuse-prod-helm
-        namespace: argocd
-      $patch: delete
+
+# 本站專屬 Langfuse Application 的注入值：ConfigMap 來自 ../../argocd 已套用的 component，
+# 這裡不能再宣告一次（同名 ConfigMap 會 build 失敗）。
+replacements:
+  - source:
+      kind: ConfigMap
+      name: cluster-domain
+      fieldPath: data.url-langfuse-staging
+    targets:
+      - select:
+          group: argoproj.io
+          kind: Application
+          name: langfuse-helm
+        fieldPaths:
+          - spec.sources.1.helm.valuesObject.langfuse.nextauth.url
+  - source:
+      kind: ConfigMap
+      name: git-source
+      fieldPath: data.git-repo-url
+    targets:
+      - select:
+          group: argoproj.io
+          kind: Application
+          name: langfuse-helm
+        fieldPaths:
+          - spec.sources.0.repoURL

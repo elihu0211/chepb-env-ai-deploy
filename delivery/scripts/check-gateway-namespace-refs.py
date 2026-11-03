@@ -38,8 +38,11 @@ def collect_gateway_namespaces(gateway_file: str) -> set[str]:
 def collect_argocd_namespaces(argocd_dir: str) -> set[str]:
     namespaces: set[str] = set()
 
-    # application-*.yaml: direct Application destination namespaces
-    for path in glob.glob(os.path.join(argocd_dir, "application-*.yaml")):
+    # application-*.yaml: direct Application destination namespaces（共用的 argocd/ 與各站台 overlay）
+    clusters_dir = os.path.join(os.path.dirname(argocd_dir), "argocd-clusters")
+    for path in glob.glob(os.path.join(argocd_dir, "application-*.yaml")) + glob.glob(
+        os.path.join(clusters_dir, "*", "application-*.yaml")
+    ):
         with open(path) as f:
             content = f.read()
         for m in re.finditer(r"^\s+namespace:\s+(\S+)", content, re.MULTILINE):

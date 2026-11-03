@@ -52,6 +52,7 @@ from typing import Any
 import yaml
 
 ARGOCD_DIR = "infra/k8s/argocd"
+CLUSTERS_DIR = "infra/k8s/argocd-clusters"
 APPPROJECT_FILE_PREFIX = "appproject-"
 
 
@@ -415,15 +416,16 @@ def main() -> int:
 
     errors: list[str] = []
     argocd_dir = root / ARGOCD_DIR
-    # 注意：刻意不掃 infra/k8s/argocd-clusters/*/application-*.yaml——那幾份
-    # （TWCC 的 cni-portmap-installer/internal-access-proxy）檔案裡寫死的 repoURL 是舊佔位網域
-    # gitlab.envdev.thu.edu.tw，實際值由該目錄 kustomization.yaml 的
-    # replacements（git-source ConfigMap）在 build 時注入，靜態掃描原始檔會
-    # 誤判成不在白名單內，跟這支腳本要抓的「忘記同步白名單」是不同問題，
-    # 沿用原本只掃 infra/k8s/argocd/ 的範圍。
+    # 站台專屬 Application（infra/k8s/argocd-clusters/<站>/application-*.yaml，如各站的 Langfuse）
+    # 與共用的 argocd/ 同等受檢：它們的 repoURL／namespace 一樣要先進 appproject 白名單。
+    # 這些檔案的 repoURL 必須直接寫真值，不可依賴 kustomize replacements 注入的佔位值，
+    # 否則靜態掃描會誤判。
 
     file_count = 0
-    for path in sorted(argocd_dir.glob("*.yaml")):
+    scanned = sorted(argocd_dir.glob("*.yaml")) + sorted(
+        (root / CLUSTERS_DIR).glob("*/application-*.yaml")
+    )
+    for path in scanned:
         if path.name.startswith(APPPROJECT_FILE_PREFIX):
             continue
         file_count += 1

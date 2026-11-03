@@ -21,21 +21,6 @@ spec:
             namespace: chepb-staging
             path: infra/k8s/apps/overlays/staging
             server: https://kubernetes.default.svc
-  # RollingSync: 僅在「同一 ArgoCD 叢集內同時有 staging+prod Application」時有意義
-  # （歷史 staging-server 共機）。TWCC 正式區已刪 staging elements → 無跨叢集 canary。
-  # 跨環境 promote 唯一 gate：GitLab update-infra-prod（manual），它移動 deploy/prod tag。見 handbook A05。
-  strategy:
-    type: RollingSync
-    rollingSync:
-      steps:
-        - matchExpressions:
-            - key: env
-              operator: In
-              values: [staging]
-        - matchExpressions:
-            - key: env
-              operator: In
-              values: [prod]
   syncPolicy:
     preserveResourcesOnDeletion: true
   template:

@@ -18,20 +18,6 @@ spec:
             namespace: chepb-staging
             path: infra/k8s/infrastructure/overlays/staging
             server: https://kubernetes.default.svc
-  # RollingSync: 同 chepb-apps — 僅同叢集多 env 時排序；TWCC 無跨叢集 canary。
-  # 跨環境 gate = update-infra-prod manual（A05）。
-  strategy:
-    type: RollingSync
-    rollingSync:
-      steps:
-        - matchExpressions:
-            - key: env
-              operator: In
-              values: [staging]
-        - matchExpressions:
-            - key: env
-              operator: In
-              values: [prod]
   syncPolicy:
     preserveResourcesOnDeletion: true
   template:

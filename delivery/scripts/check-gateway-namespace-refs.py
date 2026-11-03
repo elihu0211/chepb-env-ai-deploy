@@ -74,8 +74,6 @@ def collect_argocd_namespaces(argocd_dir: str) -> set[str]:
 # 因為路徑過期而安靜通過，比沒有這支守門更糟（會讓人以為已經驗過）。
 GATEWAY_GLOBS = (
     "infra/k8s/infrastructure/overlays/*/nginx-gateway-fabric/gateway.yaml",
-    # 若日後又收斂回共用 base，這條讓檢查不必再改一次
-    "infra/k8s/infrastructure/base/nginx-gateway-fabric/gateway.yaml",
 )
 
 

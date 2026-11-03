@@ -2,9 +2,14 @@
 """
 check-cronjob-lifecycle-safety.py
 
-Two structural invariants for every authored CronJob (base manifests, not
-overlay patch fragments -- gated on the presence of `successfulJobsHistoryLimit`,
-which only complete CronJob specs declare in this repo):
+Structural invariants for every authored CronJob (base manifests, not overlay
+patch fragments -- a "complete" spec is one with a `schedule` and a container that
+declares an `image`; the gate must not depend on the history limits themselves,
+or a CronJob that forgets them escapes every check, as housekeeping-frequent did):
+
+0. Must declare both `successfulJobsHistoryLimit` and `failedJobsHistoryLimit`.
+   Left to the API defaults (3/1) the history is unreviewed; the last failed Job
+   is what stays around for post-mortem (pod status beyond Loki), so say so.
 
 1. Must NOT set both `ttlSecondsAfterFinished` and `successfulJobsHistoryLimit`/
    `failedJobsHistoryLimit`. 2026-07-16 audit found `ttlSecondsAfterFinished` set
@@ -68,7 +73,26 @@ def is_complete_cronjob_spec(doc: dict) -> bool:
     """Gate out overlay patch fragments -- only base files declare this key."""
     if doc.get("kind") != "CronJob":
         return False
-    return (doc.get("spec") or {}).get("successfulJobsHistoryLimit") is not None
+    spec = doc.get("spec") or {}
+    if not spec.get("schedule"):
+        return False
+    pod_spec = (((spec.get("jobTemplate") or {}).get("spec") or {}).get("template") or {}).get("spec") or {}
+    return any(c.get("image") for c in pod_spec.get("containers") or [])
+
+
+def check_history_limits_declared(doc: dict) -> str | None:
+    spec = doc.get("spec") or {}
+    missing = [
+        key
+        for key in ("successfulJobsHistoryLimit", "failedJobsHistoryLimit")
+        if spec.get(key) is None
+    ]
+    if missing:
+        return (
+            f"missing {', '.join(missing)} -- declare both explicitly (GC is the history "
+            "limit, never ttlSecondsAfterFinished; see rule 1)."
+        )
+    return None
 
 
 def check_ttl_history_conflict(doc: dict) -> str | None:
@@ -184,6 +208,7 @@ def check_day_of_month_and_week_not_both_restricted(doc: dict) -> str | None:
 
 
 CHECKS = (
+    check_history_limits_declared,
     check_ttl_history_conflict,
     check_day_of_month_and_week_not_both_restricted,
     check_forbid_needs_deadline,
@@ -225,14 +250,27 @@ def _selftest() -> int:
         "kind": "CronJob",
         "metadata": {"name": "x"},
         "spec": {
+            "schedule": "0 * * * *",
             "concurrencyPolicy": "Forbid",
             "successfulJobsHistoryLimit": 3,
-            "jobTemplate": {"spec": {"activeDeadlineSeconds": 60}},
+            "failedJobsHistoryLimit": 1,
+            "jobTemplate": {
+                "spec": {
+                    "activeDeadlineSeconds": 60,
+                    "template": {"spec": {"containers": [{"name": "c", "image": "x"}]}},
+                }
+            },
         },
     }
     assert is_complete_cronjob_spec(base)
+    assert check_history_limits_declared(base) is None
+    no_limits = {**base, "spec": {k: v for k, v in base["spec"].items() if not k.endswith("HistoryLimit")}}
+    assert is_complete_cronjob_spec(no_limits), "gate must not depend on the history limits"
+    assert check_history_limits_declared(no_limits) is not None, "missing history limits must be flagged"
+    only_success = {**base, "spec": {k: v for k, v in base["spec"].items() if k != "failedJobsHistoryLimit"}}
+    assert check_history_limits_declared(only_success) is not None, "failedJobsHistoryLimit is required too"
     assert not is_complete_cronjob_spec({"kind": "CronJob", "spec": {}}), (
-        "patch fragment without successfulJobsHistoryLimit must be gated out"
+        "patch fragment without schedule/image must be gated out"
     )
     assert check_ttl_history_conflict(base) is None
     assert check_forbid_needs_deadline(base) is None

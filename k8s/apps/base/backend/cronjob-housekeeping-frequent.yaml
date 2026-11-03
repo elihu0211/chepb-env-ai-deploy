@@ -9,12 +9,15 @@ spec:
   timeZone: "Etc/UTC"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
+  # 每 10 分鐘一次，預設的 history limit（3/1）會留好幾天內最後幾次；GC 只靠 history limit，不併用
+  # ttlSecondsAfterFinished——TTL 比排程間隔短時會把保留的歷史提前刪光
+  # （check-cronjob-lifecycle-safety.py 規則 1，MR !3877）。成功只留最近一次，失敗留最近一次供查 pod 狀態。
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
       backoffLimit: 1
       activeDeadlineSeconds: 300
-      # 每 10 分鐘一次，歷史上限留預設會讓已完成的 Job 與 Pod 堆好幾天；改由 TTL 控制保留時間。
-      ttlSecondsAfterFinished: 3600
       template:
         metadata:
           labels:

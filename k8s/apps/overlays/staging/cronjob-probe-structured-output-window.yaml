@@ -27,8 +27,11 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      # 比 --duration(840) 多 60 秒，讓最後一發打得完；同時嚴格小於 15 分鐘排程間隔。
-      activeDeadlineSeconds: 900
+      # CLI 預設 --duration=720，最壞收尾 = 720 + 單發逾時 90（最後一發在 deadline 前一刻才開打、
+      # 又吃滿逾時）+ 啟動／收尾約 30 秒 = 840，deadline 留 30 秒餘裕；同時嚴格小於 15 分鐘排程間隔。
+      # 舊值 duration=840／deadline=900 的最壞收尾是 840+90+啟動 > 900，2026-11-03 staging
+      # 已因此出現 DeadlineExceeded（成功輪次實測約 860 秒，幾乎貼著 900）。
+      activeDeadlineSeconds: 870
       podFailurePolicy:
         rules:
         # 被搶佔／節點壓力驅逐不算這支 Job 失敗：批次 class 是節點上最低的（見

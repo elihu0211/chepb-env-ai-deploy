@@ -51,5 +51,5 @@ spec:
     resourceQuota:
       requestsMemory: 27Gi
       requestsCpu: "8"
-      batchRequestsMemory: 5Gi
+      batchRequestsMemory: 4Gi
       batchRequestsCpu: "4"

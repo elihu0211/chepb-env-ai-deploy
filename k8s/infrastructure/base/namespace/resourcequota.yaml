@@ -35,8 +35,8 @@ metadata:
   namespace: chepb
 spec:
   hard:
-    requests.memory: "4Gi"
-    requests.cpu: "2"
+    requests.memory: "3Gi"
+    requests.cpu: "1"
   scopeSelector:
     matchExpressions:
       - scopeName: PriorityClass

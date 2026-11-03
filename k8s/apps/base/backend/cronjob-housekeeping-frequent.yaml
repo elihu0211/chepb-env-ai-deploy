@@ -5,7 +5,8 @@ metadata:
 spec:
   # 每 10 分鐘回收過期的短命狀態（公民端對話 checkpoint、限流計數、評測名額租約），見
   # chepb.cli.cleanup_ephemeral_state。讀取端本來就不採用過期的資料，這裡只回收空間。
-  schedule: "*/10 * * * *"
+  # 十分鐘一輪的 job 各自錯開分鐘（0/2/4/5/6/8），避免整點同秒啟動搶 DB 連線與 CI 共用配額。
+  schedule: "0-59/10 * * * *"
   timeZone: "Etc/UTC"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300

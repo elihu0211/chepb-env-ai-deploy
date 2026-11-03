@@ -10,7 +10,8 @@ spec:
   # 自適應將決策寫入 Valkey（chepb:kb:burst_mode:status），並套用到 chepb-parse-worker 的副本數與回填槽位。
   # 槽位與副本數相同。節點 CPU 加總（KB_PARSE_NODE_ALLOCATABLE_CPU 等，由 overlay 注入）放不下時維持 1。
   # 前台互動搶佔時自動降回 1，保障同仁操作；夜間與假日在加總以內清空積壓。
-  schedule: "*/10 * * * *"
+  # 十分鐘一輪的 job 各自錯開分鐘（0/2/4/5/6/8），避免整點同秒啟動搶 DB 連線與 CI 共用配額。
+  schedule: "6-59/10 * * * *"
   timeZone: "Asia/Taipei"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2

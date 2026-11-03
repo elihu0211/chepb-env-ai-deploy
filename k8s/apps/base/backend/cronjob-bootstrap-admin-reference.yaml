@@ -11,7 +11,8 @@ spec:
   # 判斷，頻率不是用來追新版的手段。
   # 同一套「便宜的空狀態檢查、頻繁排程」見 prod-data-init；本檔的 pod 規格與
   # cronjob-sync-admin-reference.yaml 逐字一致（除了排程、名稱標籤與 --only-missing），改一邊要改兩邊。
-  schedule: "*/10 * * * *"
+  # 十分鐘一輪的 job 各自錯開分鐘（0/2/4/5/6/8），避免整點同秒啟動搶 DB 連線與 CI 共用配額。
+  schedule: "2-59/10 * * * *"
   timeZone: "Etc/UTC"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1

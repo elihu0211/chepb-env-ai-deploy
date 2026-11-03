@@ -16,7 +16,8 @@ metadata:
   name: staging-data-init
   namespace: chepb-staging
 spec:
-  schedule: "*/10 * * * *"
+  # 十分鐘一輪的 job 各自錯開分鐘（0/2/4/5/6/8），避免整點同秒啟動搶 DB 連線與 CI 共用配額。
+  schedule: "8-59/10 * * * *"
   timeZone: "Etc/UTC"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2

@@ -46,6 +46,9 @@ resources:
   # 2026-07-20 那次事故是 backend
   # 記憶體問題，frontend 沒有對應症狀，範圍刻意不涵蓋 frontend 的 HA）。
   - hpa/
+  # VPA（全部 updateMode: Off，只出建議不改 pod；理由與讀法見 vpa/vpa.yaml 檔頭）。prod 專屬：
+  # staging 叢集不一定有 VPA CRD，放進 base 會讓 staging sync 整批失敗。
+  - vpa/
 components:
   - ../../components/plain-deployment-backend
   - ../../components/plain-deployment-frontend

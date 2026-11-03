@@ -138,7 +138,9 @@ spec:
             memory: 1Gi
           requests:
             cpu: 200m
-            memory: 512Mi
+            # 512Mi → 896Mi（2026-11-03）：prod 7 天 working set max 682Mi／p95 677Mi，
+            # vpa target 826Mi、upperBound 923Mi；limit 1Gi 不動。
+            memory: 896Mi
         volumeMounts:
         - mountPath: /opt/keycloak/data
           name: kc-data

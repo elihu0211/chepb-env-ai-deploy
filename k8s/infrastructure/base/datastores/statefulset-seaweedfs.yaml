@@ -107,7 +107,10 @@ spec:
             ephemeral-storage: 4Gi
           requests:
             cpu: 100m
-            memory: 1Gi
+            # 1Gi → 2304Mi（2026-11-03）：prod 7 天 working set max 2266Mi（大檔批次 PUT 期間），
+            # 平時 p95 約 940Mi；vpa target 2554Mi 偏高（含峰值外推），取 max 加一點餘裕。
+            # limit 4Gi 不動。staging 用自己的 overlay statefulset，不受影響。
+            memory: 2304Mi
             ephemeral-storage: 1Gi
         volumeMounts:
         - mountPath: /data

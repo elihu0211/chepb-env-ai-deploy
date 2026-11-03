@@ -355,7 +355,11 @@ spec:
               memory: 3Gi
             requests:
               cpu: 100m
-              memory: 512Mi
+              # 512Mi → 1280Mi（2026-11-03）：上面「512Mi 略高於實測」是 granian 單 worker 時的數字。
+              # 2 worker 後 prod 7 天實測 p95 最高 1247Mi、max 1386Mi（vpa target 1181Mi，
+              # lowerBound 1038Mi），request 遠低於基線 → 節點記憶體壓力時是最先被驅逐的一批。
+              # 1280Mi 蓋住 p95，離 limit 3Gi 仍有餘裕。只動 memory request，CPU／limits 不動。
+              memory: 1280Mi
           volumeMounts:
             - mountPath: /tmp
               name: tmp

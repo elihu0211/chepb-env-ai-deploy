@@ -6,13 +6,4 @@ resources:
   - ../../base/rbac
   - ../../base/network
   - infra/
-patches:
-  # requests.memory 配額取 check-prod-quota-headroom 的推導值（steady＋surge）28Gi。
-  - target:
-      kind: ResourceQuota
-      name: chepb-quota
-    patch: |
-      - op: replace
-        path: /spec/hard/requests.memory
-        value: 28Gi
 

@@ -15,6 +15,8 @@
 #
 # 通知政策（argocd/application-kube-prometheus-stack.yaml 的 Alertmanager 路由）：critical 寄信、
 # warning／info 只留日誌。所以「確定是上游不通」的兩條是 critical，「可能只是上游變慢」的累積型是 warning。
+# staging overlay 把那兩條 critical 降成 warning（apps/overlays/staging/kustomization.yaml 的 patches）：
+# staging 只是 prod 的預警，真正要叫人的是 prod。
 #
 # 上游位址是 LiteLLM 在資料庫裡設定的（系統設定頁可改），探針目標寫死在
 # apps/base/llm-upstream-probe/servicemonitor.yaml：換供應商時要一併改，否則探針會探錯對象。
@@ -30,17 +32,22 @@ spec:
       rules:
         - alert: LLMUpstreamUnreachable
           # probe_success：blackbox-exporter 的 llm_upstream_https 模組（2xx／401／403 算通，逾時 10 秒）。
-          # for: 3m＝每分鐘一次的探測連續約 3 次失敗；單次抖動不響。
-          expr: probe_success{job="llm-upstream-probe"} == 0
-          for: 3m
+          # 看「10 分鐘內成功率 < 50%」而不是「連續失敗幾次」：2026-11-03 上午 staging 的上游時好時壞
+          # （失敗 5～35 分鐘、恢復幾分鐘又失敗），連續失敗型規則在每次短暫恢復就解除、下一輪又觸發，
+          # 一個上午寄出多組 firing／resolved。滑動比例在短暫恢復時仍維持觸發，只有持續恢復才會解除。
+          # 代價：完整中斷時約 6 分鐘才響（原 3 分鐘），解除也晚約 5 分鐘；對「兩小時等級」的事故（10/22）可接受。
+          expr: avg_over_time(probe_success{job="llm-upstream-probe"}[10m]) < 0.5
+          for: 1m
           labels:
             severity: critical
           annotations:
             summary: "上游 LLM 無法連線（{{ $labels.namespace }}）"
             description: >-
-              從 {{ $labels.namespace }} 叢集內對 {{ $labels.instance }} 的主動探測已連續失敗 3 分鐘以上
-              （TCP／TLS／HTTP 任一層不通或回 5xx）。這與使用者流量無關：此時所有走 LLM 的諮詢都會降級。
-              處置：從 prod 節點測 140.128.97.212:443（curl -v --connect-timeout 10 https://api.ithu.tw/v1/models，
+              從 {{ $labels.namespace }} 叢集內對 {{ $labels.instance }} 的主動探測，過去 10 分鐘成功率低於 50%
+              （TCP／TLS／HTTP 任一層不通或回 5xx；時好時壞也算）。這與使用者流量無關：此時走 LLM 的諮詢會降級。
+              先排除叢集自己：CoreDNS 是否剛重建（k3s 重啟會造成 DNS 空窗，探針日誌會是
+              「lookup api.ithu.tw ... connection refused」，與上游無關）。
+              再處置：從 prod 節點測 140.128.97.212:443（curl -v --connect-timeout 10 https://api.ithu.tw/v1/models，
               正常回 401）；對照 staging 與外部探測點（不同出口 IP 都不通＝上游掛了，只有某一區不通＝
               出口 IP 被擋，2026-10-22 即此型）；聯絡東海網管確認防火牆／黑名單。
               探針 pod 與 litellm-proxy 同節點同出口，結果可直接代表 LiteLLM 的處境。

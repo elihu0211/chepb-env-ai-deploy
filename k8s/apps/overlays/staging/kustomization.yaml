@@ -99,6 +99,28 @@ patches:
       - op: replace
         path: /spec/maxReplicaCount
         value: 4
+  # staging 的上游 LLM 兩條 critical 降成 warning（按通知政策只留日誌、不寄信）：
+  # staging 的上游狀況只是 prod 的預警，而且兩區共用同一個東海端點；2026-11-03 上午 staging 上游時好時壞，
+  # 一天寄出多組 critical，真正要叫人的是 prod（prod 維持 critical）。
+  # 先用 test 斷言該 index 確實是這兩條：base 調換規則順序時 kustomize build 會失敗，而不是悄悄降錯規則。
+  - target:
+      group: monitoring.coreos.com
+      version: v1
+      kind: PrometheusRule
+      name: llm-upstream-alerts
+    patch: |-
+      - op: test
+        path: /spec/groups/0/rules/0/alert
+        value: LLMUpstreamUnreachable
+      - op: replace
+        path: /spec/groups/0/rules/0/labels/severity
+        value: warning
+      - op: test
+        path: /spec/groups/0/rules/2/alert
+        value: LLMUpstreamBreakerOpen
+      - op: replace
+        path: /spec/groups/0/rules/2/labels/severity
+        value: warning
   # Backend: override env vars to point to staging datastores
   - path: patches/backend-deployment.yaml
     target:

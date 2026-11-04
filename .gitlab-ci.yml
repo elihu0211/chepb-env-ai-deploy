@@ -8,10 +8,6 @@ workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
-    # 晉升映像 MR 重做（main 前進後 force push）時的分支 pipeline：job token 的 push 不觸發 pipeline，promote-prod
-    # 以 CI_JOB_TOKEN 呼叫 trigger API 觸發，它是該 SHA 最新的 pipeline，也就是 MR 的 head pipeline。第一輪不需要：
-    # 開 MR 時 GitLab 會建 MR pipeline。
-    - if: $CI_PIPELINE_SOURCE == "pipeline" && $CI_COMMIT_BRANCH =~ /^promote-prod\//
   auto_cancel:
     on_new_commit: interruptible
 
@@ -161,7 +157,8 @@ reseal-prod-secret:
 # 何時晉升由人決定（D6）：在 main pipeline 按 promote-prod，之後全自動——staging 的 images: 解析成 digest 寫進 prod
 # → 契約實檢 → container scan → 映像 MR 自動合併 → 在合併 commit 建 prod/vX.Y.Z。任何一關失敗就停，prod 不變。
 # 全部在同一個手動 job 裡做：CI_JOB_TOKEN 的身分是按下 Run 的人（接在手動 job 之後的自動 job 用的是 pipeline 建立者），
-# 建 protected tag prod/* 與部署到 protected environment production 都要 Maintainer。步驟見 docs/promote-prod.md。
+# 建 protected tag prod/* 要 Maintainer；能執行 main pipeline 上手動 job 的人，是有權限合併 main 的人（protected branch
+# main：只有 Maintainers 能 merge）。全部只用 GitLab Free 功能。步驟見 docs/promote-prod.md。
 .promote-prod:
   stage: promote
   tags: [windows-docker]

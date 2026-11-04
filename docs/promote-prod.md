@@ -7,7 +7,7 @@ applies-to: prod
 
 prod 的 Argo CD 物件（`chepb-root`）與工作負載（`chepb-apps-prod`、`chepb-infrastructure-prod`、`langfuse-prod-helm` 的本庫來源）都追最高版本的 git tag `prod/vX.Y.Z`（`targetRevision: v*`、`tagPrefix: prod/`，Argo CD 的 semver tag tracking）。`main` 上的任何改動都不會進 prod，要等下一次晉升；建 tag 即上線，沒有其他要改的地方。理由見 [decisions.md](decisions.md) D5、D6。
 
-何時晉升由人決定（專案驗收、版本發佈時）；按下之後全自動，不需要人工核准或其他點擊。只有 Maintainer 能執行（protected environment `production`、protected tag `prod/*`）。
+何時晉升由人決定（專案驗收、版本發佈時）；按下之後全自動，不需要人工核准或其他點擊。只有 Maintainer 能執行：能合併 `main` 的人（protected branch `main`）才能按 main pipeline 上的手動 job，protected tag `prod/*` 只有 Maintainer 能建立。權限機制全部是 GitLab Free 功能。
 
 ## 名稱對應
 
@@ -35,8 +35,8 @@ tag 一經建立不移動、不刪除、不重用。規則的實作在 [`ci/rele
    1. staging 的每個 tag 解析成此刻的 digest，寫成 `newTag: <tag>@<digest>`（staging 已帶 digest 的 kc 沿用）。映像與 prod 渲染所讀的目錄都和目前上線的 tag 相同時，到此結束、不晉升。
    2. 契約實檢（`check-app-deploy-contract.py`，清單 lint）。
    3. 有新映像時，對同一組 digest 跑程式碼庫 `container-scan` 同一套 trivy 與門檻，掃五張自建映像（kc 不在閘門內，與程式碼庫相同）；豁免檔取程式碼庫 `main`。
-   4. 有新映像時開映像 MR（分支 `promote-prod/<pipeline iid>`，squash auto-merge）；開 MR 時 GitLab 自動建 MR pipeline（`validate`、`kubeconform`、`kube-linter`、`promtool-rules`），綠燈後 GitLab 合併。`main` 先前進就在新 `main` 上重做、force push，並以 trigger API 補一條分支 pipeline（job token 的 push 不觸發 pipeline）。40 分鐘內沒合併就失敗。
-   5. 在合併 commit（只發清單變更時是步驟 1 那條 pipeline 的 commit）建 annotated tag `prod/vX.Y.Z`，訊息列出上一版、映像、來源與 pipeline。
+   4. 有新映像時開映像 MR（分支 `promote-prod/<pipeline iid>`，squash auto-merge）；開 MR 時 GitLab 自動建 MR pipeline（`validate`、`kubeconform`、`kube-linter`、`promtool-rules`），綠燈後 GitLab 以 merge commit 合併；專案的合併方式是 merge commit，Image Updater 推 `main` 不會中斷 auto-merge。40 分鐘內沒合併就失敗。
+   5. 在 merge commit（只發清單變更時是步驟 1 那條 pipeline 的 commit）建 annotated tag `prod/vX.Y.Z`，訊息列出上一版、映像、來源與 pipeline。
    6. 為這個 tag 建 GitLab Release（Deploy → Releases）：description 列出上一版、來源 staging commit、每張映像的 tag@digest；asset link 連到 environment `production` 與這次的 job。Releases API 沒有 environment 欄位，以連結關聯。
 3. 驗證：Deploy → Releases 有 `prod/vX.Y.Z`；Operate → Environments → `production` 有這次的部署紀錄；叢集上：
 

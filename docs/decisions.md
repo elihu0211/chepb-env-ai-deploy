@@ -49,7 +49,8 @@ applies-to: staging, prod
 ## D6 prod 採 continuous delivery：人決定何時晉升，晉升本身全自動
 
 - 狀態：已採用（2026-11-04）
-- 決定：prod 不自動晉升。`promote-prod` 是 `when: manual` 的 job，宣告 `environment: production`（protected environment，只有 Maintainer 能部署），由人在專案驗收、版本發佈時按下；之後 digest 解析、契約實檢、container scan、映像 MR、`prod/v*` tag 全部自動（D1）。GitLab Environments 保留每次晉升與回退（`rollback-prod`）的部署紀錄，每個 `prod/vX.Y.Z` 另有 GitLab Release（description 列出映像的 tag@digest 與來源 staging commit）作為原生的晉升紀錄與 changelog。
+- 決定：prod 不自動晉升。`promote-prod` 是 `when: manual` 的 job，宣告 `environment: production`（部署紀錄；GitLab 的 protected environment 是 Premium 功能，不用），由人在專案驗收、版本發佈時按下；之後 digest 解析、契約實檢、container scan、映像 MR、`prod/v*` tag 全部自動（D1）。GitLab Environments 保留每次晉升與回退（`rollback-prod`）的部署紀錄，每個 `prod/vX.Y.Z` 另有 GitLab Release（description 列出映像的 tag@digest 與來源 staging commit）作為原生的晉升紀錄與 changelog。
+- 權限只用 Free 功能：protected branch `main`（只有 Maintainers 能 merge）決定誰能執行 main pipeline 上的手動 job，protected tag `prod/*`（只有 Maintainers 能建立）決定誰能發 tag。專案的合併方式是 merge commit：Image Updater 頻繁推 `main` 時，fast-forward 會讓 auto-merge 一直被「目標分支已更新」打斷；merge commit 不需要 rebase，晉升只改 prod overlay、Image Updater 只改 staging overlay，不衝突。
 - 名稱：環境之間的晉升叫 promote（job、stage）；release 只指版本 tag 與 GitLab Release。目錄與 tag 用 `prod`，GitLab environment 用官方 tier 名稱 `production`（[promote-prod.md](promote-prod.md)）。
 - 對照：staging 是 continuous deployment（Image Updater 偵測到新映像就上線）；prod 是 continuous delivery（隨時可發，發不發由人決定）。
 - 被否決：prod 也用 Image Updater 自動上線（繞過晉升時機的決定，也繞過只在晉升時跑的 container scan）。

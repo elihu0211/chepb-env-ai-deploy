@@ -11,7 +11,7 @@
 #         與 litellm-proxy 相同的出口 IP 對上游做 TCP→TLS→HTTP 往返。
 #   症狀：LLMUpstreamBreakerOpen——backend 的 process 斷路器開了（platform/llm_upstream_breaker.py）。
 #         LiteLLMUpstreamTimeoutBurst——LiteLLM 側 408 逾時累積（warning）。
-#   另有 Loki ruler 的 LLMDegradedByTimeout（cluster-deploy 的 manifests/base/loki-ruler-rules/），看 backend 的降級事件。
+#   另有 Loki ruler 的 LLMDegradedByTimeout（apps/base/loki-rules/），看 backend 的降級事件。
 #
 # 通知政策（argocd/application-kube-prometheus-stack.yaml 的 Alertmanager 路由）：critical 寄信、
 # warning／info 只留日誌。所以「確定是上游不通」的兩條是 critical，「可能只是上游變慢」的累積型是 warning。

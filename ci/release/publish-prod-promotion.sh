@@ -5,15 +5,15 @@ set -euo pipefail
 # 規則）。Argo CD 追最高版本的 prod/v* tag（docs/decisions.md D5），建 tag 即上線，不需要再改任何清單。
 # 有新映像時先合併映像 MR、tag 建在它的合併 commit；只發清單變更時 tag 建在本 pipeline 的 commit（已過 validate）。
 #
-# 映像 MR 這樣合併：
+# 映像 MR 這樣合併（只用 GitLab Free 功能）：
 # - push option 開 MR 並設 squash auto-merge：CI_JOB_TOKEN 能 push（專案設定 Allow Git push requests to the
 #   repository），不能呼叫 MR API。
-# - 專案要求 pipeline 成功才能合併。push option 開 MR 時 GitLab 會建 MR pipeline（merge_request_event），它就是
-#   MR 的 head pipeline（2026-11-04 dry-run 實測）。
-# - 專案是 fast-forward 合併，Image Updater 常推 main：main 前進而 MR 還沒合併時，在新 main 上重做、force push。
-#   job token 的 push 不觸發 pipeline，所以重做的輪次以 CI_JOB_TOKEN 呼叫 trigger API 觸發分支 pipeline
-#   （.gitlab-ci.yml 的 workflow 放行 promote-prod/* 的 trigger pipeline）；MR 的 head pipeline 是該 SHA 最新的 pipeline。
-#   合併的判準是 main 上的 prod overlay 與本分支相同（squash 會產生新 commit，不能比 SHA）。
+# - 開 MR 時 GitLab 會建 MR pipeline（merge_request_event），它就是 MR 的 head pipeline，專案要求它成功才能合併
+#   （2026-11-04 dry-run 實測）。
+# - 專案的合併方式是 merge commit：Image Updater 推 main 讓目標分支前進時不需要 rebase，auto-merge 不會被中斷
+#   （晉升只改 prod overlay，Image Updater 只改 staging overlay，不會衝突）。
+# - 合併的判準是 main 的 first-parent 歷史上出現 prod overlay 與本分支相同的 commit，那就是 merge commit；
+#   squash 會產生新 commit，不能比 SHA。
 # CI_JOB_TOKEN 的身分是按下 promote-prod 的人：建 protected tag prod/* 需要 Maintainer。
 #
 # dry-run（PROMOTE_DRY_RUN=true）：開 MR 之前先試推一個 dry-run/<iid> tag 再刪掉（確認能建 tag；放在 MR pipeline
@@ -33,10 +33,9 @@ IID="${CI_PIPELINE_IID:?}"
 BRANCH="promote-prod/${IID}"
 WAIT_SECONDS="${PROMOTE_WAIT_SECONDS:-2400}"
 POLL_SECONDS="${PROMOTE_POLL_SECONDS:-30}"
-API="${CI_API_V4_URL:?}/projects/${CI_PROJECT_ID:?}"
 DRY_RUN="${PROMOTE_DRY_RUN:-false}"
 TOOL="$(mktemp -d)"
-# 每輪都 checkout 新 main，工作樹裡的腳本會跟著換；先複製出來。
+# 之後會 checkout main，工作樹裡的腳本會跟著換；先複製出來。
 cp "$(dirname "${BASH_SOURCE[0]}")"/{promote-images.py,prod_tags.py,gitlab-release.sh} ci/scripts/_registry.py "$TOOL/"
 cp "$OUT/images.yaml" "$TOOL/images.yaml"
 TAGS="$(awk '/newTag:/{t=$2; sub(/@.*/, "", t); printf "%s%s", sep, t; sep=" / "}' "$TOOL/images.yaml")"
@@ -53,22 +52,17 @@ if [ "$PROMOTE_IMAGES_CHANGED" = "true" ]; then
   draft=""
   [ "$DRY_RUN" = true ] && draft="-o merge_request.draft"
   title="ci: promote to prod (${TAGS})"
-  deadline=$((SECONDS + WAIT_SECONDS))
-  attempt=0
-  merged=""
-  while [ -z "$merged" ]; do
-    attempt=$((attempt + 1))
-    git fetch -q origin main
-    base="$(git rev-parse origin/main)"
-    git checkout -q -f -B "$BRANCH" origin/main
-    rc=0
-    PYTHONPATH="$TOOL" python3 "$TOOL/promote-images.py" "$TOOL/images.yaml" "$PROD" || rc=$?
-    case "$rc" in
-      0) ;;
-      3) if [ "$attempt" -eq 1 ]; then echo "main 的 prod overlay 已是這組映像，以本 pipeline 的 commit 晉升。"; break; fi
-         merged="$(git rev-parse origin/main)"; break ;;
-      *) exit "$rc" ;;
-    esac
+  git fetch -q origin main
+  base="$(git rev-parse origin/main)"
+  git checkout -q -f -B "$BRANCH" origin/main
+  rc=0
+  PYTHONPATH="$TOOL" python3 "$TOOL/promote-images.py" "$TOOL/images.yaml" "$PROD" || rc=$?
+  case "$rc" in
+    0) ;;
+    3) echo "main 的 prod overlay 已是這組映像，以本 pipeline 的 commit 晉升。" ;;
+    *) exit "$rc" ;;
+  esac
+  if [ "$rc" -eq 0 ]; then
     git add "$PROD"
     git commit -q -F - <<MSG
 ${title}
@@ -78,49 +72,30 @@ Scan-Exemptions-Commit: ${PROMOTE_EXEMPTIONS_SHA:?}
 MSG
     # $draft 不加引號：空字串時不帶參數，有值時是 `-o merge_request.draft` 兩個字。
     # shellcheck disable=SC2086
-    git push -q --force origin "HEAD:refs/heads/${BRANCH}" \
+    git push -q origin "HEAD:refs/heads/${BRANCH}" \
       -o merge_request.create -o merge_request.target=main \
       -o merge_request.auto_merge -o merge_request.squash -o merge_request.remove_source_branch \
       -o merge_request.title="${title}" \
-      -o merge_request.description="由 promote-prod 自動開立並合併（pipeline ${CI_PIPELINE_URL}）。CI 守門全綠即 squash auto-merge，合併後建 prod tag。" \
+      -o merge_request.description="由 promote-prod 自動開立並合併（pipeline ${CI_PIPELINE_URL}）。CI 守門全綠即 squash auto-merge，合併後在 merge commit 建 prod tag。" \
       $draft
-    echo "${BRANCH} 第 ${attempt} 輪：$(git rev-parse --short HEAD)（base $(git rev-parse --short "$base")）"
-    pipeline_id=""
-    if [ "$attempt" -gt 1 ]; then
-      pipeline="$(curl -fsS -X POST --form "token=${CI_JOB_TOKEN:?}" --form "ref=${BRANCH}" "${API}/trigger/pipeline")"
-      pipeline_id="$(printf '%s' "$pipeline" | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')"
-      echo "重做的輪次觸發 pipeline：$(printf '%s' "$pipeline" | python3 -c 'import json,sys;print(json.load(sys.stdin)["web_url"])')"
-    else
-      echo "MR pipeline 由開 MR 自動建立：${CI_PROJECT_URL:?}/-/merge_requests?source_branch=${BRANCH}"
-    fi
+    echo "${BRANCH}：$(git rev-parse --short HEAD)（base $(git rev-parse --short "$base")）；MR pipeline 由開 MR 自動建立：${CI_PROJECT_URL:?}/-/merge_requests?source_branch=${BRANCH}"
     if [ -n "$draft" ]; then
       echo "dry-run：映像 MR 是 draft，不會合併。"
-      break
-    fi
-    while :; do
-      [ "$SECONDS" -lt "$deadline" ] || { echo "ERROR: ${WAIT_SECONDS}s 內未合併；MR 與分支 ${BRANCH} 保留供查。" >&2; exit 1; }
-      sleep "$POLL_SECONDS"
-      # 讀不到 pipeline 狀態（job token 不一定能讀 pipelines API）就只等合併或逾時。
-      status=""
-      [ -n "$pipeline_id" ] && status="$(curl -fsS -H "JOB-TOKEN: ${CI_JOB_TOKEN}" "${API}/pipelines/${pipeline_id}" 2>/dev/null \
-        | python3 -c 'import json,sys;print(json.load(sys.stdin)["status"])' 2>/dev/null || true)"
-      case "$status" in
-        failed|canceled) echo "ERROR: pipeline ${pipeline_id} ${status}，不合併。" >&2; exit 1 ;;
-      esac
-      [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$base" ] && continue
-      git fetch -q origin main
-      if git show "origin/main:${PROD}" | cmp -s - "$PROD"; then
-        for c in $(git rev-list --reverse "${base}..origin/main"); do
+    else
+      deadline=$((SECONDS + WAIT_SECONDS))
+      merged=""
+      while [ -z "$merged" ]; do
+        [ "$SECONDS" -lt "$deadline" ] || { echo "ERROR: ${WAIT_SECONDS}s 內未合併；MR 與分支 ${BRANCH} 保留供查。" >&2; exit 1; }
+        sleep "$POLL_SECONDS"
+        git fetch -q origin main
+        for c in $(git rev-list --first-parent --reverse "${base}..origin/main"); do
           if git show "${c}:${PROD}" | cmp -s - "$PROD"; then merged="$c"; break; fi
         done
-        echo "${BRANCH} 已合併：$(git rev-parse --short "$merged")"
-        break
-      fi
-      echo "main 已前進（$(git rev-parse --short origin/main)），在新 main 上重做。"
-      break
-    done
-  done
-  [ -n "$merged" ] && release_commit="$merged"
+      done
+      echo "${BRANCH} 已合併：merge commit $(git rev-parse --short "$merged")"
+      release_commit="$merged"
+    fi
+  fi
 fi
 
 TAG="$(git ls-remote --tags origin 'refs/tags/prod/v*' | python3 "$TOOL/prod_tags.py" next)"

@@ -545,10 +545,10 @@ replacements:
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-9393bda43d686e9a
+    newTag: bk-1ac19455cf4cac29
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-59cfeff8de2c92a4
+    newTag: fe-e092a8b286b085fe
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
     newTag: emb-77dcb5ceb8267d51

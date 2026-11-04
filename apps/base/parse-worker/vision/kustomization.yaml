@@ -3,9 +3,7 @@ kind: Kustomization
 # 知識庫解析 worker：補圖通道（kb_vision_supplement，等視覺模型上游、不跑 Docling）。解析通道見 ../general、../oversize。
 resources:
   - ../common
-  # ScaledObject 還不納入：通道鍵在舊映像下被忽略，舊映像的行程一律全開，所以映像換新之前這個通道的
-  # Deployment 固定 0 副本（patch-lane.yaml）。一般通道換上認得 KB_PARSE_WORKER_LANE 的映像並經 staging
-  # 確認後，下一個 MR 加入 scaledobject.yaml 並拿掉 replicas: 0（docs/decisions.md D11）。
+  - scaledobject.yaml
 patches:
   # 先改名（strategic merge 不能改名），後面的 patch 才以新名稱比對。
   - target:

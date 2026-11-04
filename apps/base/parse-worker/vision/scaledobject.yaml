@@ -1,0 +1,27 @@
+# 補圖 worker：有補圖工作在排或在跑才有副本，沒有就縮到 0。上限 1：全艦隊並行上限由資料庫層強制
+# （KB_VISION_JOB_CONCURRENCY），一個副本已吃滿，多開沒有用。
+#
+# 訊號 cnpg_kb_parse_queue_ready{entrypoint="kb_vision_supplement"}：queued 與 picked 都算，處理中的不會被縮掉；
+# execute_after 未到的重試冷卻不算（monitoring-kb-queue.yaml），冷卻期間副本可以是 0，到時間再起。
+# 不接線上閘門：不跑 Docling，CPU 幾乎全在等上游（limits.cpu 500m，已算進 cpu-bound 加總的上界）。
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parse-worker-vision
+spec:
+  scaleTargetRef:
+    name: chepb-parse-worker-vision
+  minReplicaCount: 0
+  maxReplicaCount: 1
+  pollingInterval: 30
+  fallback:
+    failureThreshold: 3
+    replicas: 1
+  triggers:
+    - type: prometheus
+      name: backlog
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        query: >-
+          sum(cnpg_kb_parse_queue_ready{entrypoint="kb_vision_supplement"}) or vector(0)
+        threshold: "1"

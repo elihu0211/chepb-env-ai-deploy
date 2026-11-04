@@ -10,7 +10,6 @@ metadata:
   labels:
     app: chepb-parse-worker-oversize
 spec:
-  replicas: 0
   selector:
     matchLabels:
       app: chepb-parse-worker-oversize

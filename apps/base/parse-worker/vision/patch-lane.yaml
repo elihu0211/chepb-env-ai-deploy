@@ -9,7 +9,6 @@ metadata:
   labels:
     app: chepb-parse-worker-vision
 spec:
-  replicas: 0
   selector:
     matchLabels:
       app: chepb-parse-worker-vision

@@ -15,3 +15,15 @@ resources:
   - service-run-golden-eval.yaml
   - servicemonitor-run-golden-eval.yaml
   - golden-eval-overrides.yaml
+
+# 面板「Golden Eval 趨勢」：評測 Job 結束後設的 chepb_golden_eval_* gauge（只有 --persist 的正式一輪）。
+# label grafana_dashboard=1 由 Grafana sidecar 以 NAMESPACE=ALL 自動發現。
+# Grafana 目前在兩區都停用，ConfigMap 在重新啟用之前是惰性的；指標本身照常進 Prometheus。
+configMapGenerator:
+  - name: golden-eval-trend-dashboard
+    files:
+      - golden-eval-trend.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

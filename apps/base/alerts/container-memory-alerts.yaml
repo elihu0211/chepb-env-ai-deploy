@@ -1,0 +1,67 @@
+# ── 容器記憶體逼近 limit ──────────────────────────────────────────────────
+# 動態偵測，不靠預測：limit 是手填的邊界（後端 3Gi、gateway nginx 1Gi…），實際用量會隨功能、流量、
+# 上傳檔案大小漂移。比值直接讀 cAdvisor 的實際用量與 kube-state-metrics 的實際 limit，所以 limit 改了
+# 這裡不用跟著改；新增的工作負載只要有 memory limit 就自動涵蓋。
+# 用 RSS（不可回收）而非 working set：working set 含可回收的 page cache，資料庫與搜尋引擎常態很高
+# 卻不會被殺；OOM killer 看的是回收不掉的那一份。14 天回測（2026-10-09）：兩區只有 staging 的 gateway
+# nginx 超過 90%（95%，離被殺差 12 MiB），沒有其他容器誤報。
+# 平台元件（nginx-gateway）的同名告警由平台自己的規則涵蓋；本檔只管 chepb／chepb-staging。
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chepb-container-memory-alerts
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: chepb.container-memory
+      rules:
+        - alert: ContainerMemoryNearLimit
+          expr: |
+            max by (namespace, pod, container) (container_memory_rss{namespace=~"chepb|chepb-staging", container!="", container!="POD"})
+              / on (namespace, pod, container)
+            max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory", namespace=~"chepb|chepb-staging"})
+              > 0.85
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) 記憶體用到 limit 的 {{ $value | humanizePercentage }}"
+            description: "RSS 持續 15 分鐘超過 memory limit 的 85%。再多一點就會被 OOM 殺掉；先看是否為上傳大檔或流量尖峰造成，必要時調高 limit。"
+
+        - alert: ContainerMemoryAtLimit
+          expr: |
+            max by (namespace, pod, container) (container_memory_rss{namespace=~"chepb|chepb-staging", container!="", container!="POD"})
+              / on (namespace, pod, container)
+            max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory", namespace=~"chepb|chepb-staging"})
+              > 0.95
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) 記憶體已達 limit 的 {{ $value | humanizePercentage }}"
+            description: "RSS 超過 memory limit 的 95% 已 5 分鐘，隨時會被 OOM 殺掉（gateway nginx 被殺＝整個 ingress 中斷）。"
+
+        # 通用的 OOM 事件：RAGFlow worker 與 embedding 各有自己的告警（見應用倉規則、apps overlays），
+        # 這裡排除它們避免同一件事寄兩封信；後端、gateway、keycloak、資料庫等其餘容器原本沒有任何 OOM 告警。
+        - alert: ContainerOOMKilled
+          expr: |
+            increase(container_oom_events_total{namespace=~"chepb|chepb-staging", pod!~"chepb-ragflow-worker.*|chepb-embedding.*"}[10m]) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) 被 OOM 殺掉"
+            description: "最近 10 分鐘內該容器發生 OOM 事件。查 `kubectl describe pod` 的 Last State 與當時的上傳／流量，並評估調高 memory limit。"
+
+        # Evicted 的 pod 會留在 Failed 狀態很久（k8s 預設不太回收），所以只對「最近 1 小時內才變成 Evicted」的告警，
+        # 不然同一個舊事件會一直響。驅逐是 kubelet 在節點磁碟或記憶體壓力下做的決定，進行中的上傳會一起失敗。
+        - alert: PodEvicted
+          expr: |
+            kube_pod_status_reason{reason="Evicted", namespace=~"chepb|chepb-staging"} == 1
+              unless
+            kube_pod_status_reason{reason="Evicted", namespace=~"chepb|chepb-staging"} offset 1h == 1
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} 被 kubelet 驅逐"
+            description: "節點資源壓力（磁碟或記憶體）或 emptyDir 超過 sizeLimit。看 `kubectl describe pod` 的 Message 欄，進行中的上傳會一起失敗。"

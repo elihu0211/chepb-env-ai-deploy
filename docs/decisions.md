@@ -69,3 +69,26 @@ applies-to: staging, prod
 - 決定：`check-app-deploy-contract.py` 掃 `apps/` 所有 yaml 的 `chepb.cli.*` 引用，每一個都要在契約的 `cli_modules` 內；掃不到任何引用時視為守門空轉而失敗。
 - 強制範圍：`CLI_MODULES_REQUIRED_OVERLAYS` 目前只有 staging。prod 的 backend 映像早於該欄位，欄位缺席時只略過並印出訊息；清單 base 兩區共用，staging 驗的是同一批 CLI 名稱，沒有漏洞。
 - 待辦：第一次晉升把帶 `cli_modules` 的映像送進 prod 後，把 `apps/overlays/prod` 加進 `CLI_MODULES_REQUIRED_OVERLAYS`，讓缺欄位也變成錯誤。
+
+## D9 prod 的版本號：tag 是唯一來源，在 Argo CD 以資源標籤 `app.kubernetes.io/version` 顯示
+
+- 狀態：已採用（2026-11-04）
+- 背景：prod 追 `prod/v*` tag（D5），但 Argo CD UI 只顯示解析後的 commit SHA，看不出上線的是哪一版。對 v3.5.3 與 `twcc-prod` 唯讀查證（`kubectl get application -o yaml`）：
+  - `status.sync.revision`、`status.history[].revision`、`status.operationState.syncResult.revision` 都只存 commit SHA；解析出的 tag 名不寫進任何 status 欄位，UI 的 Application 詳情與 History and rollback 因此只有 SHA。`spec.source` 顯示的是模式（`tagPrefix` ＋ `targetRevision: v*`），不是解析結果。
+  - `spec.info`（UI 的 Info 區塊）是 spec 裡的靜態鍵值；ApplicationSet 的 template 只能代入 generator 的參數，generator 拿不到「Argo CD 此刻解析出的 tag」，所以無法動態帶入。
+  - GitLab Release 與 Environments 已記錄每次晉升，但只在 GitLab；在 Argo CD 這邊看不到，回答不了「叢集上現在跑的是哪一版」。
+  - 結論：Argo CD 沒有原生方式在 Application 層顯示 tag 名。
+- 決定：用 Kubernetes 標準 label `app.kubernetes.io/version`。`apps/overlays/prod/version/`（一個只有 `labels:` 的 Kustomize Component）以 `includeSelectors` 與 `includeTemplates` 皆 false 的 `labels` 轉換器，只把版本寫在每個資源自己的 `metadata.labels`，不進 Pod 模板與 selector；Argo CD 資源樹的每個資源（Deployment、CronJob……）的 Summary／Live Manifest 就看得到。值只由 `promote-prod` 在算出下一個版號（`prod_tags.py next`）之後，用 `kustomize edit add label` 寫入，與 tag 名、MR 標題由同一個變數而來；人不手寫。
+- 不重啟 Pod：渲染前後逐資源比對（`apps/overlays/prod`，174 個資源全部標到；staging 渲染不變），差異只有 `metadata.labels` 多一個 `app.kubernetes.io/version`；`spec.template`、`spec.selector`、`jobTemplate`、ConfigMap 內容與名稱的 hash 全部相同。
+- 取捨：
+  - 每次晉升都要有一個提交帶新版號，所以「只改清單」的晉升也走 MR，tag 一律建在 MR 的合併 commit（原本只發清單變更時 tag 建在 pipeline 的 commit）。
+  - 回退在舊 commit 上建新 tag，不產生新提交：標籤值是「內容所屬那次晉升」的版本。`prod/v0.4.1`（回到 `v0.3.0` 的內容）顯示 `v0.3.0`，這正是 prod 實際跑的內容。早於本決定的晉升沒有標籤。
+  - 每次晉升，所有 prod 資源的 metadata 都會被 Argo CD 更新一次（server-side apply），Pod 不受影響。
+- 被否決：`commonLabels`／`labels` 預設行為與 `commonAnnotations`（會寫進 Pod 模板與 selector，每次發版全部重啟；selector 還不可變）；在 git 另存一份版本檔由人維護（多個來源）；Application 的 `spec.info`（靜態，無法帶入解析結果）；以 CI 呼叫 Argo CD API 或 kubectl 改寫 Application（叢集只由 Argo CD 依 git 同步，且是補丁式做法）。
+
+## D10 欄位型態變更：發版前提示，該次發版用 `Replace=true`
+
+- 狀態：已採用（2026-11-04）
+- 背景：server-side apply 只管 Argo CD 自己寫過的欄位，不會移除別的控制器遺留的欄位。發版把欄位型態改變（`value` → `valueFrom`）時，兩者並存，整個 Application 同步失敗。prod v0.1.0 的 `chepb-embedding` `EMBEDDING_NUM_THREADS` 即如此：舊離峰控制器寫了 `value: 6`，重試 5 次用完，移除遺留的 `value` 後才同步成功。
+- 決定：該次發版對該資源加 `argocd.argoproj.io/sync-options: Replace=true`（官方同步選項，完整取代，清掉遺留欄位），發完後在下一個 MR 拿掉；不可用在 CRD 與 Namespace。CI 沒有叢集存取，看不到 live 的其他寫入者，所以不做阻擋：`promote-prod` 比對上一版與這一版的渲染，在發版摘要列出 env 欄位 `value`／`valueFrom` 改變的項目作為提醒。`promote-prod` 的合併邏輯不變。
+- 被否決：事後手動修改 live 資源（違反「叢集只由 Argo CD 依 git 同步」，修正不留在 git，下一個遇到的人不知道；也是補丁式處置）；阻擋式檢查（CI 看不到 live，會誤擋沒有遺留欄位的情況）。

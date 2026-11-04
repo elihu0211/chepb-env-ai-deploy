@@ -54,6 +54,8 @@ components:
   # golden eval 一次性 Job 範本（CronJob suspend＋Service／ServiceMonitor），兩區共用；
   # 與 chepb-backend 同源的部分由下方 replacements 帶入。觸發用 scripts/ops/run-golden-eval.sh。
   - ../../components/golden-eval
+  # 版本標籤要放在最後：component 依序套用，只會標到排在它前面的元件產生的資源。
+  - version
 patches:
   # parse worker 沒人使用時最多開幾個（KEDA）。上限由這一區的服務配額決定：每個副本 requests 3Gi 記憶體，
   # 擴到上限仍要放進節點預算（check-prod-quota-headroom 的推導）；有人在線時只留 1 個（線上閘門）。

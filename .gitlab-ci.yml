@@ -273,7 +273,7 @@ reseal-prod-secret:
     # CVE gate 擋下時快取仍有效（漏洞資料庫與 layer 分析結果），照樣保存。
     when: always
   before_script:
-    - apk add --no-cache -q bash git curl python3 py3-yaml
+    - apk add --no-cache -q bash git curl python3 py3-yaml kustomize
     - git config user.email "gitlab-ci@${CI_SERVER_HOST}" && git config user.name "${GITLAB_USER_NAME}"
   script:
     - bash ci/release/prepare-prod-promotion.sh

@@ -1,74 +1,32 @@
-# 2026-08-29：取代原本的 GitLab CI Pipeline Schedule（id 4410790，每 10 分鐘）。
+# 取代原本每 10 分鐘的 GitLab CI Pipeline Schedule：巡檢 base image pin 是否落後。
 #
-# 背景：`.gitlab-ci.base-images.yml` 的 `reconcile-base-image-pin` job（見該檔案
-# 2026-08-29 說明）已經把高頻巡檢壓到每次只花 1-2 個輕量 job、約 30 秒——但只要巡檢
-# 還是用 GitLab CI Pipeline Schedule 實作，「觸發頻率」就等於「pipeline 列表筆數」：
-# 一天 144 次 no-op 巡檢，一天就是 144 筆 pipeline 紀錄，把真正的 MR pipeline 洗到
-# 看不見。這是壓低單次成本也解決不了的另一個維度的問題。
+# 為什麼用 k8s CronJob：只要巡檢是 Pipeline Schedule，「觸發頻率」就等於「pipeline 列表筆數」，
+# 一天 144 次 no-op 巡檢會把真正的 MR pipeline 洗到看不見。no-op 時這裡只在 CronJob 自己的
+# Job 歷史留痕（kubectl get jobs），只有真的偵測到落後才用 GitLab API 觸發一次真正的 pipeline。
 #
-# 修法：把「檢查 pin 是否落後」這個高頻、多數時候是 no-op 的動作完全搬出 GitLab CI
-# pipeline 之外，改用 k8s CronJob——no-op 時只在這個 CronJob 自己的 Job 歷史留痕
-# （kubectl get jobs，不影響 GitLab pipeline 列表），只有真的偵測到落後才回頭用
-# GitLab API 觸發一次真正的 pipeline（這才會、也應該出現在 pipeline 列表）。這是
-# ArgoCD/Flux drift-detection、Renovate/Dependabot「沒東西要更新就不開 PR」同一種
-# reconcile-loop 原則：no-op 檢查不進使用者關心的可視列表。
+# 程式：映像 base-image-pin-reconciler（程式碼庫 tools/base-image-pin-reconciler，ENTRYPOINT 已設好，
+# 不需要 command／args）。映像版本由 Image Updater 管理（clusters/staging/image-updater.yaml，
+# 寫回 kustomization.yaml 的 `images:`），不手改。
+#   - 判斷「該不該動作、動哪一種」：tag 缺失才觸發完整重建（BUILD_BASE_IMAGES=true）；tag 已在、
+#     只是 pin 落後，只觸發 compute-base-deps-hash＋reconcile-base-image-pin 的輕量 pipeline
+#     （RECONCILE_BASE_IMAGE_PIN=true），由 CI 那邊有 git 的 job 補 pin 並排 auto-merge。
+#     這裡不做 git push。已有重建鏈／巡檢 pipeline 在跑、或 open 的 pin MR 已帶 registry 現值時不觸發。
+#   - 內容雜湊讀 main 最近一次成功的 compute-base-deps-hash job 的 artifact（往回看 20 條 pipeline），
+#     找不到就紅燈。
 #
-# 跟 GitLab CI 版本的差異：
-#   - 用 GitLab Repository Archive API（/repository/archive.tar.gz）取代 git clone，
-#     不需要 git 指令 — 用既有公開映像 ghcr.io/astral-sh/uv:python3.14-trixie 就有
-#     python3 + uv（models-hash.sh／base-deps-hash.sh／reranker-hash.sh 三個既有
-#     腳本原封不動重用），不需要另建/推送自訂容器映像。
-#   - 判斷「該不該動作、動哪一種」在 scripts/ci/_base_image_pin_reconcile.py（從 main
-#     archive 載入，有單元測試）：tag 缺失才觸發完整重建（BUILD_BASE_IMAGES=true）；
-#     tag 已在、只是 pin 落後，觸發只跑 compute-base-deps-hash＋reconcile-base-image-pin
-#     的輕量 pipeline（RECONCILE_BASE_IMAGE_PIN=true），由 CI 那邊有 git 的 job 呼叫
-#     open-base-image-pin-mr.py 補 pin（以 CI_JOB_TOKEN 推分支＋push option 開 MR 並排 auto-merge，
-#     身分是啟動該 pipeline 的使用者＝下面這把 token 的 bot，所以它必須維持 Maintainer——
-#     auto-merge 只會在推送者能推 main 時套用）。這裡只抓 archive、不做 git push。
+# 憑證是專屬的 GitLab Project Access Token（base-image-pin-reconciler，Maintainer role，
+# 見 sealed-secrets/base-image-pin-reconciler-sealedsecret.yaml），是專案裡唯一還在自我輪替的
+# 長效令牌。要 Maintainer 的原因：它觸發的 pipeline 帶 variables（專案
+# `ci_pipeline_variables_minimum_override_role=maintainer`），且補 pin 的 MR 要 auto-merge 進
+# protected main。scope 不再需要 `read_repository`（原本用來下載程式碼庫 archive），之後可收緊。
 #
-# 2026-09-15：補上「已經在處理」判斷。原本不論哪種落後都無條件觸發完整 pipeline，每次
-# 重建推上新 digest 到 pin MR 合併之間（常 20～60 分鐘）每 10 分鐘就再觸發一條（source=api
-# pipeline 成串 10 分鐘間隔；週排程 2849765555 重建後立刻再觸發 2849788090）。現在 main 上
-# 還有重建鏈／巡檢 pipeline 沒結束、或 open 的 pin MR 已帶 registry 現值時一律不觸發，
-# 細節見該模組 docstring。
-#   - 憑證是專屬新建的 GitLab Project Access Token（base-image-pin-reconciler，
-#     scopes: api/read_registry/read_repository/write_repository，Maintainer role，
-#     見 sealed-secrets/base-image-pin-reconciler-sealedsecret.yaml）——這是專案裡
-#     唯一還在自我輪替的長效令牌（寫回目的地是這裡的 k8s Secret）。CI 端不再有
-#     任何 bot 令牌：CI job 一律用 CI_JOB_TOKEN，權限等同啟動 pipeline 的使用者，
-#     所以本 token 觸發的 pipeline（補 pin、auto-merge 進 main）要求它維持 Maintainer。
-#
-# 2026-09-03：token 角色由 Developer 升為 Maintainer。09-02 撞過一次 protected main
-# push 權限不足（那次修法是把 bot 加進 push 白名單，Maintainers 規則刻意保留不動，見
-# 下方 _urlopen 註解），09-03 撞到的是另一道獨立閘門——本專案
-# `ci_pipeline_variables_minimum_override_role=maintainer`，觸發 pipeline 時只要帶
-# `variables`（這裡就是 BUILD_BASE_IMAGES=true）一律要求呼叫者至少 Maintainer，
-# GitLab 對此沒有像 protected branch 那種「特定 token 例外白名單」機制，只能用角色
-# 判斷，因此這次只能整支 token 升級，不是重演 09-02 能只加白名單就解決的情境。
-#
-# 2026-09-15：token 自我輪替（封閉自動化，不再有會悄悄過期的憑證）。GitLab 上限一年，
-# 這把 token 原本沒有任何輪替，到期當天巡檢就會開始 401。輪替邏輯在
-# scripts/ci/_rotate_token.py（GitLab self-rotate API），寫回目的地是這裡的 k8s Secret
-# （scripts/ci/_k8s_secret_store.py）：
-#   - 每輪先挑可用的 token：`base-image-pin-reconciler-rotated`（輪替後由本 Job 自己
-#     寫入的 plain Secret，不在 git）優先，401 才退回 SealedSecret 那份種子。
-#     輪替不能寫回 SealedSecret 產生的 Secret——sealed-secrets controller 擁有它，
-#     任何一次 re-unseal 都會蓋回 git 裡已撤銷的舊值。人工重新核發時只要重封種子，
-#     rotated 那份失效後會自動退回種子，不必手動刪 Secret。
-#   - 抓完 archive 後以 main 上的 _rotate_token.rotate_if_due 在同一行程內輪替，
-#     之後的 API 呼叫改用新值。距到期 ROTATE_WINDOW_DAYS（30）天內才真的輪替；
-#     每 10 分鐘一輪，窗口內約四千次機會。
-#   - 寫回路徑（RBAC／apiserver egress）每輪都用 server dry-run 驗一次，錯了當輪就
-#     紅燈，不是一年後舊 token 已撤銷才發現。輪替任何一步失敗 Job 以非零結束
-#     （CronJobFailed 告警），巡檢本身仍照跑。
-#   - 已知取捨（DR）：第一次輪替後 git 裡的種子就是撤銷值；叢集整個重建時 rotated
-#     Secret 不在，需要人重新核發並重封種子（跟 sealed-secrets 封裝金鑰同一類，
-#     本來就不在 rebuild-from-source 能自動復原的範圍）。
-#
-# 舊排程 4410790 待這個 CronJob 現場驗證過至少一輪成功執行、且沒有在 pipeline 列表
-# 產生新紀錄後才刪除（見 MR 說明）；`.gitlab-ci.base-images.yml` 的
-# `reconcile-base-image-pin` job 定義本身不動，排程刪除後會變成不可達的死碼，留著
-# 無害，之後想清理是獨立的小改動。
+# token 自我輪替：每輪先挑可用的 token，`base-image-pin-reconciler-rotated`（輪替後由本 Job 自己寫入
+# 的 plain Secret，不在 git）優先，401 才退回 SealedSecret 那份種子。輪替不能寫回 SealedSecret 產生
+# 的 Secret——sealed-secrets controller 擁有它，re-unseal 會蓋回已撤銷的舊值。距到期
+# ROTATE_WINDOW_DAYS（30）天內才真的輪替。寫回路徑（RBAC／apiserver egress）每輪用 server dry-run
+# 驗一次，輪替任何一步失敗 Job 以非零結束（CronJobFailed 告警），巡檢本身仍照跑。
+# 已知取捨（DR）：第一次輪替後 git 裡的種子就是撤銷值；叢集整個重建時 rotated Secret 不在，
+# 需要人重新核發並重封種子。
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -82,8 +40,7 @@ spec:
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
-      # archive fetch 冷快取偶爾要到 30-90s（見下方腳本內註解），留夠餘裕再加上算
-      # hash／registry 檢查的時間。
+      # 留夠餘裕給 GitLab API 與 registry 檢查。
       activeDeadlineSeconds: 180
       backoffLimit: 1
       podFailurePolicy:
@@ -105,6 +62,9 @@ spec:
           serviceAccountName: base-image-pin-reconciler
           automountServiceAccountToken: true
           restartPolicy: Never
+          # 工具映像在私有 registry。
+          imagePullSecrets:
+          - name: chepb-registry-secret
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -113,10 +73,8 @@ spec:
               type: RuntimeDefault
           containers:
           - name: reconcile
-            # 跟 .gitlab-ci.yml 的 IMG_UV_PYTHON 同一顆 digest（該處指向 CI runner
-            # 專用鏡像站 localhost:5002/astral-sh/uv/...，這裡直接打上游公開位址，
-            # 兩者是同一份內容）。公開映像，不需要 imagePullSecrets。
-            image: ghcr.io/astral-sh/uv:python3.14-trixie@sha256:ac3d9fe21a46ce45caefc31d4208b167b4568d11e919c9485b02b4e3730dd2f3
+            # 佔位名稱，由 overlay 的 `images:` 解析成 registry 路徑與 tag。
+            image: base-image-pin-reconciler
             imagePullPolicy: IfNotPresent
             securityContext:
               allowPrivilegeEscalation: false
@@ -124,8 +82,6 @@ spec:
               capabilities:
                 drop: [ALL]
             env:
-            - name: HOME
-              value: /tmp
             - name: CI_PROJECT_ID
               value: "85575459"
             - name: CI_PROJECT_PATH
@@ -156,220 +112,11 @@ spec:
               value: "base-image-pin-reconciler"
             - name: ROTATE_WINDOW_DAYS
               value: "30"
-            - name: PYTHONDONTWRITEBYTECODE
-              value: "1"
             - name: CI_REGISTRY_USER
               valueFrom:
                 secretKeyRef:
                   name: base-image-pin-reconciler
                   key: username
-            command:
-            - python3
-            - -u
-            - -c
-            - |
-              import base64
-              import io
-              import json
-              import os
-              import subprocess
-              import sys
-              import tarfile
-              import urllib.error
-              import urllib.request
-
-              API = os.environ["CI_API_V4_URL"]
-              PROJECT_ID = os.environ["CI_PROJECT_ID"]
-              # 由 select_token() 決定；輪替成功後 main() 會換成新值。
-              TOKEN = ""
-              REGISTRY_USER = os.environ["CI_REGISTRY_USER"]
-              SERVER_HOST = os.environ["CI_SERVER_HOST"]
-              REGISTRY_HOST = os.environ["CI_REGISTRY"]
-              REGISTRY_IMAGE = os.environ["CI_REGISTRY_IMAGE"]
-
-              ACCEPT_MANIFEST = ", ".join([
-                  "application/vnd.oci.image.index.v1+json",
-                  "application/vnd.oci.image.manifest.v1+json",
-                  "application/vnd.docker.distribution.manifest.v2+json",
-                  "application/vnd.docker.distribution.manifest.list.v2+json",
-              ])
-
-
-              def _urlopen(req, timeout):
-                  # GitLab 把 4xx 的真正原因放在回應 body（pipeline 端點是
-                  # {"message":{"base":["..."]}}），而 urllib 只把狀態碼帶進 HTTPError，
-                  # body 隨例外被丟掉。2026-09-02 這支連撞兩輪 400，log 裡就只有一行
-                  # "HTTP Error 400: Bad Request"——實際原因（reconciler token 對
-                  # protected 的 main 沒有 push 權限，因此無權建立 pipeline）只能靠回頭
-                  # 查 GitLab 專案設定才確認得出來。把 body 印出來，下次同類失敗看 log
-                  # 就夠。
-                  try:
-                      with urllib.request.urlopen(req, timeout=timeout) as r:
-                          return r.read()
-                  except urllib.error.HTTPError as e:
-                      detail = e.read().decode("utf-8", "replace")[:500]
-                      print(
-                          f"[reconcile] {req.get_method()} {req.full_url} -> HTTP {e.code}: {detail}",
-                          file=sys.stderr,
-                          flush=True,
-                      )
-                      raise
-
-
-              def api_get(path, timeout=30):
-                  req = urllib.request.Request(API + path, headers={"PRIVATE-TOKEN": TOKEN})
-                  return _urlopen(req, timeout)
-
-
-              def select_token():
-                  # rotated 優先、401 退回種子。只印哪一份被採用，不印值。
-                  for label, candidate in (
-                      ("rotated", os.environ.get("GITLAB_TOKEN_ROTATED", "")),
-                      ("seed", os.environ.get("GITLAB_TOKEN_SEED", "")),
-                  ):
-                      if not candidate:
-                          continue
-                      req = urllib.request.Request(
-                          API + "/personal_access_tokens/self",
-                          headers={"PRIVATE-TOKEN": candidate},
-                      )
-                      try:
-                          _urlopen(req, 30)
-                      except urllib.error.HTTPError as e:
-                          if e.code == 401:
-                              print(f"[reconcile] {label} token rejected (401), trying next.", file=sys.stderr, flush=True)
-                              continue
-                          raise
-                      print(f"[reconcile] using {label} token.", flush=True)
-                      return candidate
-                  print(
-                      "[reconcile] ERROR: no usable GitLab token (rotated and seed both rejected) — "
-                      "re-issue the base-image-pin-reconciler project access token and reseal the seed.",
-                      file=sys.stderr,
-                      flush=True,
-                  )
-                  sys.exit(1)
-
-
-              def rotate_token(repo):
-                  # 共用 scripts/ci/_rotate_token.py（CI 兩把 bot token 同一份邏輯），
-                  # 從剛抓下來的 main archive 載入。任何例外都算輪替失敗：回傳 1、沿用舊 token。
-                  try:
-                      from _k8s_secret_store import k8s_secret_store
-                      from _rotate_token import rotate_if_due
-
-                      return rotate_if_due(
-                          instance_api=API,
-                          token=TOKEN,
-                          token_name=os.environ["TOKEN_NAME"],
-                          window_days=int(os.environ["ROTATE_WINDOW_DAYS"]),
-                          store=k8s_secret_store(os.environ["ROTATED_TOKEN_STORE_NAME"]),
-                      )
-                  except Exception as e:
-                      print(f"[reconcile] ERROR: token rotation failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-                      return 1, TOKEN
-
-
-              def fetch_repo_tree(workdir):
-                  print("[reconcile] fetching repository archive (main)...", flush=True)
-                  # GitLab 對 archive 端點是「首次請求現生成、後續才吃快取」，冷快取偶爾會
-                  # 明顯比其他 API 呼叫慢（實測撞過一次 >30s），給更寬裕的 timeout。
-                  data = api_get(f"/projects/{PROJECT_ID}/repository/archive.tar.gz?sha=main", timeout=90)
-                  with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-                      tar.extractall(workdir, filter="data")
-                  entries = [
-                      e for e in os.listdir(workdir)
-                      if os.path.isdir(os.path.join(workdir, e))
-                  ]
-                  assert len(entries) == 1, f"unexpected archive layout: {entries}"
-                  return os.path.join(workdir, entries[0])
-
-
-              def run_hash_script(repo, script):
-                  out = subprocess.run(
-                      ["bash", f"scripts/ci/{script}"],
-                      cwd=repo, capture_output=True, text=True, check=True,
-                  )
-                  return out.stdout.strip()
-
-
-              def registry_tag_exists(repo, ref):
-                  env = {
-                      **os.environ,
-                      "CI_REGISTRY_USER": REGISTRY_USER,
-                      "CI_REGISTRY_PASSWORD": TOKEN,
-                      "CI_SERVER_HOST": SERVER_HOST,
-                      "CI_REGISTRY": REGISTRY_HOST,
-                  }
-                  r = subprocess.run(
-                      ["bash", "scripts/ci/registry-tag-exists.sh", ref],
-                      cwd=repo, env=env,
-                  )
-                  return r.returncode  # 0=exists 1=absent 2=auth/network error
-
-
-              def get_digest(ref):
-                  repo, tag = ref.split(f"{REGISTRY_HOST}/", 1)[1].rsplit(":", 1)
-                  basic = base64.b64encode(f"{REGISTRY_USER}:{TOKEN}".encode()).decode()
-                  auth_req = urllib.request.Request(
-                      f"https://{SERVER_HOST}/jwt/auth?service=container_registry&scope=repository:{repo}:pull",
-                      headers={"Authorization": f"Basic {basic}"},
-                  )
-                  with urllib.request.urlopen(auth_req, timeout=30) as r:
-                      jwt = json.loads(r.read())["token"]
-                  manifest_req = urllib.request.Request(
-                      f"https://{REGISTRY_HOST}/v2/{repo}/manifests/{tag}",
-                      headers={"Authorization": f"Bearer {jwt}", "Accept": ACCEPT_MANIFEST},
-                  )
-                  with urllib.request.urlopen(manifest_req, timeout=30) as r:
-                      digest = r.headers.get("Docker-Content-Digest")
-                  if not digest:
-                      raise RuntimeError(f"no Docker-Content-Digest header for {ref}")
-                  return digest
-
-
-              def main():
-                  global TOKEN
-                  TOKEN = select_token()
-                  workdir = "/tmp/work"
-                  os.makedirs(workdir, exist_ok=True)
-                  repo = fetch_repo_tree(workdir)
-                  sys.path.insert(0, os.path.join(repo, "scripts", "ci"))
-                  rotate_rc, TOKEN = rotate_token(repo)
-                  reconcile_rc = reconcile(repo)
-                  # 輪替失敗不擋巡檢，但 Job 必須紅燈。
-                  return rotate_rc or reconcile_rc
-
-
-              def reconcile(repo):
-                  from _base_image_pin_reconcile import reconcile as reconcile_pins
-                  from _base_image_rebuild import GitLab, GitLabError, PinFileError
-
-                  models_hash = run_hash_script(repo, "models-hash.sh")
-                  base_hash = run_hash_script(repo, "base-deps-hash.sh")
-                  reranker_hash = run_hash_script(repo, "reranker-hash.sh")
-                  print(
-                      f"[reconcile] MODELS_HASH={models_hash} BASE_DEPS_HASH={base_hash} "
-                      f"RERANKER_HASH={reranker_hash}",
-                  )
-                  refs = {
-                      "IMG_BACKEND_MODELS": f"{REGISTRY_IMAGE}/backend-models:models-{models_hash}",
-                      "IMG_BACKEND_BASE": f"{REGISTRY_IMAGE}/backend-base:deps-{base_hash}",
-                      "IMG_RERANKER_ONNX": f"{REGISTRY_IMAGE}/reranker-onnx:onnx-{reranker_hash}",
-                  }
-                  try:
-                      return reconcile_pins(
-                          GitLab(API, PROJECT_ID, TOKEN),
-                          refs,
-                          tag_status=lambda ref: registry_tag_exists(repo, ref),
-                          digest_of=get_digest,
-                      )
-                  except (GitLabError, PinFileError) as e:
-                      print(f"[reconcile] ERROR: {e}", file=sys.stderr)
-                      return 1
-
-
-              sys.exit(main())
             resources:
               requests:
                 cpu: "50m"

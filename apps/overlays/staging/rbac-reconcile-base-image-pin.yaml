@@ -1,6 +1,6 @@
 # reconcile-base-image-pin CronJob 的專屬 SA：唯一用途是把自我輪替後的 GitLab token
 # 寫回 base-image-pin-reconciler-rotated（見 cronjob-reconcile-base-image-pin.yaml 的
-# 2026-09-15 段落與 scripts/ci/_k8s_secret_store.py）。
+# token 自我輪替段落）。
 #
 # 最小權限：只有一個 Secret 名稱，只有 server-side apply 需要的 get/patch/create。
 # create 也掛 resourceNames——server-side apply 建立不存在的物件時，URL 裡就有名稱，

@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 兩個通道（../general、../oversize）共用的 pod 規格。通道專屬的部分——名稱、標籤、通道設定鍵、資源、
+# 擴縮——只寫在各通道目錄的 patch 與 ScaledObject，這裡不單獨被 overlay 引用。
+resources:
+  - deployment.yaml

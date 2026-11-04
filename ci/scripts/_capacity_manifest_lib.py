@@ -322,7 +322,7 @@ def online_replicas(docs: list[dict], name: str, manifest_replicas: int) -> int:
     """有人在線上使用時，這個 Deployment 同時跑的副本數——CPU 加總守門用的就是這個數。
 
     沒有 ScaledObject：manifest 的 replicas。ScaledObject 以 ``online > 0 ? N : …`` 把線上負載期間
-    釘在 N（KEDA 的 scalingModifiers.formula，見 apps/base/parse-worker/scaledobject.yaml）：用 N。
+    釘在 N（KEDA 的 scalingModifiers.formula，見 apps/base/parse-worker/general/scaledobject.yaml）：用 N。
     其餘 ScaledObject 一律取 maxReplicaCount（最壞情況）——公式拿掉線上閘門，加總就會照上限算而擋下。
     """
     for d in docs:
@@ -336,6 +336,28 @@ def online_replicas(docs: list[dict], name: str, manifest_replicas: int) -> int:
             return int(gated.group(1))
         return int(spec.get("maxReplicaCount", spec.get("minReplicaCount", manifest_replicas)))
     return manifest_replicas
+
+
+# 知識庫解析 worker 依通道各一個 Deployment（apps/base/parse-worker/{general,oversize,vision}）。
+PARSE_WORKERS = ("chepb-parse-worker", "chepb-parse-worker-oversize", "chepb-parse-worker-vision")
+
+
+def parse_workers_online_cpu(
+    docs: list[dict], namespace: str, names: tuple[str, ...]
+) -> tuple[float, str]:
+    """有人在線時各解析 worker（每個通道一個 Deployment）同時燒得到的核數合計，與逐項說明。
+
+    每個 Deployment 取 `online_replicas` × limits.cpu；任何一個沒有 limits.cpu 都會讓合計失去上界，
+    呼叫端要先檢查（回傳的說明裡該項是 0 × 0）。
+    """
+    total = 0.0
+    parts: list[str] = []
+    for name in names:
+        manifest_reps, cpu_v = deployment_cpu_limit(docs, namespace, name)
+        reps = online_replicas(docs, name, manifest_reps)
+        total += reps * cpu_v
+        parts.append(f"{name.removeprefix('chepb-')} {reps} × {cpu_v:g}")
+    return total, " + ".join(parts)
 
 
 def cpu_bound_total(

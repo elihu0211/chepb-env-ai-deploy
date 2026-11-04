@@ -1,0 +1,31 @@
+# 補圖通道：圖片轉寫只打同 ns 的 litellm-proxy，等的是視覺模型上游，不跑 Docling，所以記憶體與 CPU 遠小於解析通道，
+# 單獨成一個 Deployment 才不必替它背解析 pod 的 3Gi／8Gi。通道鍵必填、程式沒有預設值。
+# 全艦隊並行上限 KB_VISION_JOB_CONCURRENCY 用程式預設（2），這條通道所有副本必須宣告同一個值；一個副本即吃滿這個上限。
+# 資源是起始估計，尚未實測：以 VPA（Off）的建議值在 staging 觀察後收斂。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-parse-worker-vision
+  labels:
+    app: chepb-parse-worker-vision
+spec:
+  selector:
+    matchLabels:
+      app: chepb-parse-worker-vision
+  template:
+    metadata:
+      labels:
+        app: chepb-parse-worker-vision
+    spec:
+      containers:
+        - name: parse-worker
+          env:
+            - name: KB_PARSE_WORKER_LANE
+              value: vision
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "512Mi"
+            limits:
+              cpu: "500m"
+              memory: "2Gi"

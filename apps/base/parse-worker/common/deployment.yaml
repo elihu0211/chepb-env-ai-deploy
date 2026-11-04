@@ -8,7 +8,10 @@ metadata:
     # 自成一體的映像（backend/Dockerfile.parse-worker）；Docling 模型與 OCR 資產在映像內，執行期不連外。
     ignore-check.kube-linter.io/no-read-only-root-fs: "Docling／ONNX 在 /tmp 與 HOME 下寫快取"
 spec:
-  # 不寫 replicas：副本數歸 KEDA（scaledobject.yaml）管，下限是它的 minReplicaCount。
+  # 三個通道（../general、../oversize、../vision）共用的 pod 規格；名稱、標籤、通道鍵 KB_PARSE_WORKER_LANE 與
+  # 通道專屬的資源由各通道目錄的 patch 補上，這份不單獨被引用。一個行程只服務一條通道，通道各是各自的
+  # Deployment，記憶體峰值與副本數互不牽連。
+  # 不寫 replicas：副本數歸 KEDA（各通道的 scaledobject.yaml）管，下限是它的 minReplicaCount。
   # 單一長任務的處理器：先停舊再起新，避免兩個副本在滾動期間同時佔住記憶體；任務在停機時由 PgQueuer 心跳逾時後接手（檢查點續跑）。
   strategy:
     type: Recreate
@@ -68,8 +71,8 @@ spec:
             - name: EMBEDDING_SERVICE_URL
               value: http://chepb-embedding:80
             # 互動佇列的全艦隊上限（PgQueuer 在資料庫層強制）。回填不設上限：每個副本一般通道同時只領一份，
-            # 副本數由 KEDA 依積壓與線上負載決定（scaledobject.yaml）。超大檔通道（KB_PARSE_OVERSIZE_*）用程式預設：
-            # 原檔 ≥ 30MB、全艦隊 1 份。
+            # 副本數由 KEDA 依積壓與線上負載決定（general/scaledobject.yaml）。超大檔（KB_PARSE_OVERSIZE_*：
+            # 原檔 ≥ 30MB、全艦隊 1 份）與補圖（KB_VISION_JOB_CONCURRENCY）的全艦隊上限用程式預設。
             - name: KB_PARSE_INTERACTIVE_CONCURRENCY
               value: "1"
             # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket（W3 的 Secret chepb-kb-sources-s3）。
@@ -112,7 +115,8 @@ spec:
           resources:
             # 記憶體由「每個子行程處理幾批」決定而不隨頁數增長（IsolatedPageParser）。本機 442 頁掃描檔實測
             # 子行程峰值約 3GB；request 取 3Gi、limit 8Gi 留給 Docling＋ONNX 同時載入的瞬間。x86 叢集實測後收斂。
-            # 領到超大檔的那個副本同時有兩個子行程（一般＋超大檔通道各一）；全艦隊只有一個這樣的副本。
+            # 一個行程只服務一條通道、同時一個解析子行程：超大檔通道是另一個 Deployment（../oversize），
+            # 不會與一般通道疊在同一個 pod 的記憶體裡。補圖通道（../vision）不跑 Docling，資源另設。
             # CPU request 刻意低：多開的副本只在沒人使用時存在（KEDA），有人回來的那幾十秒裡，
             # CFS 權重讓線上的 backend／embedding 先拿到時間片。
             requests:

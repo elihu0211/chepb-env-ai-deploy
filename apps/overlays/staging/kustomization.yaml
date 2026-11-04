@@ -24,7 +24,9 @@ resources:
   # 繼承 base 共同服務（backend / frontend / keycloak / embedding / litellm / kg-extraction）
   - ../../base
   # 知識庫解析 worker（W2）。副本數在檔案開頭的 replicas 改成 1；base 保持 0，避免映像 tag 還沒寫進 overlay 時被排程。
-  - ../../base/parse-worker
+  - ../../base/parse-worker/general
+  - ../../base/parse-worker/oversize
+  - ../../base/parse-worker/vision
   # Cluster-scoped PriorityClasses：歷史上由 prod overlay 單一擁有（避免雙 App 同叢集
   # SharedResourceWarning）。staging-server 已無 chepb-apps-prod，staging 必須自己套用，否則
   # 新增的 chepb-staging-bulk 不會出現 → worker FailedCreate（2026-07-25 Degraded）。
@@ -95,7 +97,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/maxReplicaCount
-        value: 4
+        value: 3
   # backend 擴縮上限：staging 沒有多人流量，維持原 HPA 的 4（prod 為 6，以 50 題同時為設計目標）；
   # 6 會讓 staging 配額推導超出節點預算（check-staging-quota-headroom）。
   - target:

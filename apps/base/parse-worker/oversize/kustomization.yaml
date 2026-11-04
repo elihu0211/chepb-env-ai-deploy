@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 知識庫解析 worker：超大檔通道（原檔 ≥ 30MB，全艦隊同時 1 份）。一般通道見 ../general。
+resources:
+  - ../common
+  - scaledobject.yaml
+patches:
+  # 先改名（strategic merge 不能改名），後面的 patch 才以新名稱比對。
+  - target:
+      kind: Deployment
+      name: chepb-parse-worker
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: chepb-parse-worker-oversize
+  - path: patch-lane.yaml

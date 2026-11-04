@@ -19,7 +19,9 @@ resources:
   # 繼承 base 共同服務（backend / frontend / keycloak / embedding / litellm / kg-extraction）
   - ../../base
   # 知識庫解析 worker。副本數在檔案開頭的 replicas；base 保持 0。
-  - ../../base/parse-worker
+  - ../../base/parse-worker/general
+  - ../../base/parse-worker/oversize
+  - ../../base/parse-worker/vision
   # Cluster-scoped PriorityClasses (chepb-prod / chepb-staging) — prod overlay 單一擁有者，刻意不放 base。
   # 應用告警（chepb-alerts／llm-upstream-alerts／golden-eval-alerts／pgbouncer-pool-alerts）：隨應用版本發布。
   - ../../base/alerts

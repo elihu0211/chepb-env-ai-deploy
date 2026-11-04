@@ -87,8 +87,8 @@ from _capacity_manifest_lib import (  # noqa: E402
     pod_template_spec,
     set_quota_hard,
     cpu_bound_total,
-    online_replicas,
-    deployment_cpu_limit,
+    PARSE_WORKERS,
+    parse_workers_online_cpu,
     embedding_runtime,
     unsuspended_heavy_cron_cpu,
 )
@@ -156,14 +156,13 @@ def _cpu_bound_error(docs: list[dict], alloc_cpu: float) -> str | None:
     _reps, budget, resolved, capacity_max = embedding_runtime(docs, NAMESPACE)
     if not resolved or budget is None:
         return None
-    manifest_reps, worker_cpu = deployment_cpu_limit(docs, NAMESPACE, "chepb-parse-worker")
-    worker_reps = online_replicas(docs, "chepb-parse-worker", manifest_reps)
+    worker_cpu, worker_desc = parse_workers_online_cpu(docs, NAMESPACE, PARSE_WORKERS)
     cron_rows = unsuspended_heavy_cron_cpu(docs, namespace=NAMESPACE)
     cron_cpu = sum(cpu_v for _, cpu_v in cron_rows)
-    runnable = cpu_bound_total(parse_cpu(budget), capacity_max, worker_reps, worker_cpu, cron_cpu)
+    runnable = cpu_bound_total(parse_cpu(budget), capacity_max, 1, worker_cpu, cron_cpu)
     cron_desc = ", ".join(f"{name} {cpu_v:g}" for name, cpu_v in cron_rows) or "none"
     info(
-        f"cpu-bound: embedding ({parse_cpu(budget):g} − 1) + {capacity_max} + parse-worker {worker_reps} × {worker_cpu:g} "
+        f"cpu-bound: embedding ({parse_cpu(budget):g} − 1) + {capacity_max} + parse-worker ({worker_desc}) "
         f"+ heavy-crons {cron_cpu:g} ({cron_desc}) = {runnable:g} vs allocatable.cpu={alloc_cpu}"
     )
     if runnable > alloc_cpu + 1e-6:

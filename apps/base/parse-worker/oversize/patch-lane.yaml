@@ -1,0 +1,25 @@
+# 超大檔通道：獨立的 Deployment、名稱與標籤，不與一般通道共用 pod，兩者的記憶體峰值才不會疊加
+# （2026-11-04 prod/v0.8.0：同一 pod 同時跑一般與超大檔兩個解析進程，OOMKilled）。
+# 資源沿用 ../common：同一支解析程式、一次一份，記憶體由每批頁數決定而不隨檔案頁數增長。
+# 通道鍵必填、程式沒有預設值；全艦隊並行上限 KB_PARSE_OVERSIZE_CONCURRENCY 用程式預設（1），
+# 該通道所有副本必須宣告同一個值。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-parse-worker-oversize
+  labels:
+    app: chepb-parse-worker-oversize
+spec:
+  selector:
+    matchLabels:
+      app: chepb-parse-worker-oversize
+  template:
+    metadata:
+      labels:
+        app: chepb-parse-worker-oversize
+    spec:
+      containers:
+        - name: parse-worker
+          env:
+            - name: KB_PARSE_WORKER_LANE
+              value: oversize

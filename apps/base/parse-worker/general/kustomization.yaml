@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 知識庫解析 worker：一般通道（互動＋回填＋補圖）。超大檔通道見 ../oversize。
+resources:
+  - ../common
+  - scaledobject.yaml
+patches:
+  - path: patch-lane.yaml

@@ -20,6 +20,8 @@ check-app-deploy-contract.py
   - 排空預算：preStop sleep + workers-kill-timeout < terminationGracePeriodSeconds（留時間讓 granian
     自己收尾，而不是整個容器被 kubelet SIGKILL）。
   - KEDA：ScaledObject 閾值 == 每 Pod 閘門容量 × 目標使用率；查詢只指向 active backend 且含兩個飽和訊號。
+  - CLI：清單裡 `python -m chepb.cli.<模組>` 指名的每個模組都在契約的 backend.cli_modules 內
+    （否則 Job／CronJob 一啟動就 ModuleNotFoundError）。
 
 Usage（從倉庫根）：
   python3 ci/scripts/check-app-deploy-contract.py
@@ -52,6 +54,11 @@ STAGING_SEALED = OVERLAYS / "staging" / "sealed-secrets"
 CONFIGMAP_KUSTOMIZE_DIRS = (Path("apps") / "base" / "backend", OVERLAYS / "staging")
 INFRASTRUCTURE = Path("infrastructure")
 POSTGRES_CLUSTER = INFRASTRUCTURE / "base" / "cnpg-core" / "cluster-postgres.yaml"
+# 必須帶 backend.cli_modules 的 overlay。prod 的映像仍早於該欄位，等第一次晉升帶進新映像後，
+# 把 apps/overlays/prod 加進來（見 docs/decisions.md）；清單 base 兩區共用，staging 驗的就是同一批 CLI 名稱。
+CLI_MODULES_REQUIRED_OVERLAYS = ("apps/overlays/staging",)
+_CLI_REF = re.compile(r"chepb\.cli\.([A-Za-z_][A-Za-z0-9_]*)")
+APPS = Path("apps")
 # CNPG 依 Cluster 自動產生的 `<cluster>-app` Secret，不經 SealedSecret；改驗 Cluster 有宣告。
 CNPG_APP_SECRETS = {"chepb-postgres-app": "chepb-postgres"}
 
@@ -179,6 +186,32 @@ def check_alert_metrics(contract: dict[str, Any], rules: dict[str, Any]) -> list
     return missing
 
 
+def referenced_cli_modules(root: Path) -> dict[str, set[str]]:
+    """{CLI 模組名: {引用它的清單檔}}，掃 apps/ 底下所有 yaml（command、args、腳本區塊）。"""
+    found: dict[str, set[str]] = {}
+    for path in sorted((root / APPS).rglob("*.yaml")):
+        for name in _CLI_REF.findall(path.read_text(encoding="utf-8")):
+            found.setdefault(name, set()).add(path.name)
+    return found
+
+
+def check_cli_modules(contract: dict[str, Any], referenced: dict[str, set[str]], *, required: bool) -> list[str]:
+    modules = contract.get("backend", {}).get("cli_modules")
+    if modules is None:
+        if required:
+            return ["契約沒有 backend.cli_modules（映像早於該欄位，或應用側漏掉）：無法驗清單指名的 CLI 存在"]
+        info("契約尚無 backend.cli_modules，略過 CLI 存在檢查（本 overlay 不在 CLI_MODULES_REQUIRED_OVERLAYS）")
+        return []
+    if not referenced:
+        return ["清單裡找不到任何 chepb.cli.* 引用：守門空轉，掃描路徑或樣式壞了"]
+    known = set(modules)
+    return [
+        f"{', '.join(sorted(files))} 指名 chepb.cli.{name}，但映像沒有這個模組（pod 會 ModuleNotFoundError）"
+        for name, files in sorted(referenced.items())
+        if name not in known
+    ]
+
+
 def check_alert_hygiene(rules: dict[str, Any]) -> list[str]:
     """與契約無關、只關於告警清單本身的不變量（原在後端測試，與應用無關故搬來）。"""
     exprs = {r["alert"]: r["expr"] for g in rules["spec"]["groups"] for r in g["rules"] if "alert" in r}
@@ -303,7 +336,7 @@ def check_env_sync_sources(
     return problems
 
 
-def run(contract: dict[str, Any], root: Path) -> list[str]:
+def run(contract: dict[str, Any], root: Path, *, cli_modules_required: bool = True) -> list[str]:
     if contract.get("schema_version") != SUPPORTED_SCHEMA:
         return [f"契約 schema_version {contract.get('schema_version')} 不是本腳本支援的 {SUPPORTED_SCHEMA}"]
     errors = check_shutdown(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT)))
@@ -314,6 +347,7 @@ def run(contract: dict[str, Any], root: Path) -> list[str]:
     alert_rules = yaml.safe_load((root / ALERT_RULES).read_text(encoding="utf-8"))
     errors.extend(check_alert_metrics(contract, alert_rules))
     errors.extend(check_alert_hygiene(alert_rules))
+    errors.extend(check_cli_modules(contract, referenced_cli_modules(root), required=cli_modules_required))
     llm_lines = (root / LLM_CONFIG_ENV).read_text(encoding="utf-8").splitlines()
     errors.extend(check_required_config_env(contract, llm_lines))
     errors.extend(check_metrics_mount(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT))))
@@ -338,7 +372,7 @@ def main() -> int:
             info(f"ERROR: {overlay}: {exc}")
             failed = True
             continue
-        errors = run(contract, Path.cwd())
+        errors = run(contract, Path.cwd(), cli_modules_required=overlay in CLI_MODULES_REQUIRED_OVERLAYS)
         for err in errors:
             info(f"ERROR: {overlay}（契約來自 {image}）: {err}")
         if errors:
@@ -407,6 +441,13 @@ def _selftest() -> int:
 
     assert check_alert_metrics(contract, rules("rate(chepb_known_metric_total[5m]) > 0 or node_cpu > 1")) == []
     assert check_alert_metrics(contract, rules("chepb_unknown_total > 0")), "沒人輸出的自家指標必須擋"
+
+    cli_contract = {"backend": {"cli_modules": ["run_x", "sync_y"]}}
+    assert check_cli_modules(cli_contract, {"run_x": {"a.yaml"}, "sync_y": {"b.yaml"}}, required=True) == []
+    assert check_cli_modules(cli_contract, {"run_x": {"a.yaml"}, "gone": {"c.yaml"}}, required=True), "映像沒有的模組必須擋"
+    assert check_cli_modules({"backend": {}}, {"run_x": {"a.yaml"}}, required=True), "必填 overlay 缺欄位必須擋"
+    assert check_cli_modules({"backend": {}}, {"run_x": {"a.yaml"}}, required=False) == [], "非必填 overlay 缺欄位只略過"
+    assert check_cli_modules(cli_contract, {}, required=True), "掃不到任何引用時守門空轉必須擋"
 
     assert check_alert_hygiene(rules("x")) == []
     bad_disk = {"spec": {"groups": [{"rules": [{"alert": "NodeDiskSpaceCritical", "expr": 'f{mountpoint="/"}'}]}]}}

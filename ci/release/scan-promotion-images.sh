@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# release-prod 第 2 步：對要發的確切映像（promote/scan-refs.txt）跑程式碼庫 container-scan 同一套工具與門檻：
+# promote-prod 第 2 步：對要發的確切映像（promote/scan-refs.txt）跑程式碼庫 container-scan 同一套工具與門檻：
 # trivy 產生 CycloneDX SBOM，再對 SBOM 套 CVE gate（CRITICAL/HIGH、--ignore-unfixed、VEX、.trivyignore）。
 # 判準以程式碼庫 scripts/ci/run-container-scan.sh 為準，改門檻要兩邊一起改。
 #

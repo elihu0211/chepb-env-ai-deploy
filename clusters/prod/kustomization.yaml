@@ -27,7 +27,7 @@ patches:
       - op: replace
         path: /spec/source/path
         value: clusters/prod
-      # prod 的 Argo CD 物件與工作負載一樣，只在發版時變更：追最高版本的 prod/v* tag（docs/decisions.md D5）。
+      # prod 的 Argo CD 物件與工作負載一樣，只在晉升時變更：追最高版本的 prod/v* tag（docs/decisions.md D5）。
       - op: replace
         path: /spec/source/targetRevision
         value: v*

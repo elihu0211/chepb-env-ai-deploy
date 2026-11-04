@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """prod 的版本 tag：`prod/v<major>.<minor>.<patch>`（Argo CD 以 tagPrefix `prod/`、targetRevision `v*` 追最高版本）。
 
-版號規則（docs/release-prod.md）：
-- 發版（release-prod）：minor 加一、patch 歸零。初始 `prod/v0.0.0` 是 prod 切換到本庫時的內容。
+版號規則（docs/promote-prod.md）：
+- 晉升（promote-prod）：minor 加一、patch 歸零。初始 `prod/v0.0.0` 是 prod 切換到本庫時的內容。
 - 回退（rollback-prod）：在要回去的 commit 上建一個更高的 patch（roll-forward），不移動、不刪除任何既有 tag。
-  要回去的是「目前上線內容所屬的那次發版」的前一次發版。
+  要回去的是「目前上線內容所屬的那次晉升」的前一次晉升。
 tag 一經建立就不動（protected tag `prod/*`）。
 
 用法：讀 `git ls-remote --tags origin 'refs/tags/prod/v*'` 的輸出（stdin）。
   prod_tags.py current    → 「<tag> <commit>」：目前上線的（最高版本）
-  prod_tags.py next       → 下一次發版的 tag
+  prod_tags.py next       → 下一次晉升的 tag
   prod_tags.py rollback   → 「<新 tag> <commit> <回到的 tag>」
   prod_tags.py --selftest
 """
@@ -56,17 +56,17 @@ def rollback(tags: dict[Version, str]) -> tuple[Version, str, Version]:
     cur = current(tags)
     commit = tags[cur]
     releases = sorted(v for v in tags if v[2] == 0)
-    # 目前上線的內容屬於哪一次發版：同一 commit 上最早的發版 tag（回退過就是被回到的那一版）。
+    # 目前上線的內容屬於哪一次晉升：同一 commit 上最早的晉升 tag（回退過就是被回到的那一版）。
     origin = min((v for v in releases if tags[v] == commit), default=cur)
     older = [v for v in releases if v < origin and tags[v] != commit]
     if not older:
-        raise SystemExit(f"ERROR: {name(origin)} 之前沒有可回去的發版")
+        raise SystemExit(f"ERROR: {name(origin)} 之前沒有可回去的晉升")
     target = max(older)
     return (cur[0], cur[1], cur[2] + 1), tags[target], target
 
 
 def _selftest() -> int:
-    raw = "aaa\trefs/tags/prod/v0.0.0\nbbb\trefs/tags/prod/v0.1.0\nccc\trefs/tags/prod/v0.1.0^{}\nzzz\trefs/tags/rehearsal/9\n"
+    raw = "aaa\trefs/tags/prod/v0.0.0\nbbb\trefs/tags/prod/v0.1.0\nccc\trefs/tags/prod/v0.1.0^{}\nzzz\trefs/tags/dry-run/9\n"
     tags = parse(raw)
     assert tags == {(0, 0, 0): "aaa", (0, 1, 0): "ccc"}, tags
     assert current(tags) == (0, 1, 0) and next_release(tags) == (0, 2, 0)
@@ -83,7 +83,7 @@ def _selftest() -> int:
     except SystemExit:
         pass
     else:
-        raise AssertionError("沒有更早的發版必須報錯")
+        raise AssertionError("沒有更早的晉升必須報錯")
     print("[prod_tags] selftest OK")
     return 0
 

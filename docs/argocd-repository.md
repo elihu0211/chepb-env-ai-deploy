@@ -10,7 +10,7 @@ applies-to: staging, prod
 | 環境 | kube context | deploy key | 另需 |
 |------|--------------|------------|------|
 | staging | `default` | 可寫（Image Updater 以同一把 key 寫回 overlay 的 `images:`） | registry 憑證 `chepb-registry`（Image Updater 查 tag） |
-| prod | `twcc-prod` | **唯讀**（prod 不寫回，追 `prod/v*` tag，見 [release-prod.md](release-prod.md)） | 無 |
+| prod | `twcc-prod` | **唯讀**（prod 不寫回，追 `prod/v*` tag，見 [promote-prod.md](promote-prod.md)） | 無 |
 
 ## staging
 

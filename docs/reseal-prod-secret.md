@@ -5,7 +5,7 @@ applies-to: prod
 
 # 更新 prod 的應用機密
 
-`apps/overlays/prod/sealed-secrets/.env.prod.enc`（SOPS 加密）是 `chepb-app-secret`、`litellm-api-key-secret` 的來源。它在 `main` 變更時，CI 的 `reseal-prod-secret` 以 prod 的 sealed-secrets 公鑰憑證重新封裝，commit 回 `main`。prod 追 `prod/v*` tag，新的 SealedSecret 在下一次發版才上線（[release-prod.md](release-prod.md)）。
+`apps/overlays/prod/sealed-secrets/.env.prod.enc`（SOPS 加密）是 `chepb-app-secret`、`litellm-api-key-secret` 的來源。它在 `main` 變更時，CI 的 `reseal-prod-secret` 以 prod 的 sealed-secrets 公鑰憑證重新封裝，commit 回 `main`。prod 追 `prod/v*` tag，新的 SealedSecret 在下一次晉升才上線（[promote-prod.md](promote-prod.md)）。
 
 ## 前提：CI 變數（一次性）
 
@@ -29,7 +29,7 @@ controller 每 30 天換新金鑰並保留舊的，用較舊的憑證封裝仍�
 1. 編輯來源檔：`sops apps/overlays/prod/sealed-secrets/.env.prod.enc`
 2. 開 MR 合併進 `main`。
 3. `main` pipeline 的 `reseal-prod-secret` 會 commit `ci: reseal prod chepb-app-secret from SOPS source`。這個 commit 由 job token 推送、不會有自己的 pipeline。
-4. 發版：在包含該 commit 的 `main` pipeline（之後任何一條，例如下一個 Image Updater commit 的）按 `release-prod`；映像沒變時就是只發清單變更。
+4. 晉升：在包含該 commit 的 `main` pipeline（之後任何一條，例如下一個 Image Updater commit 的）按 `promote-prod`；映像沒變時就是只發清單變更。
 5. 確認 Secret 已更新：
 
    ```bash

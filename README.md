@@ -58,13 +58,13 @@ apps/
   → 程式碼庫 CI 建置映像（content-addressed tag）並推上 registry
   → staging：Argo CD Image Updater 偵測新 tag，把 apps/overlays/staging 的 images: commit 進本庫 main
     → Argo CD 依本庫 main 同步 staging
-  → prod（驗收、發版時由人按 release-prod）：映像釘 digest → 契約實檢與掃描 → 映像 MR 自動合併
+  → prod（驗收、晉升時由人按 promote-prod）：映像釘 digest → 契約實檢與掃描 → 映像 MR 自動合併
     → 建 prod/vX.Y.Z → Argo CD 追最高的 prod/v* tag 同步 prod
 ```
 
-- staging 追本庫 `main`；prod（`chepb-root` 與工作負載）追最高版本的 `prod/v*` tag，`main` 上的清單改動要等發版才進 prod。清單變更走 MR。
+- staging 追本庫 `main`；prod（`chepb-root` 與工作負載）追最高版本的 `prod/v*` tag，`main` 上的清單改動要等晉升才進 prod。清單變更走 MR。
 - 追溯某次部署：staging 看本庫 `main` 的 commit（Image Updater 的 commit 訊息列出映像與 tag）；prod 看 GitLab Environments 的 `production` 與 `prod/v*` tag 的訊息。
-- 發版、回退、演練見 [`docs/release-prod.md`](docs/release-prod.md)，理由見 [`docs/decisions.md`](docs/decisions.md)。
+- 晉升、回退、dry-run見 [`docs/promote-prod.md`](docs/promote-prod.md)，理由見 [`docs/decisions.md`](docs/decisions.md)。
 - Image Updater 的設定、tag 規則與限制見 [`clusters/staging-server/image-updater.yaml`](clusters/staging-server/image-updater.yaml)；憑證見 [`docs/argocd-repository.md`](docs/argocd-repository.md)。
 - prod 切換前仍追程式碼庫的 `deploy/prod` tag。
 
@@ -79,7 +79,7 @@ apps/
 | `kube-linter` | `rendered/`，設定在 `.kube-linter.yaml` |
 | `promtool-rules` | `promtool check rules` 與 `tests/prometheus-rules/*.test.yaml` |
 | `reseal-staging-secret`、`reseal-prod-secret` | `main` 上 `apps/overlays/<env>/sealed-secrets/.env.<env>.enc` 變更時重新封裝該區的 SealedSecret 並 commit 回 `main`（`ci/release/reseal-app-secret-commit.sh`）。需要 protected+masked 變數 `SOPS_AGE_KEY`、prod 另需 file 變數 `SEALED_SECRETS_CERT_PROD`（[`docs/reseal-prod-secret.md`](docs/reseal-prod-secret.md)），以及專案設定 CI/CD → Job token permissions 的 Allow Git push requests to the repository |
-| `release-prod`、`release-prod-rehearsal`、`rollback-prod` | `main` pipeline 上的手動 job（environment `production`）：發版（staging 映像釘 digest、契約實檢、container scan、映像 MR 自動合併、建 `prod/vX.Y.Z`）、演練、回退（[`docs/release-prod.md`](docs/release-prod.md)） |
+| `promote-prod`、`promote-prod-dry-run`、`rollback-prod` | `main` pipeline 上的手動 job（environment `production`）：晉升（staging 映像釘 digest、契約實檢、container scan、映像 MR 自動合併、建 `prod/vX.Y.Z`）、dry-run、回退（[`docs/promote-prod.md`](docs/promote-prod.md)） |
 
 ## 前提
 

@@ -22,13 +22,13 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile（ResourceQuota 的唯一真相） |
 | `ci/scripts/`、`ci/schemas/` | 部署門禁與 kubeconform 用的 vendored schema；路徑常數只在 `ci/scripts/_paths.py` |
-| `ci/release/` | 本庫 CI 的發布腳本：兩區機密重新封裝、prod 發版與回退（`release-prod`、`rollback-prod`） |
+| `ci/release/` | 本庫 CI 的發布腳本：兩區機密重新封裝、prod 晉升與回退（`promote-prod`、`rollback-prod`） |
 | `tests/prometheus-rules/` | PrometheusRule 的 promtool 單元測試 |
 | `scripts/ops/`、`scripts/keycloak-bootstrap/` | 叢集操作腳本、Keycloak 管理 client 與初始管理員的冪等建立 |
 
 - **base 不帶環境名**：環境差異（namespace、priorityClass、SealedSecret、對外路由、容量）只放 `overlays/<env>/`，用 patch 改 base，不複製一份 base。
-- **Image tag** 只寫在 `apps/overlays/<env>/kustomization.yaml` 的 `images:`。prod 的 `images:` 只由 `release-prod` 從 staging 解析成 digest 寫入，不手改（[`docs/release-prod.md`](docs/release-prod.md)）。
-- **prod 追 `prod/v*` tag**：prod 的 `chepb-root` 與工作負載都追最高版本的 `prod/vX.Y.Z`，`main` 上的任何改動（含共用的 base、`clusters/prod`）要等下一次發版才進 prod。`prod/*` tag 只由 `release-prod`／`rollback-prod` 建立，不移動、不刪除。
+- **Image tag** 只寫在 `apps/overlays/<env>/kustomization.yaml` 的 `images:`。prod 的 `images:` 只由 `promote-prod` 從 staging 解析成 digest 寫入，不手改（[`docs/promote-prod.md`](docs/promote-prod.md)）。
+- **prod 追 `prod/v*` tag**：prod 的 `chepb-root` 與工作負載都追最高版本的 `prod/vX.Y.Z`，`main` 上的任何改動（含共用的 base、`clusters/prod`）要等下一次晉升才進 prod。`prod/*` tag 只由 `promote-prod`／`rollback-prod` 建立，不移動、不刪除。
 - **新增 build root**（Argo CD 直接同步的目錄）要讓 `validate-kustomize.sh` 探索得到：放在 `<層>/overlays/<env>/`、`clusters/<env>/`，或由 `clusters/*/application-*.yaml` 的 `path` 指到。
 - 命名依共用 skill `name-files`；增改 `docs/` 前用 `structure-docs`。
 

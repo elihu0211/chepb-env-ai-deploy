@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# release-prod 第 1 步：決定這次要發的內容，對它跑契約實檢，備妥 container scan 的映像清單與豁免檔（promote/）。
+# promote-prod 第 1 步：決定這次要發的內容，對它跑契約實檢，備妥 container scan 的映像清單與豁免檔（promote/）。
 # prod 追最高版本的 prod/v* tag（docs/decisions.md D5）。
 #
 # 以本 pipeline 的 commit（CI_COMMIT_SHA，已過 validate）為基準，把 staging 的 images: 解析成 digest 寫進 prod
-# overlay。映像沒變、但 prod 渲染所讀的目錄與目前上線的 tag 不同時，照樣發版（清單變更只在發版時進 prod）。
+# overlay。映像沒變、但 prod 渲染所讀的目錄與目前上線的 tag 不同時，照樣晉升（清單變更只在晉升時進 prod）。
 # 兩者都沒變就不發。digest 只在這裡解析一次：掃描、契約實檢與最後合併的是同一組 digest（promote/images.yaml）。
 #
 # 掃描豁免（.trivyignore、security/vex/chepb.openvex.json）屬程式碼庫的掃描豁免治理，取程式碼庫 main：
@@ -19,8 +19,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$OUT"
 env_out() { printf '%s=%s\n' "$1" "$2" >> "$OUT/promote.env"; }
 : > "$OUT/promote.env"
-# 演練（release-prod-rehearsal）：照常開 MR、設 auto-merge、跑 pipeline，但 MR 是 draft、不會合併，也不建 prod tag。
-env_out PROMOTE_REHEARSAL "${PROMOTE_REHEARSAL:-false}"
+# dry-run（promote-prod-dry-run）：照常開 MR、設 auto-merge、跑 pipeline，但 MR 是 draft、不會合併，也不建 prod tag。
+env_out PROMOTE_DRY_RUN "${PROMOTE_DRY_RUN:-false}"
 env_out PROMOTE_SOURCE_SHA "${CI_COMMIT_SHA:?}"
 
 rc=0
@@ -45,7 +45,7 @@ done
 env_out PROMOTE_CHANGED "$changed"
 env_out PROMOTE_LIVE "$live"
 if [ "$changed" != "true" ]; then
-  echo "prod 已是 ${live} 的內容，staging 的映像也相同：不需發版。"
+  echo "prod 已是 ${live} 的內容，staging 的映像也相同：不需晉升。"
   exit 0
 fi
 git diff -- "$PROD" | tee "$OUT/prod-images.diff"

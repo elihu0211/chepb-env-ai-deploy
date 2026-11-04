@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# release-prod 第 3 步：把這次要發的內容合併進 main，在合併 commit 建 prod/vX.Y.Z（docs/release-prod.md 的版號
+# promote-prod 第 3 步：把這次要發的內容合併進 main，在合併 commit 建 prod/vX.Y.Z（docs/promote-prod.md 的版號
 # 規則）。Argo CD 追最高版本的 prod/v* tag（docs/decisions.md D5），建 tag 即上線，不需要再改任何清單。
 # 有新映像時先合併映像 MR、tag 建在它的合併 commit；只發清單變更時 tag 建在本 pipeline 的 commit（已過 validate）。
 #
@@ -9,13 +9,13 @@ set -euo pipefail
 # - push option 開 MR 並設 squash auto-merge：CI_JOB_TOKEN 能 push（專案設定 Allow Git push requests to the
 #   repository），不能呼叫 MR API。
 # - job token 的 push 不觸發 pipeline，而專案要求 pipeline 成功才能合併：以 CI_JOB_TOKEN 呼叫 trigger API 觸發
-#   分支 pipeline（.gitlab-ci.yml 的 workflow 放行 release-prod/* 的 trigger pipeline），它就是 MR 的 head pipeline。
+#   分支 pipeline（.gitlab-ci.yml 的 workflow 放行 promote-prod/* 的 trigger pipeline），它就是 MR 的 head pipeline。
 # - 專案是 fast-forward 合併，Image Updater 常推 main：main 前進而 MR 還沒合併時，在新 main 上重做、force push、
 #   重新觸發。合併的判準是 main 上的 prod overlay 與本分支相同（squash 會產生新 commit，不能比 SHA）。
-# CI_JOB_TOKEN 的身分是按下 release-prod 的人：建 protected tag prod/* 需要 Maintainer。
+# CI_JOB_TOKEN 的身分是按下 promote-prod 的人：建 protected tag prod/* 需要 Maintainer。
 #
-# 演練（PROMOTE_REHEARSAL=true）：映像 MR 加 draft，auto-merge 照設、pipeline 照跑，不會合併；只試推一個
-# rehearsal/<iid> tag 再刪掉，不建 prod tag。收尾見 docs/release-prod.md。
+# dry-run（PROMOTE_DRY_RUN=true）：映像 MR 加 draft，auto-merge 照設、pipeline 照跑，不會合併；只試推一個
+# dry-run/<iid> tag 再刪掉，不建 prod tag。收尾見 docs/promote-prod.md。
 
 OUT=promote
 # shellcheck disable=SC1091
@@ -27,21 +27,21 @@ fi
 
 PROD=apps/overlays/prod/kustomization.yaml
 IID="${CI_PIPELINE_IID:?}"
-BRANCH="release-prod/${IID}"
+BRANCH="promote-prod/${IID}"
 WAIT_SECONDS="${PROMOTE_WAIT_SECONDS:-2400}"
 POLL_SECONDS="${PROMOTE_POLL_SECONDS:-30}"
 API="${CI_API_V4_URL:?}/projects/${CI_PROJECT_ID:?}"
-REHEARSAL="${PROMOTE_REHEARSAL:-false}"
+DRY_RUN="${PROMOTE_DRY_RUN:-false}"
 TOOL="$(mktemp -d)"
 # 每輪都 checkout 新 main，工作樹裡的腳本會跟著換；先複製出來。
-cp "$(dirname "${BASH_SOURCE[0]}")"/{promote-images.py,prod_tags.py} ci/scripts/_registry.py "$TOOL/"
+cp "$(dirname "${BASH_SOURCE[0]}")"/{promote-images.py,prod_tags.py,gitlab-release.sh} ci/scripts/_registry.py "$TOOL/"
 cp "$OUT/images.yaml" "$TOOL/images.yaml"
 TAGS="$(awk '/newTag:/{t=$2; sub(/@.*/, "", t); printf "%s%s", sep, t; sep=" / "}' "$TOOL/images.yaml")"
 release_commit="$PROMOTE_SOURCE_SHA"
 
 if [ "$PROMOTE_IMAGES_CHANGED" = "true" ]; then
   draft=""
-  [ "$REHEARSAL" = true ] && draft="-o merge_request.draft"
+  [ "$DRY_RUN" = true ] && draft="-o merge_request.draft"
   title="ci: promote to prod (${TAGS})"
   deadline=$((SECONDS + WAIT_SECONDS))
   attempt=0
@@ -55,7 +55,7 @@ if [ "$PROMOTE_IMAGES_CHANGED" = "true" ]; then
     PYTHONPATH="$TOOL" python3 "$TOOL/promote-images.py" "$TOOL/images.yaml" "$PROD" || rc=$?
     case "$rc" in
       0) ;;
-      3) if [ "$attempt" -eq 1 ]; then echo "main 的 prod overlay 已是這組映像，以本 pipeline 的 commit 發版。"; break; fi
+      3) if [ "$attempt" -eq 1 ]; then echo "main 的 prod overlay 已是這組映像，以本 pipeline 的 commit 晉升。"; break; fi
          merged="$(git rev-parse origin/main)"; break ;;
       *) exit "$rc" ;;
     esac
@@ -72,14 +72,14 @@ MSG
       -o merge_request.create -o merge_request.target=main \
       -o merge_request.auto_merge -o merge_request.squash -o merge_request.remove_source_branch \
       -o merge_request.title="${title}" \
-      -o merge_request.description="由 release-prod 自動開立並合併（pipeline ${CI_PIPELINE_URL}）。CI 守門全綠即 squash auto-merge，合併後建 prod tag。" \
+      -o merge_request.description="由 promote-prod 自動開立並合併（pipeline ${CI_PIPELINE_URL}）。CI 守門全綠即 squash auto-merge，合併後建 prod tag。" \
       $draft
     echo "${BRANCH} 第 ${attempt} 輪：$(git rev-parse --short HEAD)（base $(git rev-parse --short "$base")）"
     pipeline="$(curl -fsS -X POST --form "token=${CI_JOB_TOKEN:?}" --form "ref=${BRANCH}" "${API}/trigger/pipeline")"
     pipeline_id="$(printf '%s' "$pipeline" | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')"
     echo "觸發 pipeline：$(printf '%s' "$pipeline" | python3 -c 'import json,sys;print(json.load(sys.stdin)["web_url"])')"
     if [ -n "$draft" ]; then
-      echo "演練：映像 MR 是 draft，不會合併。"
+      echo "dry-run：映像 MR 是 draft，不會合併。"
       break
     fi
     while :; do
@@ -108,11 +108,27 @@ MSG
 fi
 
 TAG="$(git ls-remote --tags origin 'refs/tags/prod/v*' | python3 "$TOOL/prod_tags.py" next)"
-if [ "$REHEARSAL" = true ]; then
-  git tag -f "rehearsal/${IID}" "$release_commit"
-  git push -q origin "refs/tags/rehearsal/${IID}"
-  git push -q origin --delete "refs/tags/rehearsal/${IID}"
-  echo "演練：job token 可推 tag（rehearsal/${IID} 已推並刪除）；正式會建 ${TAG} @ $(git rev-parse --short "$release_commit")。"
+# GitLab Release 的 description：原生的晉升紀錄與 changelog。
+NOTES="$OUT/release-notes.md"
+{
+  echo "## 晉升 ${TAG}"
+  echo
+  echo "- 上一版：${PROMOTE_LIVE}"
+  echo "- 來源 staging commit：${PROMOTE_SOURCE_SHA}（\`apps/overlays/staging\` 的 \`images:\`）"
+  echo "- tag 所在 commit：${release_commit}"
+  echo "- 掃描豁免（程式碼庫）：${PROMOTE_EXEMPTIONS_SHA:-（未掃描：映像與上一版相同）}"
+  echo "- Pipeline：${CI_PIPELINE_URL}"
+  echo
+  echo "### 映像"
+  echo
+  PYTHONPATH="$TOOL" python3 "$TOOL/promote-images.py" --table "$TOOL/images.yaml"
+} > "$NOTES"
+if [ "$DRY_RUN" = true ]; then
+  git tag -f "dry-run/${IID}" "$release_commit"
+  git push -q origin "refs/tags/dry-run/${IID}"
+  git push -q origin --delete "refs/tags/dry-run/${IID}"
+  echo "dry-run：job token 可推 tag（dry-run/${IID} 已推並刪除）；正式會建 ${TAG} @ $(git rev-parse --short "$release_commit")。"
+  PROMOTE_DRY_RUN=true bash "$TOOL/gitlab-release.sh" "$TAG" "$NOTES"
   exit 0
 fi
 git tag -a "$TAG" "$release_commit" -F - <<MSG
@@ -125,4 +141,5 @@ Pipeline: ${CI_PIPELINE_URL}
 Scan-Exemptions-Commit: ${PROMOTE_EXEMPTIONS_SHA:-（未掃描：映像與上一版相同）}
 MSG
 git push -q origin "refs/tags/${TAG}"
-echo "已發版 ${TAG} @ $(git rev-parse --short "$release_commit")（上一版 ${PROMOTE_LIVE}）；Argo CD 會改追這個 tag。"
+PROMOTE_DRY_RUN=false bash "$TOOL/gitlab-release.sh" "$TAG" "$NOTES"
+echo "已晉升 ${TAG} @ $(git rev-parse --short "$release_commit")（上一版 ${PROMOTE_LIVE}）；Argo CD 會改追這個 tag。"

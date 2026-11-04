@@ -308,8 +308,8 @@ replacements:
         fieldPaths:
           - data.KC_POST_LOGOUT_URIS
 
-# images: 由 release-prod 從 staging overlay 解析成 digest 寫入（ci/release/promote-images.py），不要手改；
-# 必須是本檔最後一個頂層鍵。發版與回退見 docs/release-prod.md。
+# images: 由 promote-prod 從 staging overlay 解析成 digest 寫入（ci/release/promote-images.py），不要手改；
+# 必須是本檔最後一個頂層鍵。晉升與回退見 docs/promote-prod.md。
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend

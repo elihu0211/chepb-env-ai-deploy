@@ -8,9 +8,9 @@ workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
-    # 發版映像 MR 的分支 pipeline：release-prod 以 CI_JOB_TOKEN 呼叫 trigger API 觸發（job token 的 push 不觸發
+    # 晉升映像 MR 的分支 pipeline：promote-prod 以 CI_JOB_TOKEN 呼叫 trigger API 觸發（job token 的 push 不觸發
     # pipeline），它是 MR 的 head pipeline，綠燈才會 auto-merge。
-    - if: $CI_PIPELINE_SOURCE == "pipeline" && $CI_COMMIT_BRANCH =~ /^release-prod\//
+    - if: $CI_PIPELINE_SOURCE == "pipeline" && $CI_COMMIT_BRANCH =~ /^promote-prod\//
   auto_cancel:
     on_new_commit: interruptible
 
@@ -36,7 +36,8 @@ default:
 stages:
   - validate
   - lint
-  - release
+  - secrets
+  - promote
 
 variables:
   # check-np-transition-safety／check-cnpg-storage-never-shrinks 要在淺 clone 裡找到 MR 的基準 commit。
@@ -47,7 +48,7 @@ variables:
   # 不追最新：新版接受的 PromQL 語法舊版 server 不一定認，閘門綠了叢集仍會載入失敗。
   IMG_PROMTOOL: "prom/prometheus:v3.3.1@sha256:e2b8aa62b64855956e3ec1e18b4f9387fb6203174a4471936f4662f437f04405"
   IMG_KUBE_LINTER: "stackrox/kube-linter:v0.8.3-alpine@sha256:b8311611c27032d4922bc67719225e373e4a0ab0c767bbdcf5f20a9306b1a3bb"
-  # 與程式碼庫 container-scan 同一版：release-prod 沿用它的工具與門檻，升版兩邊一起升。
+  # 與程式碼庫 container-scan 同一版：promote-prod 沿用它的工具與門檻，升版兩邊一起升。
   IMG_TRIVY: "aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f"
 
 # 建置每個 build root、跑部署門禁，並把渲染結果與 PrometheusRule 抽出的規則檔交給 lint 階段。
@@ -117,11 +118,11 @@ promtool-rules:
 # .env.<env>.enc（SOPS 加密的機密來源）在 main 變更時重新封裝 SealedSecret，commit 回 main。
 # 推送用 runner 預設 origin 的 CI_JOB_TOKEN（專案設定 CI/CD → Job token permissions →
 # Allow Git push requests to the repository）；權限等同觸發 pipeline 的人，main 只有 Maintainer 能推。
-# job token 的 push 不觸發 pipeline。staging 追 main，封裝後即同步；prod 追 prod/v* tag，下一次發版才生效。
+# job token 的 push 不觸發 pipeline。staging 追 main，封裝後即同步；prod 追 prod/v* tag，下一次晉升才生效。
 # 解密金鑰是 protected+masked 變數 SOPS_AGE_KEY（兩區同一把 age key）；封裝用各區控制器的公鑰憑證：
 # staging 取公開 URL，prod 取 file 型變數 SEALED_SECRETS_CERT_PROD（docs/reseal-prod-secret.md）。
 .reseal-secret:
-  stage: release
+  stage: secrets
   timeout: 10m
   needs: [{ job: validate, artifacts: false }]
   interruptible: false
@@ -155,13 +156,13 @@ reseal-prod-secret:
       changes:
         - apps/overlays/prod/sealed-secrets/.env.prod.enc
 
-# prod 發版：prod 追最高版本的 prod/v* tag（Argo CD semver tag tracking，docs/decisions.md D5），建 tag 即上線。
-# 何時發版由人決定（D6）：在 main pipeline 按 release-prod，之後全自動——staging 的 images: 解析成 digest 寫進 prod
+# prod 晉升：prod 追最高版本的 prod/v* tag（Argo CD semver tag tracking，docs/decisions.md D5），建 tag 即上線。
+# 何時晉升由人決定（D6）：在 main pipeline 按 promote-prod，之後全自動——staging 的 images: 解析成 digest 寫進 prod
 # → 契約實檢 → container scan → 映像 MR 自動合併 → 在合併 commit 建 prod/vX.Y.Z。任何一關失敗就停，prod 不變。
 # 全部在同一個手動 job 裡做：CI_JOB_TOKEN 的身分是按下 Run 的人（接在手動 job 之後的自動 job 用的是 pipeline 建立者），
-# 建 protected tag prod/* 與部署到 protected environment production 都要 Maintainer。步驟見 docs/release-prod.md。
-.release-prod:
-  stage: release
+# 建 protected tag prod/* 與部署到 protected environment production 都要 Maintainer。步驟見 docs/promote-prod.md。
+.promote-prod:
+  stage: promote
   tags: [windows-docker]
   timeout: 90m
   needs: [{ job: validate, artifacts: false }]
@@ -187,17 +188,17 @@ reseal-prod-secret:
     - apk add --no-cache -q bash git curl python3 py3-yaml
     - git config user.email "gitlab-ci@${CI_SERVER_HOST}" && git config user.name "${GITLAB_USER_NAME}"
   script:
-    - bash ci/release/prepare-prod-release.sh
-    - sh ci/release/scan-release-images.sh
-    - bash ci/release/publish-prod-release.sh
+    - bash ci/release/prepare-prod-promotion.sh
+    - sh ci/release/scan-promotion-images.sh
+    - bash ci/release/publish-prod-promotion.sh
   artifacts:
     when: always
     expire_in: 14 days
     paths:
       - promote/
 
-release-prod:
-  extends: .release-prod
+promote-prod:
+  extends: .promote-prod
   environment:
     name: production
     deployment_tier: production
@@ -207,20 +208,20 @@ release-prod:
       # 不按就不跑，main pipeline 不因此停在 blocked。
       allow_failure: true
 
-# 演練：同一條流程，映像 MR 是 draft（auto-merge 已設、pipeline 照跑、不會合併），不建 prod tag。
+# dry-run：同一條流程，映像 MR 是 draft（auto-merge 已設、pipeline 照跑、不會合併），不建 prod tag。
 # 不掛 environment：不留部署紀錄。手動 job 不能帶變數（專案設定），所以是獨立的 job。
-release-prod-rehearsal:
-  extends: .release-prod
+promote-prod-dry-run:
+  extends: .promote-prod
   variables:
-    PROMOTE_REHEARSAL: "true"
+    PROMOTE_DRY_RUN: "true"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
       when: manual
       allow_failure: true
 
-# 回退：回到目前上線內容的前一次發版，在那個 commit 建更高版號的 prod/v* tag（roll-forward），不動既有 tag。
+# 回退：回到目前上線內容的前一次晉升，在那個 commit 建更高版號的 prod/v* tag（roll-forward），不動既有 tag。
 rollback-prod:
-  stage: release
+  stage: promote
   timeout: 10m
   needs: []
   interruptible: false
@@ -236,6 +237,7 @@ rollback-prod:
   variables:
     GIT_DEPTH: "1"
   before_script:
+    - apk add --no-cache -q py3-yaml
     - git config user.email "gitlab-ci@${CI_SERVER_HOST}" && git config user.name "${GITLAB_USER_NAME}"
   script:
     - bash ci/release/rollback-prod.sh

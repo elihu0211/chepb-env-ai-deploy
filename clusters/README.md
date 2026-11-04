@@ -14,6 +14,6 @@
 - 每個環境的 repo 憑證 SealedSecret（`gitlab-chepb-repo-sealedsecret.yaml`）各自一份，不共用。
 - 環境 overlay 與 `base/` 平行而非放在它底下：kustomize 不允許 overlay 位於自己 base 的子目錄（root-cycle 偵測）。
 - 平台控制面（CNI、cert-manager 等）由獨立部署庫 `cluster-deploy` 管轄，本目錄只管業務應用。
-- `repoURL` 一律是本庫（來自 [`components/git-source`](../components/git-source/git-source.yaml)）。staging 追 `main`；prod 的 `chepb-root` 與工作負載追最高版本的 `prod/v*` tag（`targetRevision: v*`、`tagPrefix: prod/`，[`../docs/decisions.md`](../docs/decisions.md) D5），`clusters/prod/` 的改動也要等發版才生效。
+- `repoURL` 一律是本庫（來自 [`components/git-source`](../components/git-source/git-source.yaml)）。staging 追 `main`；prod 的 `chepb-root` 與工作負載追最高版本的 `prod/v*` tag（`targetRevision: v*`、`tagPrefix: prod/`，[`../docs/decisions.md`](../docs/decisions.md) D5），`clusters/prod/` 的改動也要等晉升才生效。
 - `chepb-root` 屬 `default` project，能建立哪些資源種類見 [`../AGENTS.md`](../AGENTS.md#safety) 的 Safety。
-- `staging-server/image-updater.yaml`：Argo CD Image Updater 把新映像寫回 `apps/overlays/staging`。prod 不用 Image Updater，映像經發版進 prod（[`../docs/release-prod.md`](../docs/release-prod.md)）。憑證見 [`../docs/argocd-repository.md`](../docs/argocd-repository.md)。
+- `staging-server/image-updater.yaml`：Argo CD Image Updater 把新映像寫回 `apps/overlays/staging`。prod 不用 Image Updater，映像經晉升進 prod（[`../docs/promote-prod.md`](../docs/promote-prod.md)）。憑證見 [`../docs/argocd-repository.md`](../docs/argocd-repository.md)。

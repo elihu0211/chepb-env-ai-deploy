@@ -62,3 +62,10 @@ applies-to: staging, prod
 - 決定：`ServerSideApply`＋`ServerSideDiff` 只比對、只寫清單有宣告的欄位；要讓某欄位歸別人管（autoscaler 經 scale 子資源寫的 replicas、controller 寫的 annotation），就不在清單宣告它，不加 ignore。來源是程式碼庫 196fd6dea8，與 KEDA 清單同一個 MR 進 `main`。
 - 生效：staging 合併即生效；prod 的 `chepb-root` 追 `prod/v*`（D5），在下一次晉升時與 KEDA 映像、清單一起生效，不會出現 Argo CD 物件與工作負載版本錯開。
 
+
+## D8 清單指名的 CLI 必須在映像的契約內，prod 等第一次晉升後再強制
+
+- 背景：Job／CronJob 以 `python -m chepb.cli.<模組>` 啟動，模組名打錯或被應用刪掉，要到排程跑起來才 `ModuleNotFoundError`。應用契約新增 `backend.cli_modules`（程式碼庫 !4711，由程式推導）。
+- 決定：`check-app-deploy-contract.py` 掃 `apps/` 所有 yaml 的 `chepb.cli.*` 引用，每一個都要在契約的 `cli_modules` 內；掃不到任何引用時視為守門空轉而失敗。
+- 強制範圍：`CLI_MODULES_REQUIRED_OVERLAYS` 目前只有 staging。prod 的 backend 映像早於該欄位，欄位缺席時只略過並印出訊息；清單 base 兩區共用，staging 驗的是同一批 CLI 名稱，沒有漏洞。
+- 待辦：第一次晉升把帶 `cli_modules` 的映像送進 prod 後，把 `apps/overlays/prod` 加進 `CLI_MODULES_REQUIRED_OVERLAYS`，讓缺欄位也變成錯誤。

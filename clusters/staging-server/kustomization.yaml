@@ -1,5 +1,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# 已改名為 ../staging/（docs/decisions.md D4）：chepb-root 改指 clusters/staging 並 Synced 後刪除本目錄。
 # staging-server 專屬 overlay：長期只跑 chepb-staging，正式區（chepb prod、langfuse-prod）
 # 移到 TWCC（各自獨立本地 ArgoCD，不跨叢集部署，見 handbook A05-TWCC-Production-Cutover）。
 #
@@ -30,7 +31,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/source/path
-        value: clusters/staging-server
+        value: clusters/staging
   # 整個 elements 陣列換成只留 staging（value 照抄 base 的 staging 元素）。
   # 用 replace 而非 test+remove(index)：不依賴 base 的 list 順序，base 插入
   # 第三個 env 或對調順序都不影響這裡——這裡本來就無視 base 現有內容，直接宣告

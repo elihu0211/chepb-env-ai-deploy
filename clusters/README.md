@@ -6,7 +6,7 @@
 
 | 環境 | 目錄 | 叢集位置 | 跑的 namespace | 叢集容量 profile |
 |------|------|----------|----------------|------------------|
-| staging | `staging-server/` | staging-server | `chepb-staging`、`langfuse` | [`../capacity/staging-server.yaml`](../capacity/staging-server.yaml) |
+| staging | `staging/` | staging-server | `chepb-staging`、`langfuse` | [`../capacity/staging-server.yaml`](../capacity/staging-server.yaml) |
 | prod | `prod/` | TWCC | `chepb`、`langfuse-prod` | [`../capacity/twcc-prod.yaml`](../capacity/twcc-prod.yaml) |
 
 - 兩個 overlay 對稱且互斥；新增環境時複製其中一份，換掉 env 與 `source.path` 即可。
@@ -16,4 +16,4 @@
 - 平台控制面（CNI、cert-manager 等）由獨立部署庫 `cluster-deploy` 管轄，本目錄只管業務應用。
 - `repoURL` 一律是本庫（來自 [`components/git-source`](../components/git-source/git-source.yaml)）。staging 追 `main`；prod 的 `chepb-root` 與工作負載追最高版本的 `prod/v*` tag（`targetRevision: v*`、`tagPrefix: prod/`，[`../docs/decisions.md`](../docs/decisions.md) D5），`clusters/prod/` 的改動也要等晉升才生效。
 - `chepb-root` 屬 `default` project，能建立哪些資源種類見 [`../AGENTS.md`](../AGENTS.md#safety) 的 Safety。
-- `staging-server/image-updater.yaml`：Argo CD Image Updater 把新映像寫回 `apps/overlays/staging`。prod 不用 Image Updater，映像經晉升進 prod（[`../docs/promote-prod.md`](../docs/promote-prod.md)）。憑證見 [`../docs/argocd-repository.md`](../docs/argocd-repository.md)。
+- `staging/image-updater.yaml`：Argo CD Image Updater 把新映像寫回 `apps/overlays/staging`。prod 不用 Image Updater，映像經晉升進 prod（[`../docs/promote-prod.md`](../docs/promote-prod.md)）。憑證見 [`../docs/argocd-repository.md`](../docs/argocd-repository.md)。

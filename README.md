@@ -6,7 +6,7 @@ chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於
 
 | 環境 | 叢集 | 同步來源 | 新映像怎麼上線 |
 |------|------|----------|----------------|
-| staging | staging-server | 本庫 `main`（`clusters/staging-server/`） | Argo CD Image Updater 寫回 overlay，自動上線 |
+| staging | staging-server | 本庫 `main`（`clusters/staging/`） | Argo CD Image Updater 寫回 overlay，自動上線 |
 | prod | TWCC | 本庫最高版本的 `prod/v*` tag（`clusters/prod/`） | 人按 `promote-prod`，見 [`docs/promote-prod.md`](docs/promote-prod.md) |
 
 ## 目錄結構
@@ -56,7 +56,7 @@ apps/
 - staging 追本庫 `main`；prod（`chepb-root` 與工作負載）追最高版本的 `prod/v*` tag，`main` 上的清單改動要等晉升才進 prod。清單變更走 MR。
 - 追溯某次部署：staging 看本庫 `main` 的 commit（Image Updater 的 commit 訊息列出映像與 tag）；prod 看 GitLab Environments 的 `production` 與 `prod/v*` tag 的訊息。
 - 晉升、回退、dry-run見 [`docs/promote-prod.md`](docs/promote-prod.md)，理由見 [`docs/decisions.md`](docs/decisions.md)。
-- Image Updater 的設定、tag 規則與限制見 [`clusters/staging-server/image-updater.yaml`](clusters/staging-server/image-updater.yaml)；憑證見 [`docs/argocd-repository.md`](docs/argocd-repository.md)。
+- Image Updater 的設定、tag 規則與限制見 [`clusters/staging/image-updater.yaml`](clusters/staging/image-updater.yaml)；憑證見 [`docs/argocd-repository.md`](docs/argocd-repository.md)。
 
 ## CI
 

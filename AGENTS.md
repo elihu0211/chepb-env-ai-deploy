@@ -18,7 +18,7 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 |------|------|
 | `apps/{base,components,overlays}/` | 應用層 Kustomize：`base/<unit>/` 一個部署單元一個目錄、與環境無關；`components/` 可選功能；`overlays/<env>/` 一個環境一個 overlay（`overlays/<env>/langfuse/` 是該區 Langfuse 的 infra prereqs） |
 | `infrastructure/{base,overlays}/` | 租戶自管的平台層：PostgreSQL（CNPG Cluster）、Valkey、SeaweedFS、namespace、RBAC、NetworkPolicy |
-| `clusters/{base,staging-server,prod}/` | Argo CD 物件：`base/` 兩個環境共用，環境目錄只放該環境的差異 |
+| `clusters/{base,staging,prod}/` | Argo CD 物件：`base/` 兩個環境共用，環境目錄只放該環境的差異 |
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile（ResourceQuota 的唯一真相） |
 | `ci/scripts/`、`ci/schemas/` | 部署門禁與 kubeconform 用的 vendored schema；路徑常數只在 `ci/scripts/_paths.py` |

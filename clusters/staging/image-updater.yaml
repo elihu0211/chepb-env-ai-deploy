@@ -1,0 +1,91 @@
+# 新映像自動上線：Argo CD Image Updater 監看 registry，程式碼庫 main 推出新映像後，把
+# apps/overlays/staging/kustomization.yaml 的 `images:` commit 進本庫 main，Argo CD 再依 git 同步。
+#
+# write-back 用 `git`：staging 跑的版本始終等於本庫 main，上線紀錄就是本庫的 commit。寫回沿用
+# Argo CD 讀本庫的同一把 SSH deploy key（須有 write access 並放行 main 保護分支，見
+# docs/argocd-repository.md）——程式碼庫的 CI 不碰本庫，也不需要任何 token。
+#
+# tag 是 content-addressed（`<前綴>-<16 位內容雜湊>`），沒有版本序，故依建置時間取最新。
+# 只有 main push 會推映像（MR pipeline 只建不推），所以 registry 上最新建置的 tag 就是 main 最新的內容。
+# 限制：內容與既有 tag 相同時（例如 revert 回上一版）不會重建，最新建置仍是被 revert 的那顆，
+# 此時要以 MR 手動把 overlay 的 newTag 改回去。
+#
+# forceUpdate：不依賴 Application 的 status.summary.images 判斷「映像正在執行」（各 CronJob 的
+# 舊 Job 會讓同一映像出現多個 tag），每輪都依 registry 計算目標 tag；檔案沒變就不 commit。
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: chepb-staging
+  namespace: argocd
+spec:
+  # Application 所在的 namespace（chepb-apps-staging 由 ApplicationSet 建在 argocd）。
+  namespace: argocd
+  writeBackConfig:
+    method: git
+    gitConfig:
+      branch: main
+      # 改 apps/overlays/staging/kustomization.yaml 的 `images:`，與手動 `kustomize edit set image` 同一處。
+      writeBackTarget: "kustomization:/apps/overlays/staging"
+  applicationRefs:
+    - namePattern: chepb-apps-staging
+      commonUpdateSettings:
+        updateStrategy: newest-build
+        forceUpdate: true
+        # registry 是私有的。Secret 放在 Image Updater 所在的 argocd namespace，用程式碼庫專案的
+        # deploy token（read_registry），見 docs/argocd-repository.md。
+        pullSecret: pullsecret:argocd/chepb-registry
+      # manifestTargets 的 name 是 apps/base/ 裡的佔位映像名稱（由 overlay 的 `images:` 解析成
+      # registry 路徑）；allowTags 對齊程式碼庫 scripts/ci/build-app-image.sh 產生的 tag。
+      # 每張映像都明寫 updateStrategy：v1.3.1 的映像層 commonUpdateSettings 一出現，策略就退回
+      # 預設的 semver，不繼承上面這層（2026-11-04 切換當天實測，log 為「matched by the semver strategy」）。
+      images:
+        - alias: backend
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
+          commonUpdateSettings:
+            updateStrategy: newest-build
+            allowTags: "regexp:^bk-[0-9a-f]{16}$"
+          manifestTargets:
+            kustomize:
+              name: backend
+        - alias: frontend
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
+          commonUpdateSettings:
+            updateStrategy: newest-build
+            allowTags: "regexp:^fe-[0-9a-f]{16}$"
+          manifestTargets:
+            kustomize:
+              name: frontend
+        - alias: embedding
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
+          commonUpdateSettings:
+            updateStrategy: newest-build
+            allowTags: "regexp:^emb-[0-9a-f]{16}$"
+          manifestTargets:
+            kustomize:
+              name: embedding
+        - alias: basemap
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
+          commonUpdateSettings:
+            updateStrategy: newest-build
+            allowTags: "regexp:^bm-[0-9a-f]{16}$"
+          manifestTargets:
+            kustomize:
+              name: basemap
+        - alias: parse-worker
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
+          commonUpdateSettings:
+            updateStrategy: newest-build
+            allowTags: "regexp:^pw-[0-9a-f]{16}$"
+          manifestTargets:
+            kustomize:
+              name: parse-worker
+        # Keycloak 的 tag 是版本號（`<KC 版本>-events-<keycloak-events 版本>`），同一個 tag 會隨
+        # base 映像重建而換 digest：追這個 tag 的 digest。版本升級（tag 改變）時改這裡的 imageName。
+        # base 已把 `kc` 換成完整 registry 路徑，overlay 的 `images:` 以完整路徑覆寫。
+        - alias: kc
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc:26.7.0-events-0.57
+          commonUpdateSettings:
+            updateStrategy: digest
+          manifestTargets:
+            kustomize:
+              name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc

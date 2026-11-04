@@ -5,7 +5,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # prod 環境的 overlay：跑在 TWCC 的正式區叢集，只跑 chepb prod（含 langfuse-prod）。
-# 跟 ../staging-server/ 對稱、互斥——兩個環境在各自獨立的叢集與本地 Argo CD，不跨叢集部署。
+# 跟 ../staging/ 對稱、互斥——兩個環境在各自獨立的叢集與本地 Argo CD，不跨叢集部署。
 #
 # 平台控制面與 internal-access-proxy 已完全解耦移交至獨立部署庫 cluster-deploy
 # （由 cluster-root App-of-Apps 管轄）。本 overlay 僅管理業務應用。

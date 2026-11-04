@@ -4,7 +4,7 @@ kind: Component
 #
 # ⚠ 只在真正的 build root 宣告本 component 的 `components:`
 # （目前是 clusters/base；Argo CD 自身已移至 cluster-deploy）。
-# clusters/{prod,staging-server} 透過 `resources: - ../base` 遞迴繼承了
+# clusters/{prod,staging} 透過 `resources: - ../base` 遞迴繼承了
 # clusters/base 已經套用的這份 component 產物，若在那裡「再」宣告一次
 # `components: -../../components/git-source` 會撞 kustomize
 # 「may not add resource with an already registered id: ConfigMap.v1.[noGrp]/git-source」

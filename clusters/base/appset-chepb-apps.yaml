@@ -40,7 +40,7 @@ spec:
       source:
         repoURL: git@gitlab.com:thuaisse-lab/chepb-deploy.git
         # staging 追 main：映像 tag 由 Argo CD Image Updater 寫回 overlay 的 `images:`
-        # （clusters/staging-server/image-updater.yaml），清單變更走 MR。prod 追 prod/v* tag，只在晉升時前進
+        # （clusters/staging/image-updater.yaml），清單變更走 MR。prod 追 prod/v* tag，只在晉升時前進
         # （docs/promote-prod.md）。程式碼庫與清單要一起改時依「清單先行」。
         targetRevision: "{{.targetRevision}}"
         tagPrefix: "{{.tagPrefix}}"

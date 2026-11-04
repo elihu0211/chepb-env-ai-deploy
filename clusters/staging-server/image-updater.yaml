@@ -36,10 +36,13 @@ spec:
         pullSecret: pullsecret:argocd/chepb-registry
       # manifestTargets 的 name 是 apps/base/ 裡的佔位映像名稱（由 overlay 的 `images:` 解析成
       # registry 路徑）；allowTags 對齊程式碼庫 scripts/ci/build-app-image.sh 產生的 tag。
+      # 每張映像都明寫 updateStrategy：v1.3.1 的映像層 commonUpdateSettings 一出現，策略就退回
+      # 預設的 semver，不繼承上面這層（2026-11-04 切換當天實測，log 為「matched by the semver strategy」）。
       images:
         - alias: backend
           imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
           commonUpdateSettings:
+            updateStrategy: newest-build
             allowTags: "regexp:^bk-[0-9a-f]{16}$"
           manifestTargets:
             kustomize:
@@ -47,6 +50,7 @@ spec:
         - alias: frontend
           imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
           commonUpdateSettings:
+            updateStrategy: newest-build
             allowTags: "regexp:^fe-[0-9a-f]{16}$"
           manifestTargets:
             kustomize:
@@ -54,6 +58,7 @@ spec:
         - alias: embedding
           imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
           commonUpdateSettings:
+            updateStrategy: newest-build
             allowTags: "regexp:^emb-[0-9a-f]{16}$"
           manifestTargets:
             kustomize:
@@ -61,6 +66,7 @@ spec:
         - alias: basemap
           imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
           commonUpdateSettings:
+            updateStrategy: newest-build
             allowTags: "regexp:^bm-[0-9a-f]{16}$"
           manifestTargets:
             kustomize:
@@ -68,6 +74,7 @@ spec:
         - alias: parse-worker
           imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
           commonUpdateSettings:
+            updateStrategy: newest-build
             allowTags: "regexp:^pw-[0-9a-f]{16}$"
           manifestTargets:
             kustomize:

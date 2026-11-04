@@ -277,6 +277,8 @@ spec:
     customQueriesConfigMap:
       - name: cnpg-default-monitoring
         key: queries
+      - name: chepb-kb-queue-monitoring
+        key: queries
 
   backup:
     barmanObjectStore:

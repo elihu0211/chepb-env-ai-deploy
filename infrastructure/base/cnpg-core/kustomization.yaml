@@ -2,6 +2,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - cluster-postgres.yaml
+  - monitoring-kb-queue.yaml
   - pooler-rw.yaml
   - pooler-session.yaml
   - database-app.yaml

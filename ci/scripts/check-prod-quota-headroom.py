@@ -76,6 +76,7 @@ from _capacity_manifest_lib import (  # noqa: E402
     hpa_max_replicas,
     load_docs,
     parse_cpu,
+    online_replicas,
     unsuspended_heavy_cron_cpu,
     parse_mem,
     pod_effective_requests,
@@ -204,6 +205,7 @@ def cpu_bound_runnable(
     各自合規（embedding 有自己的 limits 守門、worker 有自己的 limits）不代表加總放得下：
     2026-10-10 全節點約 40 條可運行執行緒對 14.8 核（PSI 0.96）；10/14～10/22 解析時段證據閘門
     P50 慢 20%。CPU 權重只分時間片，擋不住批次佔用同一顆實體核心，所以上限要用加總守。
+    *worker_reps* 是有人在線時同時跑的副本數（`online_replicas`）：KEDA 只在沒人使用時多開。
     """
     return max(thread_budget - 1, 0) + capacity_max + worker_reps * worker_cpu + cron_cpu
 
@@ -297,7 +299,8 @@ def evaluate(docs: list[dict], profile: dict) -> tuple[int, dict]:
         else:
             info("OK: EMBEDDING_THREAD_BUDGET matches profile and ≤ allocatable.cpu")
 
-        w_reps, w_cpu = parse_worker_cpu(docs)
+        manifest_reps, w_cpu = parse_worker_cpu(docs)
+        w_reps = online_replicas(docs, PARSE_WORKER[1], manifest_reps)
         if w_reps and w_cpu <= 0:
             error(f"{PARSE_WORKER[0]}/{PARSE_WORKER[1]} has no limits.cpu — its CPU cannot be bounded against embedding")
             rc = 1
@@ -498,6 +501,23 @@ def selftest() -> int:
     )
     if parse_worker_cpu(worker) != (2, 3.0) or parse_worker_cpu(docs) != (0, 0.0):
         error(f"selftest: parse_worker_cpu read {parse_worker_cpu(worker)} (init containers must not count)")
+        return 1
+    # 線上閘門：公式在有人使用時把副本釘在 1，加總只算 1 個；拿掉閘門就照上限 3 算。
+    gated = load_docs(
+        "kind: ScaledObject\nmetadata: {name: parse-worker}\nspec:\n  scaleTargetRef: {name: chepb-parse-worker}\n"
+        "  minReplicaCount: 1\n  maxReplicaCount: 3\n"
+        "  advanced: {scalingModifiers: {formula: 'online > 0 ? 1 : backlog'}}\n"
+        "  triggers: [{type: prometheus, name: backlog}, {type: prometheus, name: online}]\n"
+    )
+    ungated = load_docs(
+        "kind: ScaledObject\nmetadata: {name: parse-worker}\nspec:\n  scaleTargetRef: {name: chepb-parse-worker}\n"
+        "  minReplicaCount: 1\n  maxReplicaCount: 3\n  triggers: [{type: prometheus, name: backlog}]\n"
+    )
+    if online_replicas(gated, "chepb-parse-worker", 1) != 1 or online_replicas(ungated, "chepb-parse-worker", 1) != 3:
+        error("selftest: online_replicas must honour only the online gate (otherwise maxReplicaCount)")
+        return 1
+    if online_replicas(docs, "chepb-parse-worker", 2) != 2:
+        error("selftest: without a ScaledObject online_replicas must be the manifest replicas")
         return 1
     info("selftest OK")
     return 0

@@ -69,6 +69,6 @@ resources:
 
   - servicemonitor.yaml
   # ScaledObject（KEDA，以閘門飽和度擴縮）— 單一定義來源，prod/staging 皆透過 `- ../../base` 繼承同一份。
-  # replicas 基準值 2 由 components/backend-ha 的 patch 負責。
+  # 副本數只由它的 minReplicaCount／maxReplicaCount 決定，Deployment 不寫 replicas。
   - scaledobject.yaml
   - pdb-backend.yaml

@@ -1,0 +1,28 @@
+# 解析佇列深度成為 Prometheus 指標（cnpg_kb_parse_queue_ready{entrypoint}），供 KEDA 擴縮 parse worker
+#（apps/base/parse-worker/scaledobject.yaml）。由 CNPG 內建的 exporter 在資料庫裡直接查，KEDA 不必另外拿資料庫連線與密碼。
+#
+# ready＝現在就能領或正在處理的工作（queued／picked，且 execute_after 已到）：還沒到時間的重排（補圖重試冷卻）不算積壓。
+# cnpg.io/reload：改了查詢 CNPG 會熱載入，不重啟資料庫。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-kb-queue-monitoring
+  labels:
+    cnpg.io/reload: ""
+data:
+  queries: |
+    kb_parse_queue:
+      query: |
+        SELECT entrypoint, count(*) AS ready
+          FROM kb_queue.pgqueuer
+         WHERE status IN ('queued', 'picked') AND execute_after <= now()
+         GROUP BY entrypoint
+      target_databases:
+        - app
+      metrics:
+        - entrypoint:
+            usage: LABEL
+            description: PgQueuer entrypoint
+        - ready:
+            usage: GAUGE
+            description: 現在就能領或正在處理的解析工作數

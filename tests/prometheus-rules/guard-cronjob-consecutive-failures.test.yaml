@@ -11,11 +11,11 @@ tests:
     input_series:
       # */10：上次排程 t=0，下次 t=600 → 週期 600s，門檻 max(1800,1800)=1800s
       # 最後成功停在 t=0；之後一直沒成功（連續失敗）
-      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-offpeak-burst-controller"}'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-bootstrap-admin-reference"}'
         values: '1x120'
-      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-offpeak-burst-controller"}'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-bootstrap-admin-reference"}'
         values: '0x120'
-      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-offpeak-burst-controller"}'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-bootstrap-admin-reference"}'
         values: '600x120'
       # 單次失敗自癒：最後成功時間每分鐘跟著時間走
       - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-housekeeping-frequent"}'
@@ -71,7 +71,7 @@ tests:
           - exp_labels:
               severity: critical
               namespace: chepb
-              cronjob: chepb-offpeak-burst-controller
+              cronjob: chepb-bootstrap-admin-reference
             exp_annotations:
-              summary: "守門 CronJob chepb-offpeak-burst-controller 連續約三輪沒有成功（chepb）"
-              description: "chepb/chepb-offpeak-burst-controller 距上次成功執行已 44m 59s，超過三個排程週期（最低 30 分鐘）。單次失敗下一輪會自癒， 連續失敗代表守門功能停擺。查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）； 確定不需要時暫停該 CronJob（suspend），暫停的不會告警。"
+              summary: "守門 CronJob chepb-bootstrap-admin-reference 連續約三輪沒有成功（chepb）"
+              description: "chepb/chepb-bootstrap-admin-reference 距上次成功執行已 44m 59s，超過三個排程週期（最低 30 分鐘）。單次失敗下一輪會自癒， 連續失敗代表守門功能停擺。查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）； 確定不需要時暫停該 CronJob（suspend），暫停的不會告警。"

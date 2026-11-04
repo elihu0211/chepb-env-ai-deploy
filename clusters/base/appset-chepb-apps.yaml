@@ -49,42 +49,6 @@ spec:
         server: "{{.server}}"
         namespace: "{{.namespace}}"
       revisionHistoryLimit: 10
-      ignoreDifferences:
-        - group: gateway.networking.k8s.io
-          kind: HTTPRoute
-          jsonPointers:
-            - /metadata/annotations/argocd.argoproj.io~1tracking-id
-        # k3s controller (manager="k3s", op=Update) injects an initContainer
-        # without a "name" field into dry-run Apply responses, violating SSA
-        # associative-list rules and causing ComparisonError.
-        # managedFieldsManagers strips k3s-owned fields from the dry-run
-        # response before ArgoCD parses them, allowing ServerSideDiff to work.
-        # 離峰控制器每 10 分鐘改 chepb-parse-worker 的副本數與回填槽位。
-        # 這兩個欄位不跟 git 對齊，否則 selfHeal 會把爆發縮回 overlay 的 1。
-        - group: apps
-          kind: Deployment
-          name: chepb-parse-worker
-          jqPathExpressions:
-            - .spec.replicas
-            - .spec.template.spec.containers[] | select(.name == "parse-worker") | .env[] | select(.name == "KB_PARSE_BACKFILL_CONCURRENCY") | .value
-        # 離峰把嵌入執行緒從 ConfigMap 改成字面值，尖峰再還原。selfHeal 不能把這筆改回去。
-        - group: apps
-          kind: Deployment
-          name: chepb-embedding
-          jqPathExpressions:
-            - .spec.template.spec.containers[] | select(.name == "embedding") | .env[] | select(.name == "EMBEDDING_NUM_THREADS")
-        - group: apps
-          kind: Deployment
-          managedFieldsManagers:
-            - k3s
-        - group: apps
-          kind: StatefulSet
-          managedFieldsManagers:
-            - k3s
-        - group: batch
-          kind: CronJob
-          managedFieldsManagers:
-            - k3s
       syncPolicy:
         automated:
           selfHeal: true
@@ -92,9 +56,10 @@ spec:
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true
-          # ignoreDifferences 預設只拿來算 diff。ServerSideApply 仍把 git 的整份期望狀態寫入，
-          # 離峰改過的副本數與回填槽位會被蓋回 overlay 的 1。2026-11-02 21:22 正式區同步新映像時發生過。
-          - RespectIgnoreDifferences=true
+          # 不用 ignoreDifferences／RespectIgnoreDifferences：ServerSideApply＋ServerSideDiff 只比對、
+          # 只寫清單有宣告的欄位，別人擁有的欄位（autoscaler 經 scale 子資源寫的 replicas、
+          # controller 寫的 revision annotation）本來就不在 diff 裡。要讓某欄位歸別人管，
+          # 就不要在清單宣告它，不要再加 ignore。
           # ⚠ 勿加 Force=true：它是 conflict 時 delete/recreate 的 destructive client-side
           #   選項，若 app overlay 之後納入大型 CRD 會走破壞性路徑。ServerSideApply 已能
           #   取得 field ownership（涵蓋原本想用 Force 解決的 kubectl drift），故毋須 Force。

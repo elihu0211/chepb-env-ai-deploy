@@ -3,7 +3,9 @@ kind: Deployment
 metadata:
   name: chepb-backend
 spec:
-  replicas: 1
+  # 不寫 replicas：副本數歸 KEDA ScaledObject（base/backend/scaledobject.yaml 的 minReplicaCount）。
+  # 清單宣告了 replicas，Argo CD（ServerSideApply）就成為該欄位的擁有者，每次同步都寫回清單值、
+  # 砍掉 KEDA 擴出來的 pod。不宣告，欄位只歸 KEDA 建的 HPA 所有（KEDA／Argo CD 官方作法）。
   # 預設 600 秒對這個 Deployment 太短：run-migrations 是 init container，第一個新版 pod 要等它跑完
   # 才算有進度，而資料遷移合法地可能很久——2026-10-02 `reg.penalty_cases` 全表 16 萬列改 PK，
   # prod 實測 17 分鐘（本機同 DDL 量測外推只有 8–10 分鐘，prod 磁碟慢約一倍），超過期限後

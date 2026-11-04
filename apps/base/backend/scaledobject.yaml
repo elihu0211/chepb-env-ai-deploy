@@ -15,7 +15,8 @@
 #
 # 縮容慢：串流一題可達數十秒、優雅關閉最長 340 秒，縮容穩定窗 300 秒，避免來回抖動；
 # 擴容不設穩定窗（飽和代表使用者正在被拒），一次最多翻倍。
-# minReplicaCount 2 的理由同原 HPA（真實冗餘），replicas 基準值見 components/backend-ha。
+# minReplicaCount 2 的理由同原 HPA（真實冗餘），也是 backend 副本數唯一的下限來源：
+# Deployment 刻意不寫 replicas（寫了會在每次 Argo CD 同步時蓋掉 KEDA 的決定）。
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:

@@ -8,8 +8,7 @@ metadata:
     # 自成一體的映像（backend/Dockerfile.parse-worker）；Docling 模型與 OCR 資產在映像內，執行期不連外。
     ignore-check.kube-linter.io/no-read-only-root-fs: "Docling／ONNX 在 /tmp 與 HOME 下寫快取"
 spec:
-  # 0＝映像尚未建出前不排程。映像進 registry、overlay 的 tag 改成真值時，由 overlay 把副本數改成 1。
-  replicas: 0
+  # 不寫 replicas：副本數歸 KEDA（scaledobject.yaml）管，下限是它的 minReplicaCount。
   # 單一長任務的處理器：先停舊再起新，避免兩個副本在滾動期間同時佔住記憶體；任務在停機時由 PgQueuer 心跳逾時後接手（檢查點續跑）。
   strategy:
     type: Recreate
@@ -68,10 +67,9 @@ spec:
               value: worker
             - name: EMBEDDING_SERVICE_URL
               value: http://chepb-embedding:80
-            # 並行上限是 PgQueuer 在資料庫層全艦隊強制的值：同一 entrypoint 的所有副本必須相同。
+            # 互動佇列的全艦隊上限（PgQueuer 在資料庫層強制）。回填不設上限：每個副本同時只領一份，
+            # 副本數由 KEDA 依積壓與線上負載決定（scaledobject.yaml）。
             - name: KB_PARSE_INTERACTIVE_CONCURRENCY
-              value: "1"
-            - name: KB_PARSE_BACKFILL_CONCURRENCY
               value: "1"
             # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket（W3 的 Secret chepb-kb-sources-s3）。
             # optional：Secret 尚未建立時 pod 照常啟動，取原檔時以 storage_missing 失敗而不是起不來。
@@ -113,12 +111,14 @@ spec:
           resources:
             # 記憶體由「每個子行程處理幾批」決定而不隨頁數增長（IsolatedPageParser）。本機 442 頁掃描檔實測
             # 子行程峰值約 3GB；request 取 3Gi、limit 8Gi 留給 Docling＋ONNX 同時載入的瞬間。x86 叢集實測後收斂。
+            # CPU request 刻意低：多開的副本只在沒人使用時存在（KEDA），有人回來的那幾十秒裡，
+            # CFS 權重讓線上的 backend／embedding 先拿到時間片。
             requests:
-              cpu: "2"
+              cpu: "250m"
               memory: "3Gi"
             limits:
-              # CPU 上限是給 check-prod-quota-headroom 的 cpu-bound 加總守門用：沒有上限就不知道解析時段
-              # 會跟 embedding 推論搶多少核。
+              # CPU 上限是給 check-prod-quota-headroom 的 cpu-bound 加總守門用：有人在線時同時跑的副本數
+              #（scaledobject.yaml 的線上閘門）× 上限，必須跟 embedding 推論一起放進節點。
               # ≥ 2：頁面 pool 在 1 核會死鎖。
               cpu: "3"
               memory: "8Gi"

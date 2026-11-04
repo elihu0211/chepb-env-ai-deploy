@@ -87,6 +87,7 @@ from _capacity_manifest_lib import (  # noqa: E402
     pod_template_spec,
     set_quota_hard,
     cpu_bound_total,
+    online_replicas,
     deployment_cpu_limit,
     embedding_runtime,
     unsuspended_heavy_cron_cpu,
@@ -155,7 +156,8 @@ def _cpu_bound_error(docs: list[dict], alloc_cpu: float) -> str | None:
     _reps, budget, resolved, capacity_max = embedding_runtime(docs, NAMESPACE)
     if not resolved or budget is None:
         return None
-    worker_reps, worker_cpu = deployment_cpu_limit(docs, NAMESPACE, "chepb-parse-worker")
+    manifest_reps, worker_cpu = deployment_cpu_limit(docs, NAMESPACE, "chepb-parse-worker")
+    worker_reps = online_replicas(docs, "chepb-parse-worker", manifest_reps)
     cron_rows = unsuspended_heavy_cron_cpu(docs, namespace=NAMESPACE)
     cron_cpu = sum(cpu_v for _, cpu_v in cron_rows)
     runnable = cpu_bound_total(parse_cpu(budget), capacity_max, worker_reps, worker_cpu, cron_cpu)

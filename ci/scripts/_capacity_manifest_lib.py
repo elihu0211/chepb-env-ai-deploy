@@ -318,6 +318,26 @@ def deployment_cpu_limit(docs: list[dict], namespace: str, name: str) -> tuple[i
     return 0, 0.0
 
 
+def online_replicas(docs: list[dict], name: str, manifest_replicas: int) -> int:
+    """有人在線上使用時，這個 Deployment 同時跑的副本數——CPU 加總守門用的就是這個數。
+
+    沒有 ScaledObject：manifest 的 replicas。ScaledObject 以 ``online > 0 ? N : …`` 把線上負載期間
+    釘在 N（KEDA 的 scalingModifiers.formula，見 apps/base/parse-worker/scaledobject.yaml）：用 N。
+    其餘 ScaledObject 一律取 maxReplicaCount（最壞情況）——公式拿掉線上閘門，加總就會照上限算而擋下。
+    """
+    for d in docs:
+        spec = d.get("spec") or {}
+        if d.get("kind") != "ScaledObject" or (spec.get("scaleTargetRef") or {}).get("name") != name:
+            continue
+        formula = str(((spec.get("advanced") or {}).get("scalingModifiers") or {}).get("formula") or "")
+        gated = re.fullmatch(r"\s*online\s*>\s*0\s*\?\s*(\d+)\s*:.+", formula)
+        triggers = {t.get("name") for t in spec.get("triggers") or []}
+        if gated and "online" in triggers:
+            return int(gated.group(1))
+        return int(spec.get("maxReplicaCount", spec.get("minReplicaCount", manifest_replicas)))
+    return manifest_replicas
+
+
 def cpu_bound_total(
     thread_budget: float, capacity_max: int, worker_reps: int, worker_cpu: float, cron_cpu: float = 0.0
 ) -> float:

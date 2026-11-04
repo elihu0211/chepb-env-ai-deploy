@@ -53,3 +53,11 @@ applies-to: staging, prod
 - 名稱：環境之間的晉升叫 promote（job、stage）；release 只指版本 tag 與 GitLab Release。目錄與 tag 用 `prod`，GitLab environment 用官方 tier 名稱 `production`（[promote-prod.md](promote-prod.md)）。
 - 對照：staging 是 continuous deployment（Image Updater 偵測到新映像就上線）；prod 是 continuous delivery（隨時可發，發不發由人決定）。
 - 被否決：prod 也用 Image Updater 自動上線（繞過晉升時機的決定，也繞過只在晉升時跑的 container scan）。
+
+## D7 Argo CD 的欄位擁有權交給 SSA，不用 ignoreDifferences
+
+- 狀態：已採用（2026-11-04）
+- 背景：parse worker 的副本數原本由離峰控制器改寫，ApplicationSet 以 ignoreDifferences 加 `RespectIgnoreDifferences=true` 讓 Argo CD 不蓋回；改由 KEDA 擴縮後，這套忽略規則沒有存在的理由。
+- 決定：`ServerSideApply`＋`ServerSideDiff` 只比對、只寫清單有宣告的欄位；要讓某欄位歸別人管（autoscaler 經 scale 子資源寫的 replicas、controller 寫的 annotation），就不在清單宣告它，不加 ignore。來源是程式碼庫 196fd6dea8，與 KEDA 清單同一個 MR 進 `main`。
+- 生效：staging 合併即生效；prod 的 `chepb-root` 追 `prod/v*`（D5），在下一次晉升時與 KEDA 映像、清單一起生效，不會出現 Argo CD 物件與工作負載版本錯開。
+

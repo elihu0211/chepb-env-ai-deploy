@@ -5,9 +5,6 @@ kind: Kustomization
 # Secrets: SealedSecret（bitnami-labs/sealed-secrets）管理，加密後 commit 進 Git。
 # ESO ExternalSecret → Vault 架構已移除（單叢集不需要 Vault + ESO）。
 namespace: chepb-staging
-replicas:
-  - name: chepb-parse-worker
-    count: 1
 # chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）與
 # chepb-frontend-config 名稱帶內容 hash，理由見 ../../base/backend/kustomization.yaml 開頭。
 configMapGenerator:
@@ -80,14 +77,21 @@ components:
   - ../../../components/cluster-domain
   # Surge-first rollout strategy 單一定義來源，跟 prod overlay 共用同一份。
   - ../../components/rollout-surge-first
-  # chepb-backend replicas 基準值 2 — 單一定義來源，跟 prod overlay 共用同一份
-  # （見該 component 檔頭，說明為何不能直接放進 base/kustomization.yaml 的 patches:）。
-  - ../../components/backend-ha
   # golden eval 一次性 Job 範本（CronJob suspend＋Service／ServiceMonitor），兩區共用；
   # 與 chepb-backend 同源的部分由下方 replacements 帶入。觸發用 scripts/ops/run-golden-eval.sh。
   - ../../components/golden-eval
 patches:
-  - path: patches/patch-offpeak-burst-cpu-budget.yaml
+  # parse worker 沒人使用時最多開幾個（KEDA）。上限由這一區的服務配額決定：每個副本 requests 3Gi 記憶體，
+  # 擴到上限仍要放進節點預算（check-staging-quota-headroom 的推導）；有人在線時只留 1 個（線上閘門）。
+  - target:
+      group: keda.sh
+      version: v1alpha1
+      kind: ScaledObject
+      name: parse-worker
+    patch: |-
+      - op: replace
+        path: /spec/maxReplicaCount
+        value: 4
   # backend 擴縮上限：staging 沒有多人流量，維持原 HPA 的 4（prod 為 6，以 50 題同時為設計目標）；
   # 6 會讓 staging 配額推導超出節點預算（check-staging-quota-headroom）。
   - target:

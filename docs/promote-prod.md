@@ -70,6 +70,10 @@ glab mr close <mr iid>
 git push origin --delete promote-prod/<pipeline iid>
 ```
 
+## 待辦
+
+- 下一次晉升會把 parse worker 的 KEDA 擴縮（取代離峰控制器）與 ApplicationSet 改回 SSA 原生欄位擁有權（拿掉 ignoreDifferences、`RespectIgnoreDifferences`）一起帶進 prod：映像、清單與 `clusters/base` 同在 `main`，晉升時一起成為新的 `prod/v*`。
+
 ## 疑難排解
 
 | 症狀 | 處置 |

@@ -43,15 +43,6 @@ spec:
         server: "{{.server}}"
         namespace: "{{.namespace}}"
       revisionHistoryLimit: 10
-      ignoreDifferences:
-        - group: gateway.networking.k8s.io
-          kind: HTTPRoute
-          jsonPointers:
-            - /metadata/annotations/argocd.argoproj.io~1tracking-id
-        - group: apiextensions.k8s.io
-          kind: CustomResourceDefinition
-          jsonPointers:
-            - /spec/preserveUnknownFields
       syncPolicy:
         # managedNamespaceMetadata：由 ArgoCD（而非 kustomize Namespace resource）管理
         # namespace metadata，避免與 chepb-apps-* 的 CreateNamespace=true 產生

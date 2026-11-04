@@ -1126,7 +1126,7 @@ spec:
               唯一巡檢，停擺時 pin 不會自動補。查最近一次 Job 的 Pod log（Pod 已被回收時改查
               Loki）；常見根因是 GitLab token 失效或輪替寫回 Secret 的 RBAC／apiserver egress 壞了。
 
-        # 守門類 CronJob（offpeak-burst-controller、housekeeping-frequent、stale-job-reaper、
+        # 守門類 CronJob（housekeeping-frequent、stale-job-reaper、
         # data-init、bootstrap-*、ngf-dataplane-cert-reload）失敗只進日誌：CronJobFailed 是
         # warning、依政策走 null receiver，CronJobNotSucceeding 最低還要一天才亮。2026-11-02
         # offpeak 兩區同時 BackoffLimitExceeded（之後自癒）就是這個缺口——沒有任何會推到人的訊號。
@@ -1152,7 +1152,7 @@ spec:
                 time() - (
                   kube_cronjob_status_last_successful_time{
                     namespace=~"chepb|chepb-staging|nginx-gateway",
-                    cronjob=~"chepb-offpeak-burst-controller|chepb-housekeeping-frequent|stale-job-reaper|prod-data-init|staging-data-init|chepb-bootstrap-.*|ngf-dataplane-cert-reload"
+                    cronjob=~"chepb-housekeeping-frequent|stale-job-reaper|prod-data-init|staging-data-init|chepb-bootstrap-.*|ngf-dataplane-cert-reload"
                   } > 0
                 )
               )

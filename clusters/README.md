@@ -15,4 +15,5 @@
 - 站台 overlay 與 `base/` 平行而非放在它底下：kustomize 不允許 overlay 位於自己 base 的子目錄（root-cycle 偵測）。
 - 平台控制面（CNI、cert-manager 等）由獨立部署庫 `cluster-deploy` 管轄，本目錄只管業務應用。
 - Application／ApplicationSet 一律追本庫 `main`（`repoURL` 來自 [`components/git-source`](../components/git-source/git-source.yaml)）。staging-server 已從本庫同步；TWCC 的 `chepb-root` 仍追程式碼庫，`twcc/` 在切換前不生效。
+- `chepb-root` 屬 `default` project，能建立哪些資源種類見 [`../AGENTS.md`](../AGENTS.md#safety) 的 Safety。
 - `staging-server/image-updater.yaml`：Argo CD Image Updater 把新映像寫回 `apps/overlays/staging`，憑證見 [`../docs/argocd-repository.md`](../docs/argocd-repository.md)。

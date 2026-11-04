@@ -57,7 +57,7 @@ python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>          # 與�
 ## Safety
 
 - 合併進 `main` 會由 Argo CD 同步到叢集（`prune: true` 會刪資源）；刪資源、改 CNPG `Cluster`、改 `clusters/` 前先問。
-- `clusters/` 的 `chepb-root` 用 `default` project（見 `clusters/base/application-chepb-root.yaml` 註解）；不要把它改成 `chepb`。
+- `clusters/` 的 `chepb-root` 用 `default` project（見 `clusters/base/application-chepb-root.yaml` 註解）；不要把它改成 `chepb`。`default` 的資源種類白名單以 `cluster-deploy` 的 `manifests/base/argocd/self/appproject-default.yaml` 為準，本庫門禁看不到；在 `clusters/<站>/` 新增白名單外的種類前，先在 `cluster-deploy` 放行並確認 live 生效，否則 `chepb-root` 整批 sync 會被拒絕。
 
 ## Done when
 

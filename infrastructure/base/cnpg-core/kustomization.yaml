@@ -9,3 +9,4 @@ resources:
   - database-keycloak.yaml
   - database-litellm.yaml
   - scheduled-backup-postgres.yaml
+  - podmonitor-pooler.yaml

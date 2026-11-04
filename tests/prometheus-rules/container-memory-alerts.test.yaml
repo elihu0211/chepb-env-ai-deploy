@@ -1,0 +1,93 @@
+# Unit tests for container memory alerts (container-memory-alerts.yaml → chepb.container-memory).
+# Run: uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh (CI: promtool-rules job)
+#
+# limit 皆為 1000。RSS 比值：
+#   near  0.90 → 只觸發 NearLimit（> 0.85 持續 15m）
+#   at    0.96 → NearLimit 與 AtLimit（> 0.95 持續 5m）都觸發
+#   ok    0.50 → 不得告警
+#   gw    nginx-gateway 命名空間 0.96 → 不在本檔範圍（平台自己的規則涵蓋），不得告警
+# OOM：chepb-backend 計數增加要告警；chepb-embedding／chepb-ragflow-worker 各有專屬告警，被排除。
+# Evicted：只對最近 1 小時內才變成 Evicted 的告警，舊事件（1 小時前已存在）不得再響。
+rule_files:
+  - container-memory-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_rss{namespace="chepb",pod="near-1",container="c"}'
+        values: '900x40'
+      - series: 'kube_pod_container_resource_limits{namespace="chepb",pod="near-1",container="c",resource="memory"}'
+        values: '1000x40'
+      - series: 'container_memory_rss{namespace="chepb-staging",pod="at-1",container="c"}'
+        values: '960x40'
+      - series: 'kube_pod_container_resource_limits{namespace="chepb-staging",pod="at-1",container="c",resource="memory"}'
+        values: '1000x40'
+      - series: 'container_memory_rss{namespace="chepb",pod="ok-1",container="c"}'
+        values: '500x40'
+      - series: 'kube_pod_container_resource_limits{namespace="chepb",pod="ok-1",container="c",resource="memory"}'
+        values: '1000x40'
+      - series: 'container_memory_rss{namespace="nginx-gateway",pod="gw-1",container="nginx"}'
+        values: '960x40'
+      - series: 'kube_pod_container_resource_limits{namespace="nginx-gateway",pod="gw-1",container="nginx",resource="memory"}'
+        values: '1000x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels: {namespace: chepb, pod: near-1, container: c, severity: warning}
+            exp_annotations:
+              summary: "chepb/near-1 (c) 記憶體用到 limit 的 90%"
+              description: "RSS 持續 15 分鐘超過 memory limit 的 85%。再多一點就會被 OOM 殺掉；先看是否為上傳大檔或流量尖峰造成，必要時調高 limit。"
+          - exp_labels: {namespace: chepb-staging, pod: at-1, container: c, severity: warning}
+            exp_annotations:
+              summary: "chepb-staging/at-1 (c) 記憶體用到 limit 的 96%"
+              description: "RSS 持續 15 分鐘超過 memory limit 的 85%。再多一點就會被 OOM 殺掉；先看是否為上傳大檔或流量尖峰造成，必要時調高 limit。"
+      - eval_time: 10m
+        alertname: ContainerMemoryAtLimit
+        exp_alerts:
+          - exp_labels: {namespace: chepb-staging, pod: at-1, container: c, severity: critical}
+            exp_annotations:
+              summary: "chepb-staging/at-1 (c) 記憶體已達 limit 的 96%"
+              description: "RSS 超過 memory limit 的 95% 已 5 分鐘，隨時會被 OOM 殺掉（gateway nginx 被殺＝整個 ingress 中斷）。"
+
+  - interval: 1m
+    input_series:
+      - series: 'container_oom_events_total{namespace="chepb",pod="chepb-backend-1",container="backend"}'
+        values: '0x5 1x20'
+      - series: 'container_oom_events_total{namespace="chepb",pod="chepb-embedding-1",container="embedding"}'
+        values: '0x5 1x20'
+      - series: 'container_oom_events_total{namespace="chepb-staging",pod="chepb-ragflow-worker-1",container="w"}'
+        values: '0x5 1x20'
+      - series: 'container_oom_events_total{namespace="nginx-gateway",pod="gw-1",container="nginx"}'
+        values: '0x5 1x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ContainerOOMKilled
+        exp_alerts:
+          - exp_labels: {namespace: chepb, pod: chepb-backend-1, container: backend, severity: critical}
+            exp_annotations:
+              summary: "chepb/chepb-backend-1 (backend) 被 OOM 殺掉"
+              description: "最近 10 分鐘內該容器發生 OOM 事件。查 `kubectl describe pod` 的 Last State 與當時的上傳／流量，並評估調高 memory limit。"
+
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_status_reason{namespace="chepb",pod="new-evicted",reason="Evicted"}'
+        values: '_x60 1x120'
+      - series: 'kube_pod_status_reason{namespace="nginx-gateway",pod="gw-evicted",reason="Evicted"}'
+        values: '_x60 1x120'
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: PodEvicted
+        exp_alerts:
+          - exp_labels: {namespace: chepb, pod: new-evicted, reason: Evicted, severity: critical}
+            exp_annotations:
+              summary: "chepb/new-evicted 被 kubelet 驅逐"
+              description: "節點資源壓力（磁碟或記憶體）或 emptyDir 超過 sizeLimit。看 `kubectl describe pod` 的 Message 欄，進行中的上傳會一起失敗。"
+      - eval_time: 130m
+        alertname: PodEvicted
+        exp_alerts: []

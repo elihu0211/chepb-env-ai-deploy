@@ -1,0 +1,27 @@
+# redis_exporter sidecar（Service 的 metrics 埠 9121）。
+# 放在租戶 namespace、只抓自己的 namespace（不寫 namespaceSelector）；平台 Prometheus 以
+# release 標籤撿取。job 標籤＝Service 名稱（chepb-valkey／chepb-valkey-cache／staging-valkey…），
+# 應用告警靠 job 區分 state 與 cache，不需要額外 targetLabels。
+# selector 比對 Service 自己的 metadata.labels.app（見 services.yaml 與 staging overlay 的 service.yaml），
+# 缺了 label 抓取目標會是 0。放行 9121 的 NetworkPolicy 在 apps overlays 的 network/allow-prometheus-scrape.yaml。
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: chepb-valkey
+  namespace: chepb
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - chepb-valkey
+          - chepb-valkey-cache
+          - staging-valkey
+          - staging-valkey-cache
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

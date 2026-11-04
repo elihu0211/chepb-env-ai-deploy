@@ -8,3 +8,4 @@ resources:
   - llm-upstream-alerts.yaml
   - golden-eval-alerts.yaml
   - pgbouncer-pool-alerts.yaml
+  - container-memory-alerts.yaml

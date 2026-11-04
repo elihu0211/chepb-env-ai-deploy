@@ -33,6 +33,8 @@ resources:
   - ../../base/alerts
   - ../../base/priorityclasses
   - default-sa-no-automount.yaml
+  # VPA 實測（InPlaceOrRecreate，僅 gotenberg）：見 vpa/vpa.yaml 檔頭與 docs/vpa-inplace-staging.md
+  - vpa
   # CronJob（每 10 分鐘）：空 DB 時自動跑 moj-laws + interpretations 全量同步。
   # 原為 ArgoCD PostSync hook，2026-08-07 遷移為 Kubernetes-native CronJob，見該檔頭註解。
   - cronjob-staging-data-init.yaml

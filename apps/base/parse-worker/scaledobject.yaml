@@ -6,11 +6,13 @@
 # 有人回來時，下一次輪詢（30 秒）就縮回 1；被收掉的副本手上那份由檢查點續跑。
 #
 # 訊號：
-#   backlog：cnpg_kb_parse_queue_ready（infrastructure/base/cnpg-core/monitoring-kb-queue.yaml），互動與回填兩個佇列。
+#   backlog：cnpg_kb_parse_queue_ready（infrastructure/base/cnpg-core/monitoring-kb-queue.yaml），只算一般文件的互動與回填兩個佇列。
+#     超大檔（kb_parse_oversize）與補圖（kb_vision_supplement）刻意不算：它們由每個副本另一個 QueueManager 領取、
+#     艦隊上限在資料庫層強制，不需要自己的副本，也不佔一般槽位。
 #   online：chepb_heavy_requests_in_flight（backend 的重請求閘門，backend 自己的 ScaledObject 也用它）。
 #     只看問答這類重請求：管理頁開著定時輪詢不算有人在用，那些請求不吃 CPU。
 #
-# 每個副本同時只領一份（run_parse_worker 的 OneAtATime），所以副本數就是並行解析數，PgQueuer 不另設艦隊上限。
+# 每個副本一般通道同時只領一份（run_parse_worker 的 OneAtATime），所以副本數就是一般文件的並行解析數，回填不另設艦隊上限。
 # 多開的副本只在沒人使用時存在，CPU 以 requests 的權重讓位給線上服務（deployment.yaml 的 resources）。
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

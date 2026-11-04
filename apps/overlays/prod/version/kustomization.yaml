@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# 版本標籤 app.kubernetes.io/version：只寫在資源自己的 metadata.labels（includeSelectors／includeTemplates 皆 false），
+# 不進 Pod 模板與 selector，發版不會重啟 Pod。值只由 promote-prod 以 `kustomize edit add label` 寫入，不要手改；
+# 與 prod/vX.Y.Z tag 同一次產生（docs/promote-prod.md）。
+labels:
+- pairs:
+    app.kubernetes.io/version: v0.1.0

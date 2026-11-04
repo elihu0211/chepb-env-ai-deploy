@@ -40,6 +40,7 @@ spec:
           for: 1m
           labels:
             severity: critical
+            depends_on: dns
           annotations:
             summary: "上游 LLM 無法連線（{{ $labels.namespace }}）"
             description: >-
@@ -60,6 +61,7 @@ spec:
           for: 15m
           labels:
             severity: warning
+            namespace: chepb
           annotations:
             summary: "上游 LLM 探針沒有資料"
             description: >-
@@ -79,6 +81,7 @@ spec:
           for: 2m
           labels:
             severity: critical
+            depends_on: dns
           annotations:
             summary: "backend 上游 LLM 斷路器已開（{{ $labels.namespace }}）"
             description: >-

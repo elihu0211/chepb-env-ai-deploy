@@ -125,6 +125,14 @@ patches:
       - op: replace
         path: /spec/groups/0/rules/2/labels/severity
         value: warning
+      # ProbeMissing 的 absent() 不帶 namespace，base 固定寫 chepb；staging 的 AlertmanagerConfig
+      # 只比對 namespace=chepb-staging，所以這裡改成 staging 的 namespace。
+      - op: test
+        path: /spec/groups/0/rules/1/alert
+        value: LLMUpstreamProbeMissing
+      - op: replace
+        path: /spec/groups/0/rules/1/labels/namespace
+        value: chepb-staging
   # Backend: override env vars to point to staging datastores
   - path: patches/backend-deployment.yaml
     target:

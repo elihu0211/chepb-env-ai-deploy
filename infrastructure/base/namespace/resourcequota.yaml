@@ -20,8 +20,8 @@ metadata:
   namespace: chepb
 spec:
   hard:
-    requests.memory: "40Gi"
-    requests.cpu: "8"
+    requests.memory: "43Gi"
+    requests.cpu: "9"
   scopeSelector:
     matchExpressions:
       - scopeName: PriorityClass

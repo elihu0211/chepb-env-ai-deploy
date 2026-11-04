@@ -1,0 +1,14 @@
+# 一般通道：只服務一般文件（互動上傳＋回填）。通道鍵必填、程式沒有預設值：沒設會拒絕啟動，
+# 不會退回「一個行程全包」。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-parse-worker
+spec:
+  template:
+    spec:
+      containers:
+        - name: parse-worker
+          env:
+            - name: KB_PARSE_WORKER_LANE
+              value: general

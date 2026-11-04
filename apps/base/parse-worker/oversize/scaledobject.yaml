@@ -1,0 +1,53 @@
+# 超大檔解析 worker：有超大檔在排或在跑才有副本，沒有就縮到 0；上限 1 對應程式的全艦隊並行上限（concurrency_limit 1）。
+#
+# 訊號 cnpg_kb_parse_queue_ready{entrypoint="kb_parse_oversize"}（infrastructure/base/cnpg-core/monitoring-kb-queue.yaml）
+# 算 queued 與 picked：處理中的那份也算，所以不會在跑到一半時被縮掉。副本被收掉時（節點維護等）
+# 在途的那份由 PgQueuer 心跳逾時後接手、從檢查點續跑。
+#
+# 線上閘門（online，與一般通道同一個訊號）：近 15 分鐘有人在問答時縮到 0，把 CPU 讓給線上的精排與嵌入。
+# cpu-bound 加總守門（check-*-quota-headroom）把一般與超大檔兩個 Deployment 的 limits.cpu 一起算，
+# 有人在線時只允許一般通道的 1 個副本燒核；超大檔因此只在沒人使用時跑，被收掉的在途那份由檢查點續跑。
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parse-worker-oversize
+  annotations:
+    # 滾出順序保護（見 docs/decisions.md D11）：通道鍵在舊映像下會被忽略，舊映像的 worker 一律全開；
+    # 映像換新前不能讓這個通道的 Deployment 起來，否則兩個 Deployment 都跑全部通道（正是要避免的 OOM）。
+    # 一般通道的映像換成認得 KB_PARSE_WORKER_LANE 的版本、且 staging 確認後，由下一個 MR 拿掉這行。
+    autoscaling.keda.sh/paused-replicas: "0"
+spec:
+  scaleTargetRef:
+    name: chepb-parse-worker-oversize
+  minReplicaCount: 0
+  maxReplicaCount: 1
+  pollingInterval: 30
+  # 看不到佇列時固定 1 個：寧可閒置一個副本，也不讓排著的超大檔沒人領。
+  fallback:
+    failureThreshold: 3
+    replicas: 1
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        # 有人回來就縮掉，不設穩定窗（同一般通道）。
+        scaleDown:
+          stabilizationWindowSeconds: 0
+    scalingModifiers:
+      metricType: AverageValue
+      target: "1"
+      formula: "online > 0 ? 0 : backlog"
+  triggers:
+    - type: prometheus
+      name: backlog
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        query: >-
+          sum(cnpg_kb_parse_queue_ready{entrypoint="kb_parse_oversize"}) or vector(0)
+        threshold: "1"
+    - type: prometheus
+      name: online
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        query: >-
+          max_over_time((sum(chepb_heavy_requests_in_flight{job="chepb-backend-active"}) or vector(0))[15m:30s])
+        threshold: "1"

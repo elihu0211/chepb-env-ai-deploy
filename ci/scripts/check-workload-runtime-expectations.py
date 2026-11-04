@@ -13,8 +13,10 @@ check-workload-runtime-expectations.py
    間隔從 schedule 的 `*/N` 推導，不另寫一份常數。
 2. **兩區 data-init CronJob 判空只用 `chepb.cli.legal_corpus_count`**：法規正文在 PostgreSQL，
    判空呼叫別的東西（或沒呼叫）會讓「法規為空才重灌」的判斷失效：誤判為空會全量重灌，誤判非空則空庫永遠不重建。
-3. **parse-worker 必須帶 `valkey-cache-access: "true"`**：視覺轉寫與向量快取打 chepb-valkey-cache，default-deny
-   NetworkPolicy 認這個標籤；少了它，每次快取查詢都要等到連線逾時。
+3. **每個 parse-worker Deployment 必須帶 `valkey-cache-access: "true"`**：視覺轉寫與向量快取打 chepb-valkey-cache，
+   default-deny NetworkPolicy 認這個標籤；少了它，每次快取查詢都要等到連線逾時。
+4. **parse-worker 三個通道各一個 Deployment，各自明寫 `KB_PARSE_WORKER_LANE`**：一個行程只服務一條通道，鍵在程式裡
+   沒有預設值；少一個通道就沒人領那個佇列，兩個 Deployment 指到同一條通道就重複領、記憶體疊加（2026-11-04 OOMKilled）。
 
 Usage:
   python3 ci/scripts/check-workload-runtime-expectations.py
@@ -38,7 +40,13 @@ PROBE = "chepb-probe-structured-output-window"
 PROBE_OVERHEAD_S = 30
 DATA_INIT = {STAGING: "staging-data-init", PROD: "prod-data-init"}
 LEGAL_COUNT_CLI = "chepb.cli.legal_corpus_count"
-PARSE_WORKER = "chepb-parse-worker"
+# Deployment 名稱 → 它必須服務的通道（apps/base/parse-worker/{general,oversize,vision}）。
+PARSE_WORKERS = {
+    "chepb-parse-worker": "general",
+    "chepb-parse-worker-oversize": "oversize",
+    "chepb-parse-worker-vision": "vision",
+}
+LANE_ENV = "KB_PARSE_WORKER_LANE"
 
 
 def _find(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any] | None:
@@ -99,13 +107,21 @@ def data_init_violations(docs: list[dict[str, Any]], name: str) -> list[str]:
 
 
 def parse_worker_violations(docs: list[dict[str, Any]]) -> list[str]:
-    dep = _find(docs, "Deployment", PARSE_WORKER)
-    if dep is None:
-        return [f"渲染結果沒有 Deployment {PARSE_WORKER}"]
-    labels = ((dep["spec"]["template"].get("metadata") or {}).get("labels")) or {}
-    if labels.get("valkey-cache-access") != "true":
-        return [f'{PARSE_WORKER} 的 pod 標籤缺 valkey-cache-access: "true"（default-deny 下每次快取查詢等到連線逾時）']
-    return []
+    errs: list[str] = []
+    for name, lane in PARSE_WORKERS.items():
+        dep = _find(docs, "Deployment", name)
+        if dep is None:
+            errs.append(f"渲染結果沒有 Deployment {name}")
+            continue
+        pod = dep["spec"]["template"]
+        labels = ((pod.get("metadata") or {}).get("labels")) or {}
+        if labels.get("valkey-cache-access") != "true":
+            errs.append(f'{name} 的 pod 標籤缺 valkey-cache-access: "true"（default-deny 下每次快取查詢等到連線逾時）')
+        containers = (pod.get("spec") or {}).get("containers") or []
+        got = {e.get("name"): e.get("value") for c in containers for e in c.get("env") or []}.get(LANE_ENV)
+        if got != lane:
+            errs.append(f"{name} 的 {LANE_ENV} 是 {got!r}，應明寫 {lane!r}（鍵沒有預設通道，通道要一個一個 Deployment 對應）")
+    return errs
 
 
 def main() -> int:
@@ -119,7 +135,7 @@ def main() -> int:
     for overlay, e in errs:
         print(f"[{SCRIPT_NAME}] ERROR: {overlay}: {e}", file=sys.stderr)
     if not errs:
-        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤")
+        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道")
     return 1 if errs else 0
 
 
@@ -173,13 +189,30 @@ def _selftest() -> int:
     assert data_init_violations(data_init("echo legal_corpus_count"), "staging-data-init"), "只出現字樣、沒有真的呼叫不算"
     assert data_init_violations([], "staging-data-init")
 
-    def worker(labels: dict[str, str]) -> list[dict[str, Any]]:
-        return [{"kind": "Deployment", "metadata": {"name": PARSE_WORKER}, "spec": {"template": {"metadata": {"labels": labels}}}}]
+    def workers(labels: dict[str, str], lanes: dict[str, str] | None = None) -> list[dict[str, Any]]:
+        lanes = lanes if lanes is not None else PARSE_WORKERS
+        return [
+            {
+                "kind": "Deployment",
+                "metadata": {"name": name},
+                "spec": {
+                    "template": {
+                        "metadata": {"labels": labels},
+                        "spec": {"containers": [{"env": [{"name": LANE_ENV, "value": lanes[name]}]}]},
+                    }
+                },
+            }
+            for name in PARSE_WORKERS
+        ]
 
-    assert parse_worker_violations(worker({"valkey-cache-access": "true"})) == []
-    assert parse_worker_violations(worker({"valkey-cache-access": "false"}))
-    assert parse_worker_violations(worker({}))
+    good = {"valkey-cache-access": "true"}
+    assert parse_worker_violations(workers(good)) == []
+    assert parse_worker_violations(workers({"valkey-cache-access": "false"}))
+    assert parse_worker_violations(workers({}))
     assert parse_worker_violations([])
+    assert parse_worker_violations(workers(good)[:2]), "少一個通道的 Deployment 必須失敗"
+    assert parse_worker_violations(workers(good, {**PARSE_WORKERS, "chepb-parse-worker-vision": "oversize"})), "兩個 Deployment 同一通道必須失敗"
+    assert parse_worker_violations(workers(good, {**PARSE_WORKERS, "chepb-parse-worker": ""})), "沒明寫通道必須失敗"
     print(f"{SCRIPT_NAME} selftest OK")
     return 0
 

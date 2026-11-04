@@ -54,8 +54,8 @@ BATCH_CLASS = "chepb-prod-batch"
 NS = "chepb"
 QUOTA = Path("infrastructure/base/namespace/resourcequota.yaml")
 # 跟 embedding 同機搶核的 CPU 密集批次：知識庫解析 worker（Docling／OCR）。它的 limits.cpu 就是它燒得到的量
-# （三個 replica × 3 核實測合計 8.5 核），見 apps/base/parse-worker/deployment.yaml。
-PARSE_WORKER = ("Deployment", "chepb-parse-worker")
+# （三個 replica × 3 核實測合計 8.5 核），見 apps/base/parse-worker/common/deployment.yaml。
+# 依通道各一個 Deployment（PARSE_WORKERS），加總守門把它們一起算。
 
 
 def info(msg: str) -> None:
@@ -76,7 +76,10 @@ from _capacity_manifest_lib import (  # noqa: E402
     hpa_max_replicas,
     load_docs,
     parse_cpu,
+    PARSE_WORKERS,
+    deployment_cpu_limit,
     online_replicas,
+    parse_workers_online_cpu,
     unsuspended_heavy_cron_cpu,
     parse_mem,
     pod_effective_requests,
@@ -181,22 +184,6 @@ def find_embedding(docs: list[dict]) -> tuple[int, str | None, bool, int]:
     return reps, budget, True, capacity_max
 
 
-def parse_worker_cpu(docs: list[dict]) -> tuple[int, float]:
-    """(replicas, 每個 pod 的 containers limits.cpu 合計)；找不到時 (0, 0.0)。"""
-    kind, name = PARSE_WORKER
-    for d in docs:
-        if d.get("kind") != kind or (d.get("metadata") or {}).get("name") != name or not in_chepb(d):
-            continue
-        r = (d.get("spec") or {}).get("replicas")
-        pod_spec = pod_template_spec(d) or {}
-        per = sum(
-            parse_cpu((((c.get("resources") or {}).get("limits")) or {}).get("cpu"))
-            for c in pod_spec.get("containers") or []
-        )
-        return (1 if r is None else int(r)), per
-    return 0, 0.0
-
-
 def cpu_bound_runnable(
     thread_budget: float, capacity_max: int, worker_reps: int, worker_cpu: float, cron_cpu: float = 0.0
 ) -> float:
@@ -299,17 +286,18 @@ def evaluate(docs: list[dict], profile: dict) -> tuple[int, dict]:
         else:
             info("OK: EMBEDDING_THREAD_BUDGET matches profile and ≤ allocatable.cpu")
 
-        manifest_reps, w_cpu = parse_worker_cpu(docs)
-        w_reps = online_replicas(docs, PARSE_WORKER[1], manifest_reps)
-        if w_reps and w_cpu <= 0:
-            error(f"{PARSE_WORKER[0]}/{PARSE_WORKER[1]} has no limits.cpu — its CPU cannot be bounded against embedding")
-            rc = 1
+        w_cpu, w_desc = parse_workers_online_cpu(docs, NS, PARSE_WORKERS)
+        for w_name in PARSE_WORKERS:
+            w_manifest_reps, w_limit = deployment_cpu_limit(docs, NS, w_name)
+            if online_replicas(docs, w_name, w_manifest_reps) and w_limit <= 0:
+                error(f"Deployment/{w_name} has no limits.cpu — its CPU cannot be bounded against embedding")
+                rc = 1
         cron_rows = unsuspended_heavy_cron_cpu(docs, namespace=NS)
         cron_cpu = sum(cpu_v for _, cpu_v in cron_rows)
-        runnable = cpu_bound_runnable(b, emb_capacity_max, w_reps, w_cpu, cron_cpu)
+        runnable = cpu_bound_runnable(b, emb_capacity_max, 1, w_cpu, cron_cpu)
         cron_desc = ", ".join(f"{name} {cpu_v:g}" for name, cpu_v in cron_rows) or "none"
         info(
-            f"cpu-bound: embedding ({b:g} − 1) + {emb_capacity_max} + parse-worker {w_reps} × {w_cpu:g} "
+            f"cpu-bound: embedding ({b:g} − 1) + {emb_capacity_max} + parse-worker ({w_desc}) "
             f"+ heavy-crons {cron_cpu:g} ({cron_desc}) = {runnable:g} vs allocatable.cpu={alloc_cpu}"
         )
         if runnable > alloc_cpu + 1e-6:
@@ -499,8 +487,8 @@ def selftest() -> int:
         "  template:\n    spec:\n      containers:\n        - {name: worker, resources: {limits: {cpu: '3'}}}\n"
         "      initContainers:\n        - {name: w, resources: {limits: {cpu: '1'}}}\n"
     )
-    if parse_worker_cpu(worker) != (2, 3.0) or parse_worker_cpu(docs) != (0, 0.0):
-        error(f"selftest: parse_worker_cpu read {parse_worker_cpu(worker)} (init containers must not count)")
+    if deployment_cpu_limit(worker, NS, "chepb-parse-worker") != (2, 3.0) or deployment_cpu_limit(docs, NS, "chepb-parse-worker") != (0, 0.0):
+        error("selftest: deployment_cpu_limit mis-read the parse worker (init containers must not count)")
         return 1
     # 線上閘門：公式在有人使用時把副本釘在 1，加總只算 1 個；拿掉閘門就照上限 3 算。
     gated = load_docs(

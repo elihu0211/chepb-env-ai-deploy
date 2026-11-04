@@ -92,3 +92,12 @@ applies-to: staging, prod
 - 背景：server-side apply 只管 Argo CD 自己寫過的欄位，不會移除別的控制器遺留的欄位。發版把欄位型態改變（`value` → `valueFrom`）時，兩者並存，整個 Application 同步失敗。prod v0.1.0 的 `chepb-embedding` `EMBEDDING_NUM_THREADS` 即如此：舊離峰控制器寫了 `value: 6`，重試 5 次用完，移除遺留的 `value` 後才同步成功。
 - 決定：該次發版對該資源加 `argocd.argoproj.io/sync-options: Replace=true`（官方同步選項，完整取代，清掉遺留欄位），發完後在下一個 MR 拿掉；不可用在 CRD 與 Namespace。CI 沒有叢集存取，看不到 live 的其他寫入者，所以不做阻擋：`promote-prod` 比對上一版與這一版的渲染，在發版摘要列出 env 欄位 `value`／`valueFrom` 改變的項目作為提醒。`promote-prod` 的合併邏輯不變。
 - 被否決：事後手動修改 live 資源（違反「叢集只由 Argo CD 依 git 同步」，修正不留在 git，下一個遇到的人不知道；也是補丁式處置）；阻擋式檢查（CI 看不到 live，會誤擋沒有遺留欄位的情況）。
+
+## D11 parse worker 依通道拆成獨立 Deployment，通道鍵先於映像上線
+
+- 狀態：已採用（2026-11-04）
+- 背景：prod/v0.8.0 晉升 2 分鐘內 parse-worker 三個 pod 因 OOM 被殺（limit 8Gi，exit 137）：同一個 pod 同時跑一般與超大檔兩個解析進程，記憶體峰值疊加。補圖也在同一個行程裡，與解析共用 pod 的資源。
+- 決定：程式的 `KB_PARSE_WORKER_LANE`（`general`／`oversize`／`vision`，必填、沒有預設值）讓一個行程只服務一條通道，部署側一條通道一個 Deployment（`apps/base/parse-worker/{general,oversize,vision}`，共用 pod 規格在 `common/`），各自明寫通道鍵與各自的 KEDA、VPA。`oversize` 與 `vision` 縮到 0、上限 1（全艦隊並行上限在資料庫層強制）；`oversize` 與 `general` 一樣受線上閘門約束，有人在線時只有 `general` 燒核，`check-*-quota-headroom` 的 CPU 加總把三個 Deployment 一起算。`check-workload-runtime-expectations` 釘住三個 Deployment 各自明寫不同的通道。
+- 滾出順序：通道鍵在舊映像下會被忽略，舊映像的行程一律全開，所以映像換新之前新 Deployment 不能起來。`oversize`、`vision` 的 ScaledObject 帶 `autoscaling.keda.sh/paused-replicas: "0"`（KEDA 官方暫停註記）隨清單先上線，`general` 照舊運作；程式 MR 合併、staging 換上新映像並確認後，下一個 MR 拿掉這兩行。兩個 MR 之間不要按 `promote-prod`：prod 會得到新映像但沒有人領超大檔與補圖。
+- 取捨：`oversize` 有人在線時縮到 0，超大檔在白天可能排很久，在途那份由檢查點續跑；換取線上精排與嵌入不被第二組解析 CPU 搶走（`general` 1 × 3 核 + `oversize` 3 核會讓 prod 的 CPU 加總超出可配置核數）。要讓它白天也跑，得先調降嵌入的 thread budget 或加節點。
+- 被否決：全部通道留在同一個 Deployment 只調大 limit（把 OOM 推遲，疊加峰值仍在）；清單先把新 Deployment 以 0 副本寫死（KEDA 管副本，手寫 `replicas: 0` 會被 KEDA 接手而無效）；先合程式碼再合清單（映像換新後沒有通道鍵的 `general` 會拒絕啟動，staging 的解析中斷到清單合併為止）。

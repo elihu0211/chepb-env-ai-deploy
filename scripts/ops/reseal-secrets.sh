@@ -7,8 +7,8 @@
 # litellm-salt-key-secret. .env.*.enc stays the single edit point for humans;
 # the split only happens at this reseal/output stage.
 # Usage: bash scripts/ops/reseal-secrets.sh [env ...]
-#   無參數 = prod + staging 都跑（本機手動 rotate 慣用）；CI 呼叫時會帶只有
-#   .env.<env>.enc 真的變更的那幾個 env，見 ci/release/reseal-app-secret-commit.sh。
+#   無參數 = prod + staging 都跑（本機手動 rotate 慣用）；CI 在 .env.staging.enc 變更時
+#   只帶 staging，見 ci/release/reseal-app-secret-commit.sh。
 # Prerequisites: sops, age, kubeseal, kubectl（prod 才需要 kubectl context；
 # staging 走公開憑證 URL，不需要）, curl（僅 staging 需要）
 #

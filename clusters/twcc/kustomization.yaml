@@ -27,7 +27,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/source/path
-        value: infra/k8s/argocd-clusters/twcc
+        value: clusters/twcc
   # 整個 elements 陣列換成只留 prod（value 照抄 base 的 prod 元素）
   - target:
       group: argoproj.io
@@ -40,7 +40,7 @@ patches:
         value:
           - env: prod
             namespace: chepb
-            path: infra/k8s/apps/overlays/prod
+            path: apps/overlays/prod
             server: https://kubernetes.default.svc
   - target:
       group: argoproj.io
@@ -53,7 +53,7 @@ patches:
         value:
           - env: prod
             namespace: chepb
-            path: infra/k8s/infrastructure/overlays/prod
+            path: infrastructure/overlays/prod
             server: https://kubernetes.default.svc
 
 # 本站專屬 Langfuse Application 的注入值：ConfigMap 來自 ../base 已套用的 component，

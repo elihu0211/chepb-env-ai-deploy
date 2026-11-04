@@ -12,11 +12,11 @@ spec:
         elements:
           - env: prod
             namespace: chepb
-            path: infra/k8s/infrastructure/overlays/prod
+            path: infrastructure/overlays/prod
             server: https://kubernetes.default.svc
           - env: staging
             namespace: chepb-staging
-            path: infra/k8s/infrastructure/overlays/staging
+            path: infrastructure/overlays/staging
             server: https://kubernetes.default.svc
   syncPolicy:
     preserveResourcesOnDeletion: true
@@ -29,7 +29,7 @@ spec:
     spec:
       project: chepb
       source:
-        repoURL: https://gitlab.com/thuaisse-lab/chepb-1150011621.git
+        repoURL: git@gitlab.com:thuaisse-lab/chepb-deploy.git
         targetRevision: main
         path: "{{.path}}"
       destination:

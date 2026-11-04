@@ -14,7 +14,6 @@ check-app-deploy-contract.py
     另守 node disk 告警不寫死 mountpoint="/"。
   - 設定：llm-config.env 含契約要求的 key=value。
   - 指標：backend Deployment 掛了 PROMETHEUS_MULTIPROC_DIR 目錄，且是 emptyDir。
-  - 發布：ArgoCD ApplicationSet 追的 ref == 應用發布環境指標的 tag。
   - 本機同步：`.env` 同步腳本向叢集讀的每個 Secret key／ConfigMap key，清單裡都有宣告
     （SealedSecret 的 encryptedData、kustomize 的 configMapGenerator／ConfigMap、CNPG Cluster）。
   - 資料庫映像：Postgres Cluster 的 imageName == 應用測試所用的映像（CI 與正式區不得分岔）。
@@ -48,7 +47,6 @@ BACKEND_SCALEDOBJECT = Path("apps") / "base" / "backend" / "scaledobject.yaml"
 EMBEDDING_DEPLOYMENT = Path("apps") / "base" / "embedding" / "deployment.yaml"
 ALERT_RULES = Path("apps") / "base" / "alerts" / "chepb-alerts.yaml"
 LLM_CONFIG_ENV = Path("apps") / "base" / "backend" / "llm-config.env"
-APPSET = Path("clusters") / "base" / "appset-chepb-apps.yaml"
 OVERLAYS = Path("apps") / "overlays"
 STAGING_SEALED = OVERLAYS / "staging" / "sealed-secrets"
 CONFIGMAP_KUSTOMIZE_DIRS = (Path("apps") / "base" / "backend", OVERLAYS / "staging")
@@ -213,12 +211,6 @@ def check_metrics_mount(contract: dict[str, Any], pod_spec: dict[str, Any]) -> l
     return [] if "emptyDir" in volume else [f"{path} 的 volume 不是 emptyDir：{volume}"]
 
 
-def check_env_tag_ref(contract: dict[str, Any], appset: dict[str, Any]) -> list[str]:
-    expected = contract["release"]["env_tag_ref_template"].replace("{env}", "{{.env}}")
-    actual = appset["spec"]["template"]["spec"]["source"]["targetRevision"]
-    return [] if actual == expected else [f"ArgoCD 追的 ref {actual!r} != 應用發布的環境指標 {expected!r}"]
-
-
 def check_postgres_image(contract: dict[str, Any], cluster_text: str) -> list[str]:
     expected = contract["backend"]["tested_postgres_image"]
     match = re.search(r"(?m)^\s*imageName:[ \t]+(\S+)", cluster_text)
@@ -325,7 +317,6 @@ def run(contract: dict[str, Any], root: Path) -> list[str]:
     llm_lines = (root / LLM_CONFIG_ENV).read_text(encoding="utf-8").splitlines()
     errors.extend(check_required_config_env(contract, llm_lines))
     errors.extend(check_metrics_mount(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT))))
-    errors.extend(check_env_tag_ref(contract, yaml.safe_load((root / APPSET).read_text(encoding="utf-8"))))
     errors.extend(check_postgres_image(contract, (root / POSTGRES_CLUSTER).read_text(encoding="utf-8")))
     errors.extend(
         check_env_sync_sources(
@@ -356,7 +347,6 @@ def main() -> int:
 def _selftest() -> int:
     contract = {
         "schema_version": 1,
-        "release": {"env_tag_ref_template": "refs/tags/deploy/{env}"},
         "embedding": {"env_keys": ["EMBEDDING_MAX_BATCH", "RERANKER_ONNX_DIR"]},
         "backend": {
             "env_sync_sources": {
@@ -429,10 +419,6 @@ def _selftest() -> int:
     assert check_metrics_mount(contract, {**mount_pod, "volumes": [{"name": "m", "persistentVolumeClaim": {}}]})
     assert check_metrics_mount(contract, {"containers": [{"name": "backend"}]}), "沒掛目錄必須擋"
 
-    appset = {"spec": {"template": {"spec": {"source": {"targetRevision": "refs/tags/deploy/{{.env}}"}}}}}
-    assert check_env_tag_ref(contract, appset) == []
-    appset["spec"]["template"]["spec"]["source"]["targetRevision"] = "main"
-    assert check_env_tag_ref(contract, appset), "追錯 ref 必須擋"
     image = "ghcr.io/cloudnative-pg/postgis:18.6-3.6.4-system-bookworm@sha256:" + "a" * 64
     pg_contract = {"backend": {"tested_postgres_image": image}}
     assert check_postgres_image(pg_contract, f"spec:\n  imageName: {image}\n") == []

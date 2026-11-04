@@ -7,9 +7,29 @@
 | 目錄 | 來源 |
 |------|------|
 | `core/` | [`yannh/kubernetes-json-schema`](https://github.com/yannh/kubernetes-json-schema) 的 `<版本>-standalone-strict/`，版本與 `ci/scripts/run-kubeconform.sh` 的 `-kubernetes-version` 一致 |
-| `crds/` | [`datreeio/CRDs-catalog`](https://github.com/datreeio/CRDs-catalog) 對應 group 的目錄 |
+| `crds/` | [`datreeio/CRDs-catalog`](https://github.com/datreeio/CRDs-catalog) 對應 group 的目錄；例外見下表 |
+| `crds/argocd-image-updater.argoproj.io/` | staging-server 叢集上安裝的 CRD（catalog 版本比叢集舊，缺 `spec.namespace`），重建方式見下 |
 
 檔名與內容須與上游逐位元相同，以 `git clone --sparse` 直接拷貝，不手寫。
+
+`imageupdater_v1alpha1.json` 由叢集的 CRD 產生（Image Updater 由 cluster-deploy 安裝，升級後重建）：取 `v1alpha1` 的 `openAPIV3Schema`，對有 `properties`、未標 `x-kubernetes-preserve-unknown-fields` 的 object 補 `additionalProperties: false`（與 catalog 的 strict 轉換相同）：
+
+```bash
+kubectl --context default get crd imageupdaters.argocd-image-updater.argoproj.io -o json | python3 -c '
+import json, sys
+def strict(s):
+    if isinstance(s, dict):
+        if s.get("type") == "object" and "properties" in s and "additionalProperties" not in s and not s.get("x-kubernetes-preserve-unknown-fields"):
+            s["additionalProperties"] = False
+        for v in s.values(): strict(v)
+    elif isinstance(s, list):
+        for v in s: strict(v)
+    return s
+crd = json.load(sys.stdin)
+v = next(v for v in crd["spec"]["versions"] if v["name"] == "v1alpha1")
+json.dump(strict(v["schema"]["openAPIV3Schema"]), sys.stdout, indent=2, ensure_ascii=False); print()
+' > ci/schemas/crds/argocd-image-updater.argoproj.io/imageupdater_v1alpha1.json
+```
 
 `ci/scripts/run-kubeconform.sh` 的 schema 查找順序是本地優先、CDN 殿後；本地與 CDN 都沒有 schema 的 resource kind 會被略過，不影響 `Invalid:` 計數。
 

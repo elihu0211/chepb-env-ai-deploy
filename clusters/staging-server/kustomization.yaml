@@ -15,8 +15,9 @@ kind: Kustomization
 resources:
   - ../base
   - application-langfuse-helm.yaml
-  # 2026-08-04：staging-server 專屬密文，見 ../base/kustomization.yaml 移除
-  # gitlab-chepb-repo-sealedsecret.yaml 那行的說明。
+  - image-updater.yaml
+  # 程式碼庫的 HTTPS 讀庫憑證。本站已改讀本庫（SSH deploy key，docs/argocd-repository.md），
+  # 這份不再被使用；拿掉會讓 chepb-root prune 叢集上的 Secret，另案移除。
   - gitlab-chepb-repo-sealedsecret.yaml
 
 patches:
@@ -29,7 +30,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/source/path
-        value: infra/k8s/argocd-clusters/staging-server
+        value: clusters/staging-server
   # 整個 elements 陣列換成只留 staging（value 照抄 base 的 staging 元素）。
   # 用 replace 而非 test+remove(index)：不依賴 base 的 list 順序，base 插入
   # 第三個 env 或對調順序都不影響這裡——這裡本來就無視 base 現有內容，直接宣告
@@ -45,7 +46,7 @@ patches:
         value:
           - env: staging
             namespace: chepb-staging
-            path: infra/k8s/apps/overlays/staging
+            path: apps/overlays/staging
             server: https://kubernetes.default.svc
   - target:
       group: argoproj.io
@@ -58,7 +59,7 @@ patches:
         value:
           - env: staging
             namespace: chepb-staging
-            path: infra/k8s/infrastructure/overlays/staging
+            path: infrastructure/overlays/staging
             server: https://kubernetes.default.svc
 
 # 本站專屬 Langfuse Application 的注入值：ConfigMap 來自 ../base 已套用的 component，

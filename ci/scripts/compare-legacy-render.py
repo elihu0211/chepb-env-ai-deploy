@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """比對程式碼庫 `infra/k8s/` 與本庫的渲染結果：搬家不得改變任何一個資源。
 
-對舊樹裡每個有 kustomization.yaml 的目錄，各自在舊樹與本庫的對應位置（_paths.local_source）
-跑 `kubectl kustomize`，逐位元組比對輸出。舊樹的 Argo CD Application 還指著程式碼庫，
-叢集切換到本庫前用它確認兩邊同一份清單；切換後與 _paths.LEGACY_SOURCE_PATHS 一併刪除。
+對舊樹裡每個有 kustomization.yaml 的目錄，各自在舊樹與本庫的對應位置（LEGACY_DIRS）跑
+`kubectl kustomize`，逐位元組比對輸出。正式區（TWCC）切換到本庫前用它確認兩邊同一份清單；
+切換後刪除本檔。
+
+`clusters/` 的 Argo CD 物件已指向本庫，與舊樹的差異只在 repoURL、path、targetRevision 與本庫
+新增的物件，這幾個目錄一定列為差異，逐行看過即可。
 
 用法（從本庫根執行；需要程式碼庫的本機 clone）：
 
@@ -22,7 +25,25 @@ import tempfile
 from io import BytesIO
 from pathlib import Path
 
-from _paths import REPO_ROOT, local_source
+from _paths import REPO_ROOT
+
+# 舊樹目錄 → 本庫目錄，由長到短比對前綴。
+LEGACY_DIRS: tuple[tuple[str, str], ...] = (
+    ("infra/k8s/apps/base/langfuse-prod", "apps/overlays/prod/langfuse"),
+    ("infra/k8s/apps/base/langfuse", "apps/overlays/staging/langfuse"),
+    ("infra/k8s/argocd-clusters", "clusters"),
+    ("infra/k8s/argocd", "clusters/base"),
+    ("infra/k8s/apps", "apps"),
+    ("infra/k8s/infrastructure", "infrastructure"),
+    ("infra/k8s/components", "components"),
+)
+
+
+def local_dir(path: str) -> str:
+    for old, new in LEGACY_DIRS:
+        if path == old or path.startswith(old + "/"):
+            return new + path[len(old):]
+    return path
 
 # 舊樹裡只被上層 overlay 引用、本庫已攤平進上層的目錄：沒有對應位置，由上層的比對涵蓋。
 FLATTENED = {"infra/k8s/infrastructure/overlays/prod/infra": "infra/k8s/infrastructure/overlays/prod"}
@@ -56,9 +77,9 @@ def main(argv: list[str]) -> int:
         failed = 0
         for old in old_dirs:
             if old in FLATTENED:
-                print(f"  - {old}  （已攤平進 {local_source(FLATTENED[old])}，由該列比對）")
+                print(f"  - {old}  （已攤平進 {local_dir(FLATTENED[old])}，由該列比對）")
                 continue
-            new = local_source(old)
+            new = local_dir(old)
             ok_old, out_old = render(old_root / old)
             ok_new, out_new = render(REPO_ROOT / new)
             if not ok_old and not ok_new:

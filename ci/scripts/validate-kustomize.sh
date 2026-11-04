@@ -12,7 +12,6 @@
 #   2. Argo CD Application 直接部署、不走 overlays/ 慣例的目錄：clusters/*/application-*.yaml
 #      的 spec.source(s).path（例：各站的 Langfuse → apps/overlays/<env>/langfuse）。
 #   3. 各站的 Argo CD overlay：clusters/<站>/。
-#   Application 的 path 仍是程式碼庫的 infra/k8s/...，經 `_paths.py local-source` 換成本庫路徑。
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
@@ -35,8 +34,8 @@ else
   GREP_BIN="$(command -v grep)"
 fi
 
-# Argo CD 的 source path（stdin，一行一條）→ 本庫路徑。
-local_source() { python3 ci/scripts/_paths.py local-source; }
+# Argo CD source path 的前綴：本庫放清單的頂層目錄。
+SOURCE_PATH_RE='(apps|infrastructure|clusters|components)/[A-Za-z0-9._/-]+'
 
 # 1. 只抓環境級 overlay（overlays/ 的直接子目錄）。子模組（如 overlays/prod/gateway）由
 #    環境級 overlay 以 resources: 引入，單獨建置會因缺 base 失敗。
@@ -55,9 +54,9 @@ while IFS= read -r p; do
     OVERLAYS+=("$p")
   fi
 done < <(
-  "$GREP_BIN" -h '^[[:space:]]*-\{0,1\}[[:space:]]*path:[[:space:]]*infra/k8s/' \
+  "$GREP_BIN" -hoE "^[[:space:]]*-?[[:space:]]*path:[[:space:]]*${SOURCE_PATH_RE}" \
     clusters/*/application-*.yaml 2>/dev/null \
-    | sed -E 's/^[[:space:]]*-?[[:space:]]*path:[[:space:]]*//' | sort -u | local_source
+    | sed -E 's/^[[:space:]]*-?[[:space:]]*path:[[:space:]]*//' | sort -u
 )
 
 # 3. 各站的 Argo CD overlay（含 clusters/base）。maxdepth 2：站內子目錄若是 Application 的
@@ -97,7 +96,7 @@ if [ -n "$RENDER_OUT" ]; then
   echo ""
 fi
 
-# 反向自檢用：累積所有「渲染後的 Application 宣告要部署」的 path（已換成本庫路徑）。
+# 反向自檢用：累積所有「渲染後的 Application 宣告要部署」的 path。
 DECLARED="$(mktemp)"
 trap 'rm -f "$DECLARED"' EXIT
 
@@ -113,8 +112,8 @@ for overlay in "${OVERLAYS[@]}"; do
     # 讀「渲染後」的輸出而不是 grep 原始檔：path 可能由站台 overlay 的 patch 注入，
     # build 完才看得到。`-?`：kustomize 把 sources 陣列序列化成 `- path: ...`。
     printf '%s\n' "$output" \
-      | grep -hoE '^[[:space:]]*-?[[:space:]]*path:[[:space:]]*infra/k8s/[A-Za-z0-9._/-]+' \
-      | sed -E 's/.*path:[[:space:]]*//' | local_source >> "$DECLARED" || true
+      | grep -hoE "^[[:space:]]*-?[[:space:]]*path:[[:space:]]*${SOURCE_PATH_RE}" \
+      | sed -E 's/.*path:[[:space:]]*//' >> "$DECLARED" || true
   else
     echo "FAIL: $overlay"
     echo "$output" | tail -20
@@ -126,7 +125,7 @@ done
 # 上面的探索規則都是「從慣例推出清單」，漏掉時的症狀是靜默全綠。這一段反過來問：
 # Argo CD 實際會部署的東西，有沒有哪一項不在我們掃描的清單裡。
 #
-# 判準是文字比對而非 YAML 語意：ConfigMap 內嵌文字若寫了「path: infra/k8s/...」會誤報成
+# 判準是文字比對而非 YAML 語意：ConfigMap 內嵌文字若寫了「path: apps/...」之類會誤報成
 # 未覆蓋。真遇到時把那條路徑加進 OVERLAYS 或改寫該文字，不要拿掉這道檢查。
 uncovered=0
 while IFS= read -r p; do

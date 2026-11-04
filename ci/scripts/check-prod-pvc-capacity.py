@@ -68,7 +68,6 @@ def error(msg: str) -> None:
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _capacity_manifest_lib import fmt_gi, load_docs, parse_mem  # noqa: E402
-from _paths import local_source  # noqa: E402
 
 # (位元組, 說明)
 Row = tuple[int, str]
@@ -218,7 +217,7 @@ def local_sources(apps: list[dict]) -> list[Path]:
         spec = app.get("spec") or {}
         for src in spec.get("sources") or [spec.get("source") or {}]:
             if src.get("path") and not src.get("chart"):
-                paths.append(Path(local_source(src["path"])))
+                paths.append(Path(src["path"]))
     return paths
 
 
@@ -340,7 +339,7 @@ kind: Application
 metadata: {name: langfuse-prod-helm}
 spec:
   sources:
-    - {path: infra/k8s/apps/base/langfuse-prod}
+    - {path: apps/overlays/prod/langfuse}
     - chart: langfuse
       helm:
         valuesObject:

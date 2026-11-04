@@ -24,7 +24,7 @@ spec:
   # description 欄位只留一行摘要。
   description: 【業務租戶】彰化環保局法規諮詢平台（後端、前端、Keycloak、解析 worker 等工作負載）
   sourceRepos:
-    - https://gitlab.com/thuaisse-lab/chepb-1150011621.git
+    - git@gitlab.com:thuaisse-lab/chepb-deploy.git
     # langfuse helm chart
     - https://langfuse.github.io/langfuse-k8s
   destinations:

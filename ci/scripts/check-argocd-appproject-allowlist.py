@@ -50,7 +50,6 @@ import sys
 from typing import Any
 
 import yaml
-from _paths import local_source
 
 ARGOCD_DIR = "clusters/base"
 CLUSTERS_DIR = "clusters"
@@ -397,7 +396,7 @@ def check_resource_kinds(
     errs: list[str] = []
     seen: set[tuple[str, str]] = set()
     for path in resolved_paths(doc):
-        for group, kind, where in sorted(kinds_under(root, local_source(path))):
+        for group, kind, where in sorted(kinds_under(root, path)):
             if (group, kind) in seen or resource_allowed(allowed, group, kind):
                 continue
             seen.add((group, kind))

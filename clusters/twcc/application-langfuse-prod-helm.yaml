@@ -10,9 +10,9 @@ metadata:
 spec:
   project: chepb
   sources:
-  - repoURL: https://gitlab.com/thuaisse-lab/chepb-1150011621.git
+  - repoURL: git@gitlab.com:thuaisse-lab/chepb-deploy.git
     targetRevision: main
-    path: infra/k8s/apps/base/langfuse-prod
+    path: apps/overlays/prod/langfuse
   - repoURL: https://langfuse.github.io/langfuse-k8s
     chart: langfuse
     targetRevision: "1.5.32"

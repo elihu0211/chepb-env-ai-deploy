@@ -13,10 +13,9 @@ resources:
   - synonym-term-generation/
   - gotenberg/
   - stale-job-reaper/
-# kc 無 per-env newTag 差異，單一來源放這裡（backend/frontend/embedding 因每個環境 newTag
-# 不同，維持在各 overlay 自己的 images: 區塊）。newName/newTag/digest 三個值由
-# update-kc-digest job 在每次 build-kc 成功 push 後自動一併寫回（見
-# ci/release/pin-kc-digest.sh），不需要手動同步。
+# kc 的預設值放這裡（backend/frontend/embedding 因每個環境 newTag 不同，維持在各 overlay
+# 自己的 images: 區塊）。staging overlay 以完整路徑覆寫 digest，由 Argo CD Image Updater
+# 寫回（clusters/staging-server/image-updater.yaml）；這裡的值只有 prod 使用。
 images:
   - name: kc
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc

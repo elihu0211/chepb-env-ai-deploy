@@ -545,16 +545,20 @@ replacements:
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-845c151a924ab7da
+    newTag: bk-70c7077e90641e11
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
     newTag: fe-bc1b2c406684af12
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-36cc4a2df766134d
+    newTag: emb-77dcb5ceb8267d51
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
     newTag: bm-9cd687bc3b8995bf
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-5d185ff124386bdc
+    newTag: pw-39f3dd7927483043
+  # Keycloak：base 的 `kc` 已換成完整路徑，這裡以完整路徑覆寫 digest（Image Updater 的 digest 策略寫回）。
+  - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
+    newTag: 26.7.0-events-0.57
+    digest: sha256:c17fe28f97a1f42961c9d3c092c7974f15ca0573222083930a9b329a3fff45ce

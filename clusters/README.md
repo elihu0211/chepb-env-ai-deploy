@@ -14,4 +14,5 @@
 - 每個站台的 repo 憑證 SealedSecret（`gitlab-chepb-repo-sealedsecret.yaml`）各自一份，不共用。
 - 站台 overlay 與 `base/` 平行而非放在它底下：kustomize 不允許 overlay 位於自己 base 的子目錄（root-cycle 偵測）。
 - 平台控制面（CNI、cert-manager 等）由獨立部署庫 `cluster-deploy` 管轄，本目錄只管業務應用。
-- Application／ApplicationSet 的 `repoURL` 與 `path` 目前仍指向程式碼庫 `thuaisse-lab/chepb-1150011621` 的 `infra/k8s/...`：叢集還沒切換到本庫。門禁經 [`ci/scripts/_paths.py`](../ci/scripts/_paths.py) 的 `LEGACY_SOURCE_PATHS` 換成本庫路徑。
+- Application／ApplicationSet 一律追本庫 `main`（`repoURL` 來自 [`components/git-source`](../components/git-source/git-source.yaml)）。staging-server 已從本庫同步；TWCC 的 `chepb-root` 仍追程式碼庫，`twcc/` 在切換前不生效。
+- `staging-server/image-updater.yaml`：Argo CD Image Updater 把新映像寫回 `apps/overlays/staging`，憑證見 [`../docs/argocd-repository.md`](../docs/argocd-repository.md)。

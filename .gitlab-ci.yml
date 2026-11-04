@@ -33,6 +33,7 @@ default:
 stages:
   - validate
   - lint
+  - release
 
 variables:
   # check-np-transition-safety／check-cnpg-storage-never-shrinks 要在淺 clone 裡找到 MR 的基準 commit。
@@ -107,3 +108,27 @@ promtool-rules:
   script:
     # busybox sh，沒有 bash——run.sh 刻意寫成 POSIX sh。
     - timeout 2m sh tests/prometheus-rules/run.sh --prebuilt "$CI_PROJECT_DIR/prometheus-rules"
+
+# .env.staging.enc（SOPS 加密的 staging 機密來源）在 main 變更時重新封裝 SealedSecret，commit 回 main。
+# 推送用 runner 預設 origin 的 CI_JOB_TOKEN（專案設定 CI/CD → Job token permissions →
+# Allow Git push requests to the repository）；權限等同觸發 pipeline 的人，main 只有 Maintainer 能推。
+# 解密金鑰是 protected+masked 變數 SOPS_AGE_KEY；封裝用 staging 控制器公開的公鑰憑證。
+reseal-staging-secret:
+  stage: release
+  timeout: 10m
+  needs: [{ job: validate, artifacts: false }]
+  interruptible: false
+  image: $IMG_ALPINE_K8S
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+      changes:
+        - apps/overlays/staging/sealed-secrets/.env.staging.enc
+  variables:
+    GIT_DEPTH: "1"
+  before_script:
+    - apk add --no-cache -q sops
+    - git config user.email "gitlab-ci@${CI_SERVER_HOST}" && git config user.name "chepb-deploy-ci"
+    - git fetch origin "$CI_COMMIT_REF_NAME"
+    - git checkout -B "$CI_COMMIT_REF_NAME" "origin/$CI_COMMIT_REF_NAME"
+  script:
+    - bash ci/release/reseal-app-secret-commit.sh

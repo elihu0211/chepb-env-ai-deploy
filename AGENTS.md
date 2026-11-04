@@ -22,7 +22,7 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile（ResourceQuota 的唯一真相） |
 | `ci/scripts/`、`ci/schemas/` | 部署門禁與 kubeconform 用的 vendored schema；路徑常數只在 `ci/scripts/_paths.py` |
-| `ci/release/` | 發布腳本（映像 tag 寫回、環境 tag、prod 晉升）；本庫 CI 不呼叫 |
+| `ci/release/` | 發布腳本：staging 機密重新封裝（本庫 CI）；prod 的映像 tag、環境 tag、晉升（程式碼庫 pipeline 使用） |
 | `tests/prometheus-rules/` | PrometheusRule 的 promtool 單元測試 |
 | `scripts/ops/`、`scripts/keycloak-bootstrap/` | 叢集操作腳本、Keycloak 管理 client 與初始管理員的冪等建立 |
 
@@ -42,14 +42,14 @@ bash ci/scripts/run-deploy-gates.sh                # 部署門禁（含各守門
 RENDER_OUT=rendered bash ci/scripts/validate-kustomize.sh && sh ci/scripts/run-kubeconform.sh rendered/
 kube-linter lint --config .kube-linter.yaml rendered/
 uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 promtool
-python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>          # 與程式碼庫 infra/k8s 逐位元組比對渲染
+python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>          # 與程式碼庫 infra/k8s 逐位元組比對渲染（TWCC 切換前）
 ```
 
 ## Conventions
 
 - **清單先行**：程式碼與清單要一起改時，先合併本庫向後相容的清單（新映像還沒上線也能跑），再合併程式碼庫；清單拿掉舊行為要等新映像已在兩區上線。
 - **叢集只由 Argo CD 依 git 同步**：不手改 live 資源，不對整棵樹遞迴 `kubectl apply`；叢集操作指令（`kubectl`、`helm`、`argocd`）只放 `scripts/ops/`。
-- **Argo CD 的 `repoURL`／`path` 目前指向程式碼庫的 `infra/k8s/...`**（叢集尚未切換到本庫）。改 `clusters/` 時不要動這兩個欄位；門禁靠 `ci/scripts/_paths.py` 的 `LEGACY_SOURCE_PATHS` 換成本庫路徑，切換時整張表一併刪除。
+- **staging-server 追本庫 `main`，TWCC 仍追程式碼庫**（`infra/k8s/argocd-clusters/twcc`）：本庫 `clusters/twcc/` 的改動在 TWCC 切換前不生效。staging 的映像 tag 由 Image Updater commit 進 `main`，不要手改 `apps/overlays/staging` 的 `images:` 去追新映像。
 - **機密一律封印**：Secret 以 SealedSecret 進版控；明文來源以 SOPS 加密（`.sops.yaml`），編輯後用 `scripts/ops/reseal-secrets.sh <env>` 重新封裝。不提交明文。
 - **容量**：只改 `capacity/<cluster>.yaml`，ResourceQuota 的 `hard` 由 `check-*-quota-headroom.py --write` 寫回，見 [`capacity/README.md`](capacity/README.md)。
 - 升級含 CRD 的 Helm chart 時，先更新 CRD，再升級 operator。

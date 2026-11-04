@@ -2,9 +2,12 @@
 
 chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於 git，由 Argo CD 同步至叢集。規則見 [`AGENTS.md`](AGENTS.md)。
 
-## 現況：叢集尚未切換到本庫
+## 現況：測試區追本庫，正式區尚未切換
 
-兩座叢集的 Argo CD 目前仍從程式碼庫 [`thuaisse-lab/chepb-1150011621`](https://gitlab.com/thuaisse-lab/chepb-1150011621) 的 `infra/k8s/` 同步：`clusters/` 裡 Application／ApplicationSet 的 `repoURL`、`path` 與 `components/git-source` 都還指向那裡。本庫是同一份清單換到新目錄後的結果，渲染與程式碼庫逐位元組相同，以 `python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>` 驗證。
+- 測試區（staging-server）的 Argo CD 從本庫 `main` 同步（`clusters/staging-server/`），新映像由 Argo CD Image Updater 寫回 overlay。
+- 正式區（TWCC）仍從程式碼庫 [`thuaisse-lab/chepb-1150011621`](https://gitlab.com/thuaisse-lab/chepb-1150011621) 的 `infra/k8s/argocd-clusters/twcc` 同步；本庫的 `clusters/twcc/` 已指向本庫，切換時才生效。切換前以 `python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>` 確認正式區的清單與程式碼庫相同（`clusters/` 的 repoURL、path、targetRevision 為預期差異）。
+
+本庫與程式碼庫 `infra/` 的目錄對應：
 
 | 本庫 | 程式碼庫 `infra/` |
 |------|-------------------|
@@ -22,11 +25,12 @@ chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於
 | `apps/` | 應用工作負載（Backend、Frontend、Keycloak、LiteLLM、Embedding、Parse Worker 等）與各區 Langfuse 的 infra prereqs；Kustomize base／components／overlays |
 | `infrastructure/` | 租戶自管的平台層：資料儲存、namespace、RBAC、網路；叢集共用的儲存類別、監控堆疊與平台告警在 `cluster-deploy`，節點與 CI runner 的主機層設定在 `cluster-deploy` 的 `hosts/` |
 | `clusters/` | 本庫在各叢集的 Argo CD 物件，見 [clusters/README.md](clusters/README.md) |
+| `docs/` | 操作文件，索引見 [docs/README.md](docs/README.md) |
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile，見 [capacity/README.md](capacity/README.md) |
 | `ci/scripts/` | 部署門禁（容量與配額、NetworkPolicy、Argo CD、應用契約）；路徑常數集中在 `_paths.py` |
 | `ci/schemas/` | kubeconform 使用的 vendored schema，見 [ci/schemas/README.md](ci/schemas/README.md) |
-| `ci/release/` | 發布腳本：更新 overlay 映像 tag、移動環境 tag、prod 晉升 MR（由程式碼庫的 pipeline 使用） |
+| `ci/release/` | 發布腳本：staging 機密重新封裝（本庫 CI）；正式區的映像 tag、環境 tag、prod 晉升 MR（程式碼庫的 pipeline 使用） |
 | `tests/prometheus-rules/` | Prometheus 告警規則的單元測試，以 `run.sh` 執行 |
 | `scripts/ops/` | 叢集操作腳本（重新封裝 Secret、容量同步、手動 Job、還原） |
 | `scripts/keycloak-bootstrap/` | Keycloak 管理 client 與初始管理員的冪等建立腳本，見 [scripts/keycloak-bootstrap/README.md](scripts/keycloak-bootstrap/README.md) |
@@ -49,18 +53,17 @@ apps/
 
 ## 部署流程
 
-叢集目前追蹤程式碼庫（見「現況」），流程由程式碼庫的 pipeline 驅動：
-
 ```
 程式碼庫 main 合併
-  → CI 建置映像（content-addressed tag）並掃描
-  → update-infra-staging（自動）  寫入 staging 的 image tag → 移動 deploy/staging tag
-  → update-infra-prod（手動）     經 MR 寫入 prod 的 image tag → 移動 deploy/prod tag
-  → Argo CD 偵測 tag 移動，同步對應環境
+  → 程式碼庫 CI 建置映像（content-addressed tag）並推上 registry
+  → Argo CD Image Updater 偵測新 tag，把 apps/overlays/staging 的 images: commit 進本庫 main
+  → Argo CD 依本庫 main 同步 staging
 ```
 
-- 應用層的 Application 追蹤程式碼庫的 `deploy/<env>` **tag**，平台層與 Argo CD 自身的 Application 追蹤 `main`。
-- 追溯某次部署的來源：`deploy/<env>` tag 所指 commit 的 `Source-Commit`／`Pipeline-Id` trailer。不手動移動 `deploy/*` tag。
+- 應用層、平台層與 Argo CD 自身的 Application 都追本庫 `main`；清單變更走 MR。
+- 追溯某次部署：本庫 `main` 的 commit（Image Updater 的 commit 訊息列出映像與 tag）。
+- Image Updater 的設定、tag 規則與限制見 [`clusters/staging-server/image-updater.yaml`](clusters/staging-server/image-updater.yaml)；憑證見 [`docs/argocd-repository.md`](docs/argocd-repository.md)。
+- 正式區切換前仍由程式碼庫的 `update-infra-prod` 經 `deploy/prod` tag 發布。
 
 ## CI
 
@@ -72,6 +75,7 @@ apps/
 | `kubeconform` | `rendered/` 對 vendored schema 的嚴格驗證 |
 | `kube-linter` | `rendered/`，設定在 `.kube-linter.yaml` |
 | `promtool-rules` | `promtool check rules` 與 `tests/prometheus-rules/*.test.yaml` |
+| `reseal-staging-secret` | `main` 上 `apps/overlays/staging/sealed-secrets/.env.staging.enc` 變更時重新封裝 staging 的 SealedSecret 並 commit 回 `main`（`ci/release/reseal-app-secret-commit.sh`）。需要 protected+masked 變數 `SOPS_AGE_KEY`，以及專案設定 CI/CD → Job token permissions 的 Allow Git push requests to the repository |
 
 ## 前提
 
@@ -87,8 +91,7 @@ apps/
 | 本庫 | 依賴 | 取得方式 |
 |------|------|----------|
 | `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用映像的 OCI label `tw.gov.chepb.deploy-contract`；label 上線前只跑 `--selftest`，`CHEPB_APP_CONTRACT` 可指向本機的契約檔手動實檢 |
-| `clusters/**`、`components/git-source` | Argo CD 的 `repoURL`／`path` 指向程式碼庫 `infra/k8s/...` | 叢集切換到本庫時改 |
-| `ci/release/*.sh` | 在程式碼庫的 pipeline 內執行（`$CI_PROJECT_DIR`、`deploy/<env>` tag） | 尚未在本庫使用 |
+| `ci/release/*.sh`（`reseal-app-secret-commit.sh` 除外） | 正式區的發布腳本，在程式碼庫的 pipeline 內執行（`$CI_PROJECT_DIR`、`deploy/prod` tag） | 尚未在本庫使用 |
 | `scripts/ops/check-staging-ready.sh` | 程式碼庫的 `scripts/ci/get-image-tag.sh` | 需在程式碼庫 checkout 中執行 |
 | `scripts/ops/run-golden-eval.sh` | 程式碼庫的 `backend/src/chepb/cli/golden_sets/` | 需在程式碼庫 checkout 中執行 |
 | `capacity/staging-server.yaml` 的 `gitlabCi.*` | 屬程式碼庫的 CI runner 容量檢查（`scripts/ci/check-node-memory-capacity.py`），它讀的是程式碼庫自己 `infra/k8s/capacity/` 那份 | 本庫的門禁不讀這個區塊 |

@@ -1,3 +1,4 @@
+| [vpa-inplace-staging.md](vpa-inplace-staging.md) | 說明（實測紀錄） | staging：VPA InPlaceOrRecreate 就地調整實測與對 prod 的結論 |
 # 文件索引
 
 [← chepb-deploy](../README.md)

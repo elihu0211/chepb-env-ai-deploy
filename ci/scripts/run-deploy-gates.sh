@@ -68,10 +68,15 @@ run_check "ArgoCD Sync Hook Safety" python3 ci/scripts/check-argocd-sync-hook-jo
 run_check "ArgoCD AppProject Allowlist" python3 ci/scripts/check-argocd-appproject-allowlist.py "$REPO_ROOT"
 run_check "SealedSecret EncryptedData" python3 ci/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
 run_check "LiteLLM Config Sync" bash ci/scripts/check-litellm-config.sh
+run_check "LiteLLM Invariants" python3 ci/scripts/check-litellm-invariants.py
+run_check "Trivy Ignore Policy Format" python3 ci/scripts/check-trivy-ignore-policy.py
 run_check "CronJob Lifecycle Safety" python3 ci/scripts/check-cronjob-lifecycle-safety.py
+run_check "Workload Runtime Expectations" python3 ci/scripts/check-workload-runtime-expectations.py
 
 # 3.5 應用契約：清單必須滿足各 overlay 所引用映像的契約。
 run_check "App Deploy Contract" python3 ci/scripts/check-app-deploy-contract.py
+# 釘 digest 的本專案映像必須仍在 registry（pod 拉的是 digest；2026-10-12 事故）。認證同應用契約。
+run_check "Pinned Image Digests Exist" python3 ci/scripts/check-pinned-image-digests-exist.py
 
 # golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，
 # 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。

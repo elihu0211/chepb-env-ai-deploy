@@ -8,6 +8,8 @@ workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+    # 每週重掃叢集在跑的第三方映像（audit 階段）；排程 pipeline 只跑那兩個 job。
+    - if: $CI_PIPELINE_SOURCE == "schedule"
   auto_cancel:
     on_new_commit: interruptible
 
@@ -35,6 +37,7 @@ stages:
   - lint
   - secrets
   - promote
+  - audit
 
 variables:
   # check-np-transition-safety／check-cnpg-storage-never-shrinks 要在淺 clone 裡找到 MR 的基準 commit。
@@ -48,9 +51,29 @@ variables:
   # 與程式碼庫 container-scan 同一版：promote-prod 沿用它的工具與門檻，升版兩邊一起升。
   IMG_TRIVY: "aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f"
 
+# 排程 pipeline 只跑 audit 階段；其餘 job（沒有自己 rules 的）用這個模板排除。
+.not-on-schedule:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - when: on_success
+
+# Trivy 弱點資料庫 + layer 分析結果快取；key 與 .promote-prod 共用同一份。
+# when: always —— 擋下漏洞（exit 1）時快取仍有效。
+.trivy-cache:
+  variables:
+    TRIVY_CACHE_DIR: "$CI_PROJECT_DIR/.trivy-cache"
+  cache:
+    key: trivy-cache-v1
+    paths:
+      - .trivy-cache/
+    policy: pull-push
+    when: always
+
 # 建置每個 build root、跑部署門禁，並把渲染結果與 PrometheusRule 抽出的規則檔交給 lint 階段。
 # 下游 job 以 needs: 指名它，不要改名。
 validate:
+  extends: [.not-on-schedule]
   stage: validate
   timeout: 10m
   needs: []
@@ -70,6 +93,7 @@ validate:
       - prometheus-rules/
 
 kubeconform:
+  extends: [.not-on-schedule]
   stage: lint
   timeout: 8m
   needs: [{ job: validate, artifacts: true }]
@@ -86,6 +110,7 @@ kubeconform:
     - timeout 4m sh ci/scripts/run-kubeconform.sh rendered/
 
 kube-linter:
+  extends: [.not-on-schedule]
   stage: lint
   timeout: 5m
   needs: [{ job: validate, artifacts: true }]
@@ -102,6 +127,7 @@ kube-linter:
 # 每一份 PrometheusRule 都要過 `promtool check rules`（壞掉的 expr 會讓 operator 整份規則載入失敗、
 # 告警靜默消失；kubeconform 只驗 CR 形狀），tests/prometheus-rules/*.test.yaml 再跑 `promtool test rules`。
 promtool-rules:
+  extends: [.not-on-schedule]
   stage: lint
   timeout: 5m
   needs: [{ job: validate, artifacts: true }]
@@ -111,6 +137,70 @@ promtool-rules:
   script:
     # busybox sh，沒有 bash——run.sh 刻意寫成 POSIX sh。
     - timeout 2m sh tests/prometheus-rules/run.sh --prebuilt "$CI_PROJECT_DIR/prometheus-rules"
+
+# 設定類掃描：rendered/ 對 trivy 的 K8s 設定檢查（CRITICAL/HIGH）。豁免一律走 --ignore-policy
+# （rego 鎖「規則 ID＋資源」），不走 .trivyignore 的全域 ID——全域 ID 會連日後新增的工作負載一併豁免。
+# 見 ci/security/trivy-ignore.rego；其格式由 validate 內的 check-trivy-ignore-policy.py 守門。
+trivy-config:
+  extends: [.not-on-schedule, .trivy-cache]
+  stage: lint
+  timeout: 8m
+  needs: [{ job: validate, artifacts: true }]
+  image:
+    name: $IMG_TRIVY
+    entrypoint: [""]
+  script:
+    - timeout 2m trivy config --severity CRITICAL,HIGH --exit-code 1 --ignore-policy ci/security/trivy-ignore.rego rendered/
+
+# 叢集實際在跑、但不是程式碼庫 container-scan 負責的映像（第三方元件＋自建的 kc）：每週重掃一次。
+# container-scan 只在「重建」時掃自建五張，第三方映像釘了 digest 之後就沒人看，上游新揭露的 CVE
+# 不會被任何東西發現。觸發：專案 CI/CD → Schedules 建一條每週排程（本庫的排程 pipeline 只跑這兩個 job）。
+#
+# 阻斷性：exit 1（有可修復的 CRITICAL/HIGH）→ 橘色 allow_failure；exit 2（有映像掃不起來）→ 紅色，
+# 因為「掃不到」比「掃出問題」更該處理。第三方映像的修復要等 Renovate 升版 MR，不該卡住其他 job。
+.on-schedule:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
+list-deployed-images:
+  extends: [.on-schedule]
+  stage: audit
+  timeout: 10m
+  needs: []
+  image: $IMG_ALPINE_K8S
+  variables:
+    RENDER_OUT: "$CI_PROJECT_DIR/rendered"
+  script:
+    - timeout 90s bash ci/scripts/validate-kustomize.sh
+    - bash ci/scripts/list-deployed-images.sh deployed-images.txt
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - deployed-images.txt
+
+scan-deployed-images:
+  extends: [.on-schedule, .trivy-cache]
+  stage: audit
+  timeout: 40m
+  needs: [list-deployed-images]
+  image:
+    name: $IMG_TRIVY
+    entrypoint: [""]
+  allow_failure:
+    exit_codes:
+      - 1
+  variables:
+    # kc 在程式碼庫的 registry；程式碼庫的 job token 允許清單含本庫。
+    TRIVY_USERNAME: gitlab-ci-token
+    TRIVY_PASSWORD: $CI_JOB_TOKEN
+    TRIVY_NO_PROGRESS: "true"
+  script:
+    - sh ci/scripts/scan-deployed-images.sh deployed-images.txt
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - trivy-deployed-images/
 
 # .env.<env>.enc（SOPS 加密的機密來源）在 main 變更時重新封裝 SealedSecret，commit 回 main。
 # 推送用 runner 預設 origin 的 CI_JOB_TOKEN（專案設定 CI/CD → Job token permissions →

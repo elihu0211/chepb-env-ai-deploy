@@ -21,7 +21,7 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 | `clusters/{base,staging,prod}/` | Argo CD 物件：`base/` 兩個環境共用，環境目錄只放該環境的差異 |
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile（ResourceQuota 的唯一真相） |
-| `ci/scripts/`、`ci/schemas/` | 部署門禁與 kubeconform 用的 vendored schema；路徑常數只在 `ci/scripts/_paths.py` |
+| `ci/scripts/`、`ci/security/`、`ci/schemas/` | 部署門禁、trivy 設定豁免政策（`ci/security/trivy-ignore.rego`）與 kubeconform 用的 vendored schema；路徑常數只在 `ci/scripts/_paths.py` |
 | `ci/release/` | 本庫 CI 的發布腳本：兩區機密重新封裝、prod 晉升與回退（`promote-prod`、`rollback-prod`） |
 | `tests/prometheus-rules/` | PrometheusRule 的 promtool 單元測試 |
 | `scripts/ops/`、`scripts/keycloak-bootstrap/` | 叢集操作腳本、Keycloak 管理 client 與初始管理員的冪等建立 |
@@ -42,6 +42,7 @@ bash ci/scripts/validate-kustomize.sh              # 建置全部 build root
 bash ci/scripts/run-deploy-gates.sh                # 部署門禁（含各守門 --selftest；讀映像 label 需要已登入的 glab）
 RENDER_OUT=rendered bash ci/scripts/validate-kustomize.sh && sh ci/scripts/run-kubeconform.sh rendered/
 kube-linter lint --config .kube-linter.yaml rendered/
+trivy config --severity CRITICAL,HIGH --exit-code 1 --ignore-policy ci/security/trivy-ignore.rego rendered/
 uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 promtool
 ```
 
@@ -61,5 +62,5 @@ uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 pr
 
 ## Done when
 
-- `validate-kustomize.sh` 與 `run-deploy-gates.sh` 全綠，MR pipeline（`validate`、`kubeconform`、`kube-linter`、`promtool-rules`）全綠。
+- `validate-kustomize.sh` 與 `run-deploy-gates.sh` 全綠，MR pipeline（`validate`、`kubeconform`、`kube-linter`、`trivy-config`、`promtool-rules`）全綠。
 - 只搬動或重構、不打算改變叢集狀態時：改動前後各 build root 的 `kubectl kustomize` 輸出逐位元組相同（`RENDER_OUT=… bash ci/scripts/validate-kustomize.sh` 兩次後 `diff -r`）。

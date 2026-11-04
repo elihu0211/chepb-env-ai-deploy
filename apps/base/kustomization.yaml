@@ -13,11 +13,11 @@ resources:
   - synonym-term-generation/
   - gotenberg/
   - stale-job-reaper/
-# kc 的預設值放這裡（backend/frontend/embedding 因每個環境 newTag 不同，維持在各 overlay
-# 自己的 images: 區塊）。staging overlay 以完整路徑覆寫 digest，由 Argo CD Image Updater
-# 寫回（clusters/staging-server/image-updater.yaml）；這裡的值只有 prod 使用。
+# kc 的 newName 在這裡把短名換成完整路徑；digest 由各 overlay 以完整路徑覆寫：staging 由 Argo CD
+# Image Updater 寫回（clusters/staging-server/image-updater.yaml），prod 由發版從 staging 釘 digest 寫入
+# （docs/release-prod.md）。
 images:
   - name: kc
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.0-events-0.57
-    digest: sha256:c17fe28f97a1f42961c9d3c092c7974f15ca0573222083930a9b329a3fff45ce
+    digest: sha256:7fcac94877a3b0162f5ea055bfd71404e117b3d2722a1ebf216474b0a8f7d9d9

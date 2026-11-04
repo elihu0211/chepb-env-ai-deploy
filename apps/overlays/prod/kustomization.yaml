@@ -120,8 +120,6 @@ patches:
       version: v1
       kind: ConfigMap
       name: chepb-embedding-runtime-config
-  # 句子幾何回補：正式區暫停，見 patch 檔。staging 不套這份。
-  - path: patches/patch-geometry-backfill-suspend.yaml
   # litellm store_model_in_db：base 預設 staging 密鑰名稱，prod 覆寫成 cnpg-litellm-secret
   - path: patches/litellm-deployment.yaml
     target:
@@ -310,35 +308,25 @@ replacements:
         fieldPaths:
           - data.KC_POST_LOGOUT_URIS
 
-# 2026-08-05：專案已從 gitlab.com/thuaisse-group 遷移到自架
-# registry.envdev.thu.edu.tw/thuaisse-lab（CI 現在用 $CI_REGISTRY_IMAGE 推送，見
-# scripts/ci/build-app-image.sh）。原本這三個 newName 刻意維持舊 host，等下一次
-# promote-to-prod 真的成功執行、產出新 tag 後再一併更新——但那次 promote（本次修
-# CI_JOB_TOKEN 認證問題後跑成功的第一次）只更新了 newTag（該流程設計本來就不動
-# newName，見 ci/release/set-image-tag.sh 開頭註解），沒有跟著補這一步，導致新
-# tag 對到舊 host、直接讓 prod backend/frontend/embedding 全部
-# ImagePullBackOff（deploy-token-13295470 隨舊架構淘汰已失效，跟 staging 同一天
-# 撞到的問題一致，見 overlays/staging/kustomization.yaml 同一天的對應記錄）。
-# 2026-08-21：專案第二次遷移，registry 從自架 registry.envdev.thu.edu.tw 切回
-# registry.gitlab.com（第一次遷移 2026-08-20 因建置 pipeline 尚未真的能在
-# gitlab.com 上產出 image 而緊急回滾，見 MR!11；本次已完成 Buildah 本機建置遷移
-# 並實際驗證 image 存在於新 registry 才重新切換，非重蹉當時同一個錯誤）。三個
-# tag 已核對確實存在於新 registry（GET projects/:id/registry/repositories/
-# {id}/tags/<tag>），跟 staging 對齊；對應的 pull 憑證見
-# sealed-secrets/chepb-registry-secret.yaml。
+# images: 由 release-prod 從 staging overlay 解析成 digest 寫入（ci/release/promote-images.py），不要手改；
+# 必須是本檔最後一個頂層鍵。發版與回退見 docs/release-prod.md。
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-845c151a924ab7da
+    newTag: bk-1ac19455cf4cac29
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-bc1b2c406684af12
+    newTag: fe-e092a8b286b085fe
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-36cc4a2df766134d
+    newTag: emb-77dcb5ceb8267d51
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
     newTag: bm-9cd687bc3b8995bf
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-5d185ff124386bdc
+    newTag: pw-aaf7ae389d9369bb
+  - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
+    newTag: 26.7.0-events-0.57
+    digest: sha256:7fcac94877a3b0162f5ea055bfd71404e117b3d2722a1ebf216474b0a8f7d9d9
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc

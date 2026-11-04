@@ -31,6 +31,7 @@ from _paths import REPO_ROOT
 LEGACY_DIRS: tuple[tuple[str, str], ...] = (
     ("infra/k8s/apps/base/langfuse-prod", "apps/overlays/prod/langfuse"),
     ("infra/k8s/apps/base/langfuse", "apps/overlays/staging/langfuse"),
+    ("infra/k8s/argocd-clusters/twcc", "clusters/prod"),
     ("infra/k8s/argocd-clusters", "clusters"),
     ("infra/k8s/argocd", "clusters/base"),
     ("infra/k8s/apps", "apps"),

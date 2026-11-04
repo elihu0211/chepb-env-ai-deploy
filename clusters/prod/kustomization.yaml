@@ -4,16 +4,15 @@
 # $patch delete 剝除這兩個 Application。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# TWCC 專屬 overlay：正式區獨立叢集，只跑 chepb prod（含 langfuse-prod）。
-# 跟 ../staging-server/ 對稱、互斥——這兩個是各自獨立本地 ArgoCD，不跨叢集部署
-# （見 handbook A05-TWCC-Production-Cutover）。
+# prod 環境的 overlay：跑在 TWCC 的正式區叢集，只跑 chepb prod（含 langfuse-prod）。
+# 跟 ../staging-server/ 對稱、互斥——兩個環境在各自獨立的叢集與本地 Argo CD，不跨叢集部署。
 #
 # 平台控制面與 internal-access-proxy 已完全解耦移交至獨立部署庫 cluster-deploy
 # （由 cluster-root App-of-Apps 管轄）。本 overlay 僅管理業務應用。
 resources:
   - ../base
   - application-langfuse-prod-helm.yaml
-  # 2026-08-04：TWCC 專屬密文，見 ../base/kustomization.yaml 移除
+  # 2026-08-04：prod 叢集專屬密文，見 ../base/kustomization.yaml 移除
   # gitlab-chepb-repo-sealedsecret.yaml 那行的說明。
   - gitlab-chepb-repo-sealedsecret.yaml
 
@@ -27,7 +26,14 @@ patches:
     patch: |-
       - op: replace
         path: /spec/source/path
-        value: clusters/twcc
+        value: clusters/prod
+      # prod 的 Argo CD 物件與工作負載一樣，只在發版時變更：追最高版本的 prod/v* tag（docs/decisions.md D5）。
+      - op: replace
+        path: /spec/source/targetRevision
+        value: v*
+      - op: add
+        path: /spec/source/tagPrefix
+        value: prod/
   # 整個 elements 陣列換成只留 prod（value 照抄 base 的 prod 元素）
   - target:
       group: argoproj.io
@@ -42,6 +48,8 @@ patches:
             namespace: chepb
             path: apps/overlays/prod
             server: https://kubernetes.default.svc
+            targetRevision: v*
+            tagPrefix: prod/
   - target:
       group: argoproj.io
       version: v1alpha1
@@ -55,6 +63,8 @@ patches:
             namespace: chepb
             path: infrastructure/overlays/prod
             server: https://kubernetes.default.svc
+            targetRevision: v*
+            tagPrefix: prod/
 
 # 本站專屬 Langfuse Application 的注入值：ConfigMap 來自 ../base 已套用的 component，
 # 這裡不能再宣告一次（同名 ConfigMap 會 build 失敗）。

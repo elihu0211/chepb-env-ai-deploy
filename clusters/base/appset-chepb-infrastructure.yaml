@@ -10,14 +10,20 @@ spec:
   generators:
     - list:
         elements:
+          # targetRevision／tagPrefix：staging 追 main；prod 追最高版本的 prod/v* tag（Argo CD 的 semver
+          # tag tracking，docs/decisions.md D5）。
           - env: prod
             namespace: chepb
             path: infrastructure/overlays/prod
             server: https://kubernetes.default.svc
+            targetRevision: v*
+            tagPrefix: prod/
           - env: staging
             namespace: chepb-staging
             path: infrastructure/overlays/staging
             server: https://kubernetes.default.svc
+            targetRevision: main
+            tagPrefix: ""
   syncPolicy:
     preserveResourcesOnDeletion: true
   template:
@@ -30,7 +36,8 @@ spec:
       project: chepb
       source:
         repoURL: git@gitlab.com:thuaisse-lab/chepb-deploy.git
-        targetRevision: main
+        targetRevision: "{{.targetRevision}}"
+        tagPrefix: "{{.tagPrefix}}"
         path: "{{.path}}"
       destination:
         server: "{{.server}}"

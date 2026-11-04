@@ -1,0 +1,54 @@
+---
+type: explanation
+applies-to: staging, prod
+---
+
+# 部署決策紀錄
+
+只增不改：要改就新增一筆，並把舊的標為「已取代」。
+
+## D1 prod 以 CI 守門取代人工核准
+
+- 狀態：已採用（2026-11-04）
+- 背景：本庫的 MR 一律 squash auto-merge，由 AI 開、AI 合併。
+- 決定：prod 的發版不設人工核准、不設 CODEOWNERS。按下 `release-prod`（D6）之後由原生工具把關，任何一項失敗就不發：
+  1. digest 解析：每張映像釘成 `<tag>@<digest>`，解析不到就停（D3）。
+  2. container scan：對同一組 digest 跑程式碼庫 `container-scan` 同一套 trivy 與門檻。
+  3. 分支 pipeline：`kustomize build`（`validate`）、`kubeconform`、`kube-linter`、`promtool-rules`；專案設定「pipeline 成功才能合併」。
+  - 契約實檢（`check-app-deploy-contract.py`）照跑，但它是清單 lint，不是安全邊界。
+- 取捨：放棄「人看過 diff」這道關卡，換取無人值守的發版。映像 MR 只改 `apps/overlays/prod/kustomization.yaml` 的 `images:`，內容由腳本從 staging 推導，人工審查能多看出的東西有限；看不出的（映像行為）由 staging 先上線承擔。
+- 被否決：CODEOWNERS＋code owner approval（需要兩位 Maintainer 輪流核准，與無人值守衝突）。
+
+## D2 staging Image Updater 的寫入權與 prod 隔離
+
+- 狀態：已採用（2026-11-04）
+- 背景：Image Updater 以有寫入權、被 `main` 保護放行的 deploy key 直接 push `main`；GitLab 的分支保護不分路徑。
+- 決定：prod 的一切（`chepb-root` 與工作負載）只追 `prod/v*` tag（D5），`main` 上的 commit 進不了 prod。`prod/*` 是 protected tag，只有 Maintainer 能建立，deploy key 不能。隔離由 Argo CD 的 tag tracking 與 GitLab 的 protected tag 從結構上成立，不靠事後檢查。
+- 被否決：在 `main` 加 CI 守門檢查 Image Updater 的 commit 路徑（事後偵測、可被偽造作者繞過；在 tag 追蹤之下已不需要）；Image Updater 寫回到獨立分支再開 MR（staging 就不再自動上線）。
+
+## D3 prod 的映像以 digest 釘選
+
+- 狀態：已採用（2026-11-04）
+- 背景：Argo CD 官方建議每個 git revision 上的 manifest 都是不可變的。只寫 tag 時，同一 tag 重建會讓同一個 revision 跑出不同映像；kc 就發生過同 tag 重建、舊 digest 隨即被刪，prod 的 manifest 指向不存在的映像。
+- 決定：發版時把 staging 的 tag 解析成 digest，prod 寫 `newTag: <tag>@<digest>`；掃描與契約實檢都對這組 digest 跑，合併的也是同一組。staging 維持 tag（Image Updater 的 `newest-build` 以 tag 判斷新舊），kc 由 Image Updater 以 `digest` 策略帶 digest。
+
+## D4 目錄依環境命名
+
+- 狀態：已採用（2026-11-04）
+- 決定：`clusters/` 下的目錄以環境（`staging`、`prod`）命名，不以叢集位置（staging-server、TWCC）命名；叢集位置只出現在說明叢集在哪裡的地方（`clusters/README.md`、`capacity/`）。`clusters/prod` 在 prod 切換前改名；`clusters/staging-server` → `clusters/staging` 分兩步搬（先新增並讓 `chepb-root` 改指新路徑，確認 Synced 後再刪舊目錄），過程不 prune。
+
+## D5 prod 追 `prod/v*` tag（Argo CD semver tag tracking）
+
+- 狀態：已採用（2026-11-04）
+- 背景：prod 追 `main` 時，任何改到兩區共用的 `apps/base`、`infrastructure/base`、prod overlay 或 `clusters/prod` 的 MR，合併當下就上 prod，沒有經過發版；這與 D6 衝突。Argo CD 官方建議每個 git revision 上的 manifest 都是不可變的。
+- 決定：prod 的 `chepb-root`、`chepb-apps`／`chepb-infrastructure` 的 prod element、`langfuse-prod-helm` 的本庫來源，全部 `targetRevision: v*`、`tagPrefix: prod/`：Argo CD（v3.5 起原生）只看 `prod/` 前綴的 tag，取最高的 semver。發版＝建一個更高版號的 tag；回退＝在舊 commit 上建一個更高版號的 tag（roll-forward），既有 tag 不動。版號規則見 [release-prod.md](release-prod.md)。staging 仍追 `main`。
+- `prod/v0.0.0`：切換時 prod 從程式碼庫的 `deploy/prod` 接手，`prod/v0.0.0` 建在 prod 整棵樹（apps、infrastructure、langfuse、共用的 base 與 `clusters/prod`）與凍結點 `deploy/prod` 逐位元組相同的 commit 上。切換前程式碼庫的 `chepb-infrastructure-prod` 追程式碼庫 `main`，已帶上 `deploy/prod` 之後、尚未隨映像發版的 infra 變更；這些不算已上線的內容（prod 只在發版時變更），在 `prod/v0.0.0` 退回 `deploy/prod` 的版本，下一次發版再帶上。
+- 取捨：`main` 上的清單與 prod 實際跑的可以不同；要看 prod 跑的是什麼，看最高的 `prod/v*` tag，不是 `main`。
+- 被否決：在 git 裡寫一個「prod 追哪個 tag」的檔案再開 MR 去改（多一個 MR、多一道補丁守門，Argo CD 已原生支援 tag 追蹤）；追可移動的 tag（同一個 revision 名稱指向不同內容，違反不可變）。
+
+## D6 prod 採 continuous delivery：人決定何時發版，發版本身全自動
+
+- 狀態：已採用（2026-11-04）
+- 決定：prod 不自動發版。`release-prod` 是 `when: manual` 的 job，宣告 `environment: production`（protected environment，只有 Maintainer 能部署），由人在專案驗收、版本發佈時按下；之後 digest 解析、契約實檢、container scan、映像 MR、`prod/v*` tag 全部自動（D1）。GitLab Environments 保留每次發版與回退（`rollback-prod`）的部署紀錄。
+- 對照：staging 是 continuous deployment（Image Updater 偵測到新映像就上線）；prod 是 continuous delivery（隨時可發，發不發由人決定）。
+- 被否決：prod 也用 Image Updater 自動上線（繞過發版時機的決定，也繞過只在發版時跑的 container scan）。

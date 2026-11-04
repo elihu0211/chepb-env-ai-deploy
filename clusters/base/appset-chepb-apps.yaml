@@ -13,14 +13,20 @@ spec:
   generators:
     - list:
         elements:
+          # targetRevision／tagPrefix：staging 追 main；prod 追最高版本的 prod/v* tag（Argo CD 的 semver
+          # tag tracking，docs/decisions.md D5）。
           - env: prod
             namespace: chepb
             path: apps/overlays/prod
             server: https://kubernetes.default.svc
+            targetRevision: v*
+            tagPrefix: prod/
           - env: staging
             namespace: chepb-staging
             path: apps/overlays/staging
             server: https://kubernetes.default.svc
+            targetRevision: main
+            tagPrefix: ""
   syncPolicy:
     preserveResourcesOnDeletion: true
   template:
@@ -33,10 +39,11 @@ spec:
       project: chepb
       source:
         repoURL: git@gitlab.com:thuaisse-lab/chepb-deploy.git
-        # 追本庫 main：映像 tag 由 Argo CD Image Updater 寫回 overlay 的 `images:`（staging，
-        # 見 clusters/staging-server/image-updater.yaml），清單變更走 MR。程式碼庫與清單要一起改時
-        # 依「清單先行」：先合併向後相容的清單，新映像晚到也能跑。
-        targetRevision: main
+        # staging 追 main：映像 tag 由 Argo CD Image Updater 寫回 overlay 的 `images:`
+        # （clusters/staging-server/image-updater.yaml），清單變更走 MR。prod 追 prod/v* tag，只在發版時前進
+        # （docs/release-prod.md）。程式碼庫與清單要一起改時依「清單先行」。
+        targetRevision: "{{.targetRevision}}"
+        tagPrefix: "{{.tagPrefix}}"
         path: "{{.path}}"
       destination:
         server: "{{.server}}"

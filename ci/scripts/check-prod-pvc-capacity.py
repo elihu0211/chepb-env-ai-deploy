@@ -20,7 +20,7 @@ ceiling 只能在同一支 MR 內被明文提高，且要在 MR 描述說明為�
 推導來源（只認 git 內明寫的值；不猜 chart 預設值）：
   1. 正式區 apps／infrastructure overlay render：PersistentVolumeClaim、
      StatefulSet.volumeClaimTemplates × replicas、CNPG Cluster storage(+walStorage) × instances
-  2. twcc 叢集 ArgoCD Application 的 helm.valuesObject 明寫的持久化容量
+  2. prod 叢集 ArgoCD Application 的 helm.valuesObject 明寫的持久化容量
      （kube-prometheus-stack、loki-stack、langfuse-prod-helm）；這些 Application 的
      本地 path source（例如 langfuse-prod 的 CNPG Cluster）一併 render
 
@@ -53,9 +53,9 @@ OVERLAYS = (
     Path("apps/overlays/prod"),
     Path("infrastructure/overlays/prod"),
 )
-# twcc 叢集實際部署哪些 Application 是這個 overlay 的 patch 結果（刪掉 staging 專屬那幾個），
+# prod 叢集實際部署哪些 Application 是這個 overlay 的 patch 結果（刪掉 staging 專屬那幾個），
 # 直接 render 它，不自己維護「正式區有哪幾份 application-*.yaml」的清單。
-ARGO_OVERLAY = Path("clusters/twcc")
+ARGO_OVERLAY = Path("clusters/prod")
 
 
 def info(msg: str) -> None:

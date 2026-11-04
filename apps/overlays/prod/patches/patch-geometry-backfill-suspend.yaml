@@ -1,9 +1,0 @@
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: chepb-backfill-sentence-geometry-apply
-spec:
-  # 正式區 cpu-bound 預算是 embedding 推論執行緒 + 解析上限 = 14，可分配 14.8。
-  # 這支上限 3 核不在那條加總裡，跟解析同時跑會擠問答。暫停到解析不再占滿那 3 核再打開。
-  # staging 核數夠，維持 base 的 suspend: false。
-  suspend: true

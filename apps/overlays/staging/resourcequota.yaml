@@ -27,8 +27,8 @@ metadata:
   namespace: chepb-staging
 spec:
   hard:
-    requests.memory: 4Gi
-    requests.cpu: "4"
+    requests.memory: 3Gi
+    requests.cpu: "1"
   scopeSelector:
     matchExpressions:
       - scopeName: PriorityClass

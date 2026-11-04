@@ -18,17 +18,18 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 |------|------|
 | `apps/{base,components,overlays}/` | 應用層 Kustomize：`base/<unit>/` 一個部署單元一個目錄、與環境無關；`components/` 可選功能；`overlays/<env>/` 一個環境一個 overlay（`overlays/<env>/langfuse/` 是該區 Langfuse 的 infra prereqs） |
 | `infrastructure/{base,overlays}/` | 租戶自管的平台層：PostgreSQL（CNPG Cluster）、Valkey、SeaweedFS、namespace、RBAC、NetworkPolicy |
-| `clusters/{base,staging-server,twcc}/` | Argo CD 物件：`base/` 兩站共用，站台目錄只放該站的差異 |
+| `clusters/{base,staging-server,prod}/` | Argo CD 物件：`base/` 兩個環境共用，環境目錄只放該環境的差異 |
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile（ResourceQuota 的唯一真相） |
 | `ci/scripts/`、`ci/schemas/` | 部署門禁與 kubeconform 用的 vendored schema；路徑常數只在 `ci/scripts/_paths.py` |
-| `ci/release/` | 發布腳本：staging 機密重新封裝（本庫 CI）；prod 的映像 tag、環境 tag、晉升（程式碼庫 pipeline 使用） |
+| `ci/release/` | 本庫 CI 的發布腳本：兩區機密重新封裝、prod 發版與回退（`release-prod`、`rollback-prod`） |
 | `tests/prometheus-rules/` | PrometheusRule 的 promtool 單元測試 |
 | `scripts/ops/`、`scripts/keycloak-bootstrap/` | 叢集操作腳本、Keycloak 管理 client 與初始管理員的冪等建立 |
 
 - **base 不帶環境名**：環境差異（namespace、priorityClass、SealedSecret、對外路由、容量）只放 `overlays/<env>/`，用 patch 改 base，不複製一份 base。
-- **Image tag** 只寫在 `apps/overlays/<env>/kustomization.yaml` 的 `images:`。
-- **新增 build root**（Argo CD 直接同步的目錄）要讓 `validate-kustomize.sh` 探索得到：放在 `<層>/overlays/<env>/`、`clusters/<站>/`，或由 `clusters/*/application-*.yaml` 的 `path` 指到。
+- **Image tag** 只寫在 `apps/overlays/<env>/kustomization.yaml` 的 `images:`。prod 的 `images:` 只由 `release-prod` 從 staging 解析成 digest 寫入，不手改（[`docs/release-prod.md`](docs/release-prod.md)）。
+- **prod 追 `prod/v*` tag**：prod 的 `chepb-root` 與工作負載都追最高版本的 `prod/vX.Y.Z`，`main` 上的任何改動（含共用的 base、`clusters/prod`）要等下一次發版才進 prod。`prod/*` tag 只由 `release-prod`／`rollback-prod` 建立，不移動、不刪除。
+- **新增 build root**（Argo CD 直接同步的目錄）要讓 `validate-kustomize.sh` 探索得到：放在 `<層>/overlays/<env>/`、`clusters/<env>/`，或由 `clusters/*/application-*.yaml` 的 `path` 指到。
 - 命名依共用 skill `name-files`；增改 `docs/` 前用 `structure-docs`。
 
 ## Commands
@@ -49,7 +50,7 @@ python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>          # 與�
 
 - **清單先行**：程式碼與清單要一起改時，先合併本庫向後相容的清單（新映像還沒上線也能跑），再合併程式碼庫；清單拿掉舊行為要等新映像已在兩區上線。
 - **叢集只由 Argo CD 依 git 同步**：不手改 live 資源，不對整棵樹遞迴 `kubectl apply`；叢集操作指令（`kubectl`、`helm`、`argocd`）只放 `scripts/ops/`。
-- **staging-server 追本庫 `main`，TWCC 仍追程式碼庫**（`infra/k8s/argocd-clusters/twcc`）：本庫 `clusters/twcc/` 的改動在 TWCC 切換前不生效。staging 的映像 tag 由 Image Updater commit 進 `main`，不要手改 `apps/overlays/staging` 的 `images:` 去追新映像。
+- **staging 追本庫 `main`，prod 仍追程式碼庫**（`infra/k8s/argocd-clusters/twcc`）：本庫 `clusters/prod/` 的改動在 prod 切換前不生效。staging 的映像 tag 由 Image Updater commit 進 `main`，不要手改 `apps/overlays/staging` 的 `images:` 去追新映像。
 - **機密一律封印**：Secret 以 SealedSecret 進版控；明文來源以 SOPS 加密（`.sops.yaml`），編輯後用 `scripts/ops/reseal-secrets.sh <env>` 重新封裝。不提交明文。
 - **容量**：只改 `capacity/<cluster>.yaml`，ResourceQuota 的 `hard` 由 `check-*-quota-headroom.py --write` 寫回，見 [`capacity/README.md`](capacity/README.md)。
 - 升級含 CRD 的 Helm chart 時，先更新 CRD，再升級 operator。
@@ -57,7 +58,7 @@ python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>          # 與�
 ## Safety
 
 - 合併進 `main` 會由 Argo CD 同步到叢集（`prune: true` 會刪資源）；刪資源、改 CNPG `Cluster`、改 `clusters/` 前先問。
-- `clusters/` 的 `chepb-root` 用 `default` project（見 `clusters/base/application-chepb-root.yaml` 註解）；不要把它改成 `chepb`。`default` 的資源種類白名單以 `cluster-deploy` 的 `manifests/base/argocd/self/appproject-default.yaml` 為準，本庫門禁看不到；在 `clusters/<站>/` 新增白名單外的種類前，先在 `cluster-deploy` 放行並確認 live 生效，否則 `chepb-root` 整批 sync 會被拒絕。
+- `clusters/` 的 `chepb-root` 用 `default` project（見 `clusters/base/application-chepb-root.yaml` 註解）；不要把它改成 `chepb`。`default` 的資源種類白名單以 `cluster-deploy` 的 `manifests/base/argocd/self/appproject-default.yaml` 為準，本庫門禁看不到；在 `clusters/<env>/` 新增白名單外的種類前，先在 `cluster-deploy` 放行並確認 live 生效，否則 `chepb-root` 整批 sync 會被拒絕。
 
 ## Done when
 

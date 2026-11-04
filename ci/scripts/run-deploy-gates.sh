@@ -31,7 +31,7 @@ source "$REPO_ROOT/ci/scripts/_run_checks_lib.sh"
 # 0. 守門自測：會靜默失效的是守門的模型邊界，各腳本以 --selftest 釘住。判準是「檔案裡出現
 #    --selftest」，新增守門不必登記；只在註解提到卻沒實作的會失敗，刻意如此。
 #    run-*.sh 是呼叫別人的 runner，檔內的 --selftest 是傳給別人的旗標，排除。
-for f in ci/scripts/*.py ci/scripts/*.sh; do
+for f in ci/scripts/*.py ci/scripts/*.sh ci/release/*.py; do
   case "$f" in ci/scripts/run-*.sh) continue ;; esac
   grep -q -- '--selftest' "$f" || continue
   case "$f" in

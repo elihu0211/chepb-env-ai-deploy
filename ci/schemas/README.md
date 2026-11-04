@@ -9,6 +9,7 @@
 | `core/` | [`yannh/kubernetes-json-schema`](https://github.com/yannh/kubernetes-json-schema) 的 `<版本>-standalone-strict/`，版本與 `ci/scripts/run-kubeconform.sh` 的 `-kubernetes-version` 一致 |
 | `crds/` | [`datreeio/CRDs-catalog`](https://github.com/datreeio/CRDs-catalog) 對應 group 的目錄；例外見下表 |
 | `crds/argocd-image-updater.argoproj.io/` | staging-server 叢集上安裝的 CRD（catalog 版本比叢集舊，缺 `spec.namespace`），重建方式見下 |
+| `crds/argoproj.io/application_v1alpha1.json`、`applicationset_v1alpha1.json` | 叢集上安裝的 Argo CD CRD（catalog 版本缺 `tagPrefix`），重建方式同下，CRD 名稱換成 `applications.argoproj.io`／`applicationsets.argoproj.io`，context 用 `twcc-prod` |
 
 檔名與內容須與上游逐位元相同，以 `git clone --sparse` 直接拷貝，不手寫。
 

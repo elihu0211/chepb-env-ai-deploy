@@ -7,5 +7,3 @@ resources:
   - role.yaml
   - rolebinding.yaml
   - cronjob-offpeak-burst-controller.yaml
-  - cronjob-backfill-sentence-geometry.yaml
-  - cronjob-backfill-sentence-geometry-apply.yaml

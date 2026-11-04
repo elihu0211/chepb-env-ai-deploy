@@ -20,7 +20,8 @@
 1. **recommender 的歷史查詢一直是空的，兩個獨立原因：**
    - cAdvisor 指標在兩區都是 `job="kubelet"`、標籤 `pod`／`container`，VPA 預設（`kubernetes-cadvisor`／`pod_name`／`name`）全對不上。cluster-deploy !39 以三個 flag 修正。
    - `monitoring` 的 `default-deny-ingress` 擋住 kube-system → Prometheus 9090，啟動時 `Cannot get cluster history ... i/o timeout`；recommender 只在啟動時載入一次、不重試。cluster-deploy !43 放行（只匹配官方 chart 的 recommender）。
-   - 在此之前建議值只靠即時資料，prod 的建議值「只累積約一天」即此故。prod 納管時要一併處理。
+   - 第三個：載入最後一步用 instant Query 讀 pod 標籤序列，預設 `--metric-for-pod-labels=up{job="kubernetes-pods"}` 不是範圍向量（`expected query to return a matrix`），且兩區沒有該 job、也沒有 `kube_pod_labels`。cluster-deploy !45 改為 `kube_pod_info[8d]` 並指定 `--pod-name-label=pod`、`--pod-namespace-label=namespace`。
+   - 在此之前建議值只靠即時資料，prod 的建議值「只累積約一天」即此故。prod 納管時要一併處理（三項 flag＋NetworkPolicy 缺一不可）。
 2. gotenberg 的建議值落在 `minAllowed`（25m／128Mi），`uncappedTarget` 為 25m／100Mi：它很閒，這是 `pod-recommendation-min-*` 下限的作用，不是實測下界。
 3. updater 在 `InPlaceOrRecreate` 下的 `--in-place-skip-disruption-budget=true`（chart 預設）使單副本也能就地調整，不受 minReplicas 限制；且 in-place 做不到才驅逐。
 
@@ -34,7 +35,13 @@
 - **不適合 `InPlaceOrRecreate` 的 workload（維持 `Off`）：** `embedding`（requests 是排程與 quota 真值、推論執行緒數綁 CPU）、`parse-worker`（批次、尖峰決定資源）、所有 datastore（CNPG、Valkey、SeaweedFS，requests／limits 是 operator 或儲存語意）、`litellm`（冷啟動 OOM 史）、有 HPA 的 `frontend`（同維度不得 HPA 與 VPA 並用）。
 - **可考慮的候選**（先在 staging 累積建議值再評估）：`gotenberg`、`penalty-*-controller` 這類無狀態、requests 小、無 HPA 的服務；上 prod 前仍以 `Off` 看建議值，由 MR 改 manifest。
 
-## 未驗證
+## 歷史載入後的對照（!39＋!43＋!45 之後）
 
-- 建議值在歷史查詢修好後的真實分布（!43 合併並重啟 recommender 後才有）。
+- recommender 日誌出現 `Initializing VPA from history provider` 後接 `Adding pod with labels`，不再有 `Cannot get cluster history`：8 天歷史載入成功。
+- 日誌另有大量 `Failed to add sample ... sample discarded (invalid or out of order)`（v=4 才看得到）：來自已不存在的 pod／容器的舊樣本，不影響現存 workload；未逐筆查證。
+- gotenberg 的建議值載入前後相同：target 25m／128Mi，`uncappedTarget` 25m／100Mi，upper 500m／512Mi（即 `maxAllowed`）。它真的很閒，建議值落在 `pod-recommendation-min-*` 與 `minAllowed` 下限，不是被歷史改變。所以這個對照**不能**證明歷史對建議值有影響，只證明載入不再失敗。
+- 要看歷史的實際效果，須挑一個有負載變化的 workload 在 staging 設 `Off` 的 VPA 比較。
+
+## 未驗證
+- 歷史對有負載變化的 workload 的建議值影響（見上）。
 - `RestartContainer` 只測了拋棄式 pod，未對 gotenberg 實測。

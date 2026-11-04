@@ -67,8 +67,9 @@ spec:
               value: worker
             - name: EMBEDDING_SERVICE_URL
               value: http://chepb-embedding:80
-            # 互動佇列的全艦隊上限（PgQueuer 在資料庫層強制）。回填不設上限：每個副本同時只領一份，
-            # 副本數由 KEDA 依積壓與線上負載決定（scaledobject.yaml）。
+            # 互動佇列的全艦隊上限（PgQueuer 在資料庫層強制）。回填不設上限：每個副本一般通道同時只領一份，
+            # 副本數由 KEDA 依積壓與線上負載決定（scaledobject.yaml）。超大檔通道（KB_PARSE_OVERSIZE_*）用程式預設：
+            # 原檔 ≥ 30MB、全艦隊 1 份。
             - name: KB_PARSE_INTERACTIVE_CONCURRENCY
               value: "1"
             # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket（W3 的 Secret chepb-kb-sources-s3）。
@@ -111,6 +112,7 @@ spec:
           resources:
             # 記憶體由「每個子行程處理幾批」決定而不隨頁數增長（IsolatedPageParser）。本機 442 頁掃描檔實測
             # 子行程峰值約 3GB；request 取 3Gi、limit 8Gi 留給 Docling＋ONNX 同時載入的瞬間。x86 叢集實測後收斂。
+            # 領到超大檔的那個副本同時有兩個子行程（一般＋超大檔通道各一）；全艦隊只有一個這樣的副本。
             # CPU request 刻意低：多開的副本只在沒人使用時存在（KEDA），有人回來的那幾十秒裡，
             # CFS 權重讓線上的 backend／embedding 先拿到時間片。
             requests:

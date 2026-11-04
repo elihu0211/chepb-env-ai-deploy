@@ -1,0 +1,29 @@
+# staging 的 VPA 實測區：只有 gotenberg 一個 workload 用 InPlaceOrRecreate，其餘 workload 不建 VPA。
+#
+# 為什麼選 gotenberg：無狀態、單副本、沒有 HPA（frontend 有 CPU 型 HPA，同一資源維度不得同時由
+# HPA 與 VPA 驅動）、requests 小（50m／256Mi），誤動的代價低。
+# controlledValues: RequestsOnly：只動 requests，limits 維持 manifest 值，Pod 維持 Burstable
+# （requests 與 limits 不能同時相等，否則 QoS 變 Guaranteed 而就地調整被拒）。
+# prod 的 VPA 一律維持 Off（apps/overlays/prod/vpa/vpa.yaml 檔頭有歷史教訓）；本檔不外溢到 prod。
+# 實測紀錄：docs/vpa-inplace-staging.md
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: vpa-gotenberg
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chepb-gotenberg
+  updatePolicy:
+    updateMode: InPlaceOrRecreate
+  resourcePolicy:
+    containerPolicies:
+      - containerName: gotenberg
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 25m
+          memory: 128Mi
+        maxAllowed:
+          cpu: 500m
+          memory: 512Mi

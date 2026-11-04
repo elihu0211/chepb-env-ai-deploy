@@ -8,8 +8,9 @@ workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
-    # 晉升映像 MR 的分支 pipeline：promote-prod 以 CI_JOB_TOKEN 呼叫 trigger API 觸發（job token 的 push 不觸發
-    # pipeline），它是 MR 的 head pipeline，綠燈才會 auto-merge。
+    # 晉升映像 MR 重做（main 前進後 force push）時的分支 pipeline：job token 的 push 不觸發 pipeline，promote-prod
+    # 以 CI_JOB_TOKEN 呼叫 trigger API 觸發，它是該 SHA 最新的 pipeline，也就是 MR 的 head pipeline。第一輪不需要：
+    # 開 MR 時 GitLab 會建 MR pipeline。
     - if: $CI_PIPELINE_SOURCE == "pipeline" && $CI_COMMIT_BRANCH =~ /^promote-prod\//
   auto_cancel:
     on_new_commit: interruptible

@@ -35,7 +35,7 @@ tag 一經建立不移動、不刪除、不重用。規則的實作在 [`ci/rele
    1. staging 的每個 tag 解析成此刻的 digest，寫成 `newTag: <tag>@<digest>`（staging 已帶 digest 的 kc 沿用）。映像與 prod 渲染所讀的目錄都和目前上線的 tag 相同時，到此結束、不晉升。
    2. 契約實檢（`check-app-deploy-contract.py`，清單 lint）。
    3. 有新映像時，對同一組 digest 跑程式碼庫 `container-scan` 同一套 trivy 與門檻，掃五張自建映像（kc 不在閘門內，與程式碼庫相同）；豁免檔取程式碼庫 `main`。
-   4. 有新映像時開映像 MR（分支 `promote-prod/<pipeline iid>`，squash auto-merge），以 trigger API 觸發分支 pipeline（`validate`、`kubeconform`、`kube-linter`、`promtool-rules`）；綠燈後 GitLab 合併，`main` 先前進就在新 `main` 上重做，40 分鐘內沒合併就失敗。
+   4. 有新映像時開映像 MR（分支 `promote-prod/<pipeline iid>`，squash auto-merge）；開 MR 時 GitLab 自動建 MR pipeline（`validate`、`kubeconform`、`kube-linter`、`promtool-rules`），綠燈後 GitLab 合併。`main` 先前進就在新 `main` 上重做、force push，並以 trigger API 補一條分支 pipeline（job token 的 push 不觸發 pipeline）。40 分鐘內沒合併就失敗。
    5. 在合併 commit（只發清單變更時是步驟 1 那條 pipeline 的 commit）建 annotated tag `prod/vX.Y.Z`，訊息列出上一版、映像、來源與 pipeline。
    6. 為這個 tag 建 GitLab Release（Deploy → Releases）：description 列出上一版、來源 staging commit、每張映像的 tag@digest；asset link 連到 environment `production` 與這次的 job。Releases API 沒有 environment 欄位，以連結關聯。
 3. 驗證：Deploy → Releases 有 `prod/vX.Y.Z`；Operate → Environments → `production` 有這次的部署紀錄；叢集上：
@@ -62,7 +62,7 @@ tag 一經建立不移動、不刪除、不重用。規則的實作在 [`ci/rele
 
 ## dry-run（不上線）
 
-在 `main` pipeline 按 `promote-prod-dry-run`。流程同晉升，但映像 MR 是 draft：auto-merge 已設、pipeline 照跑，不會合併；只試推 `dry-run/<pipeline iid>` tag 再刪掉，不建 `prod/*` tag 與 GitLab Release（job log 印出 Release 的內容），也不留部署紀錄。確認 MR 的 pipeline 綠燈後收尾：
+在 `main` pipeline 按 `promote-prod-dry-run`。流程同晉升，但開 MR 之前先試推 `dry-run/<pipeline iid>` tag 再刪掉（確認能建 tag），映像 MR 是 draft：auto-merge 已設、MR pipeline 照跑，不會合併；不建 `prod/*` tag 與 GitLab Release（job log 印出 Release 的內容），也不留部署紀錄。確認 MR 的 pipeline 綠燈後收尾：
 
 ```bash
 glab api -X POST "projects/thuaisse-lab%2Fchepb-deploy/merge_requests/<mr iid>/cancel_merge_when_pipeline_succeeds"

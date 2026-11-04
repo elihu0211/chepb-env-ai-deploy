@@ -28,6 +28,7 @@ namespace chepb-staging，prod＝twcc-prod／chepb），比叢集小就失敗。
 抓得到；CI 沒有叢集連線，所以只在本機／維運時用，連不上 exit 2（跑不了的守門不算通過）。
 
 用法：check-cnpg-storage-never-shrinks.py [--base-ref origin/main] [--live]
+自測：check-cnpg-storage-never-shrinks.py --selftest（run-deploy-gates.sh 會跑）
 相依：python3 + pyyaml；`kustomize` 在 PATH（或 KUSTOMIZE 環境變數）。
 Exit 1：有 Cluster 縮小，或 render 失敗。
 """
@@ -248,5 +249,81 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _selftest() -> int:
+    def cluster(size: str, name: str = "chepb-postgres", ns: str = "chepb-staging", storage_class: str | None = None) -> str:
+        cls = f"    storageClass: {storage_class}\n" if storage_class else ""
+        return (
+            "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\n"
+            f"metadata:\n  name: {name}\n  namespace: {ns}\nspec:\n  storage:\n    size: {size}\n{cls}"
+        )
+
+    def storage_class(name: str, expandable: bool | None) -> str:
+        flag = "" if expandable is None else f"allowVolumeExpansion: {str(expandable).lower()}\n"
+        return (
+            f"apiVersion: storage.k8s.io/v1\nkind: StorageClass\nmetadata:\n  name: {name}\n"
+            f"provisioner: rancher.io/local-path\n{flag}"
+        )
+
+    sizes = cluster_sizes
+    # 縮小要抓到（2026-10-29 事故：叢集已記下 15Gi，overlay 被改回 10Gi）；持平／變大不誤報
+    assert shrunk(sizes(cluster("15Gi")), sizes(cluster("10Gi"))) == ["chepb-staging/chepb-postgres: 15Gi → 10Gi"]
+    assert shrunk(sizes(cluster("10Gi")), sizes(cluster("10Gi"))) == []
+    assert shrunk(sizes(cluster("10Gi")), sizes(cluster("15Gi"))) == []
+    # 單位先換算再比
+    assert to_bytes("1Ti") > to_bytes("1000Gi")
+    assert shrunk(sizes(cluster("1Ti")), sizes(cluster("1000Gi")))
+    assert not shrunk(sizes(cluster("1024Gi")), sizes(cluster("1Ti")))
+    # 新 Cluster、被移除的 Cluster、其他 kind 都不算縮小
+    other = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n"
+    assert shrunk(sizes(other), sizes(cluster("1Gi", name="brand-new") + "---\n" + other)) == []
+    assert shrunk(sizes(cluster("1Gi")), {}) == []
+    # 同名不同 namespace 不混淆
+    two = lambda a, b: sizes(cluster(a, ns="chepb") + "---\n" + cluster(b, ns="chepb-staging"))  # noqa: E731
+    assert shrunk(two("20Gi", "10Gi"), two("20Gi", "15Gi")) == []
+
+    # 另一半：不能擴容的 StorageClass 上連放大都不准（PVC 擴容被拒、operator reconcile 卡死）
+    stor = cluster_storage
+    base, head = stor(cluster("10Gi", storage_class="chepb-ssd")), stor(cluster("15Gi", storage_class="chepb-ssd"))
+    fixed = expandable_classes(storage_class("chepb-ssd", False))
+    assert grown_on_fixed_storage(base, head, fixed) == [
+        "chepb-staging/chepb-postgres: 10Gi → 15Gi（StorageClass chepb-ssd 不能擴容）"
+    ]
+    ok = expandable_classes(storage_class("chepb-ssd", True))
+    assert ok == {"chepb-ssd"} and grown_on_fixed_storage(base, head, ok) == []
+    # 同一個變更一邊翻旗標一邊放大：main() 取基準與目前的交集，所以仍被擋
+    assert grown_on_fixed_storage(base, head, fixed & ok)
+    # 沒寫 allowVolumeExpansion＝預設 false；class 不在渲染結果、沒指名 class 都證明不了可擴，保守擋
+    assert expandable_classes(storage_class("plain", None)) == set()
+    assert len(grown_on_fixed_storage(stor(cluster("10Gi", storage_class="x")), stor(cluster("15Gi", storage_class="x")), set())) == 1
+    assert len(grown_on_fixed_storage(stor(cluster("10Gi")), stor(cluster("15Gi")), set())) == 1
+    # 持平、縮小（由 shrunk 報，不重複）、新 Cluster 都不算放大
+    same = stor(cluster("15Gi", storage_class="chepb-ssd"))
+    assert grown_on_fixed_storage(same, same, fixed) == []
+    assert grown_on_fixed_storage(same, stor(cluster("10Gi", storage_class="chepb-ssd")), fixed) == []
+    assert grown_on_fixed_storage({}, stor(cluster("50Gi", storage_class="chepb-ssd")), set()) == []
+
+    # --live：讀叢集現值；讀不到要大聲失敗
+    listing = "apiVersion: v1\nkind: List\nitems:\n" + "".join(
+        ("- " if i == 0 else "  ") + line + "\n" for i, line in enumerate(cluster("15Gi").splitlines())
+    )
+    real_run = subprocess.run
+    try:
+        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=listing, stderr="")  # type: ignore[assignment]
+        live = live_sizes("default", "chepb-staging")
+        assert live == {("chepb-staging", "chepb-postgres"): 15 * 2**30}
+        assert shrunk(live, sizes(cluster("10Gi"))) == ["chepb-staging/chepb-postgres: 15Gi → 10Gi"]
+        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 1, stdout="", stderr="no route")  # type: ignore[assignment]
+        try:
+            live_sizes("twcc-prod", "chepb")
+        except RuntimeError as exc:
+            assert "kubectl" in str(exc)
+        else:
+            raise AssertionError("kubectl 連不上必須 raise，不能當成沒有 Cluster")
+    finally:
+        subprocess.run = real_run  # type: ignore[assignment]
+    print("check-cnpg-storage-never-shrinks selftest OK")
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_selftest() if "--selftest" in sys.argv else main())

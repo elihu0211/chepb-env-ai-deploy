@@ -19,7 +19,7 @@ chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於
 | `docs/` | 操作文件，索引見 [docs/README.md](docs/README.md) |
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile，見 [capacity/README.md](capacity/README.md) |
-| `ci/scripts/` | 部署門禁（容量與配額、NetworkPolicy、Argo CD、應用契約）；路徑常數集中在 `_paths.py` |
+| `ci/scripts/`、`ci/security/` | 部署門禁（容量與配額、NetworkPolicy、Argo CD、應用契約、LiteLLM 不變式、釘 digest 映像存在性）與 trivy 設定豁免政策；路徑常數集中在 `_paths.py` |
 | `ci/schemas/` | kubeconform 使用的 vendored schema，見 [ci/schemas/README.md](ci/schemas/README.md) |
 | `ci/release/` | 本庫 CI 的發布腳本：兩區機密重新封裝、prod 晉升 |
 | `tests/prometheus-rules/` | Prometheus 告警規則的單元測試，以 `run.sh` 執行 |
@@ -67,7 +67,9 @@ apps/
 | `validate` | `ci/scripts/validate-kustomize.sh`（建置每個 build root、輸出 `rendered/`）、`ci/scripts/run-deploy-gates.sh`（部署門禁與各守門 `--selftest`）、抽出 PrometheusRule |
 | `kubeconform` | `rendered/` 對 vendored schema 的嚴格驗證 |
 | `kube-linter` | `rendered/`，設定在 `.kube-linter.yaml` |
+| `trivy-config` | `rendered/` 的 K8s 設定掃描（CRITICAL/HIGH）；豁免只走 `--ignore-policy ci/security/trivy-ignore.rego`（綁規則 ID＋資源，格式由 `check-trivy-ignore-policy.py` 守門），不用全域 `.trivyignore` |
 | `promtool-rules` | `promtool check rules` 與 `tests/prometheus-rules/*.test.yaml` |
+| `list-deployed-images`、`scan-deployed-images` | 只在排程 pipeline 跑（專案 CI/CD → Schedules 建每週一條）：重掃叢集實際在跑的第三方映像（自建五張由程式碼庫 container-scan 負責）。有可修復漏洞為橘燈（允許失敗），有映像掃不起來為紅燈 |
 | `reseal-staging-secret`、`reseal-prod-secret` | `main` 上 `apps/overlays/<env>/sealed-secrets/.env.<env>.enc` 變更時重新封裝該區的 SealedSecret 並 commit 回 `main`（`ci/release/reseal-app-secret-commit.sh`）。需要 protected+masked 變數 `SOPS_AGE_KEY`、prod 另需 file 變數 `SEALED_SECRETS_CERT_PROD`（[`docs/reseal-prod-secret.md`](docs/reseal-prod-secret.md)），以及專案設定 CI/CD → Job token permissions 的 Allow Git push requests to the repository |
 | `promote-prod`、`promote-prod-dry-run`、`rollback-prod` | `main` pipeline 上的手動 job（environment `production`）：晉升（staging 映像釘 digest、契約實檢、container scan、映像 MR 自動合併、建 `prod/vX.Y.Z`）、dry-run、回退（[`docs/promote-prod.md`](docs/promote-prod.md)） |
 
@@ -88,7 +90,6 @@ apps/
 | `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用 backend 映像的 OCI label `tw.gov.chepb.deploy-contract`，經 registry API 讀取：CI 用 `CI_JOB_TOKEN`（程式碼庫的 job token 允許清單含本庫），本機用已登入 glab 的 token。實檢的 overlay 列在 `_app_contract.CONTRACT_OVERLAYS` |
 | `ci/release/scan-promotion-images.sh` | 程式碼庫 `scripts/ci/run-container-scan.sh` 的掃描門檻；掃描豁免 `.trivyignore`、`security/vex/chepb.openvex.json` | 門檻照抄，改動要兩邊一起改；豁免檔由 `prepare-prod-promotion.sh` 以 `CI_JOB_TOKEN` 從程式碼庫 `main` 取得 |
 | `scripts/ops/run-golden-eval.sh` | 程式碼庫的 `backend/src/chepb/cli/golden_sets/` | 需在程式碼庫 checkout 中執行 |
-| `capacity/staging-server.yaml` 的 `gitlabCi.*` | 屬程式碼庫的 CI runner 容量檢查（`scripts/ci/check-node-memory-capacity.py`），它讀的是程式碼庫自己 `infra/k8s/capacity/` 那份 | 本庫的門禁不讀這個區塊 |
 
 ## Secrets
 

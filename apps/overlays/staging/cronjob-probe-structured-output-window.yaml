@@ -66,6 +66,14 @@ spec:
             - python
             - -m
             - chepb.cli.probe_structured_output_window
+            # 明寫而不靠 CLI 預設值：activeDeadlineSeconds 要容得下 duration＋單發逾時＋啟動收尾，
+            # 部署側守門（check-workload-runtime-expectations.py）只讀這份清單，不讀應用的預設值。
+            # 數值與 CLI 當前預設相同（720／90），不改變行為。
+            args:
+            - --duration
+            - "720"
+            - --per-sample-timeout
+            - "90"
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true

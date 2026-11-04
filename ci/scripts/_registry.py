@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -56,6 +57,11 @@ def _open(url: str, headers: dict[str, str], attempts: int = 3) -> tuple[bytes, 
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:
                 return resp.read(), resp.headers
+        except urllib.error.HTTPError as exc:
+            # 404 是確定的答案（manifest 不存在），重試只會多等；其餘狀態碼（含偶發 401）照常重試。
+            if exc.code == 404 or attempt == attempts:
+                raise
+            time.sleep(2 * attempt)
         except OSError:
             if attempt == attempts:
                 raise
@@ -81,6 +87,31 @@ def digest(ref: str) -> str:
     except (OSError, KeyError, ValueError) as exc:
         raise RegistryError(f"讀不到 {ref} 的 manifest：{exc}") from exc
     return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+def exists(ref: str) -> bool:
+    """ref 指向的 manifest 是否仍在 registry。
+
+    True＝在；False＝registry 明確回 404（或回應不像 manifest）；讀不到（認證、連線、5xx）raise
+    RegistryError——「無法確認」不能當成「不存在」或「存在」，呼叫端要分開報。
+    ref 帶 digest 時還驗回應內容的 sha256 等於該 digest（被重推或截斷的回應不算數）。
+    """
+    host, repo, reference = split_ref(ref)
+    try:
+        body, _ = _open(f"https://{host}/v2/{repo}/manifests/{reference}", _headers(repo))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise RegistryError(f"讀不到 {ref} 的 manifest：HTTP {exc.code}") from exc
+    except (OSError, KeyError, ValueError) as exc:
+        raise RegistryError(f"讀不到 {ref} 的 manifest：{exc}") from exc
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return False
+    if not (isinstance(doc, dict) and "schemaVersion" in doc and ("config" in doc or "manifests" in doc)):
+        return False
+    return not reference.startswith("sha256:") or "sha256:" + hashlib.sha256(body).hexdigest() == reference
 
 
 def labels(ref: str) -> dict[str, str]:

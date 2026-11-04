@@ -45,6 +45,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              depends_on: dns
               job: llm-upstream-probe
               namespace: chepb
               instance: https://api.ithu.tw/v1/models
@@ -53,6 +54,7 @@ tests:
               description: "從 chepb 叢集內對 https://api.ithu.tw/v1/models 的主動探測，過去 10 分鐘成功率低於 50% （TCP／TLS／HTTP 任一層不通或回 5xx；時好時壞也算）。這與使用者流量無關：此時走 LLM 的諮詢會降級。 先排除叢集自己：CoreDNS 是否剛重建（k3s 重啟會造成 DNS 空窗，探針日誌會是 「lookup api.ithu.tw ... connection refused」，與上游無關）。 再處置：從 prod 節點測 140.128.97.212:443（curl -v --connect-timeout 10 https://api.ithu.tw/v1/models， 正常回 401）；對照 staging 與外部探測點（不同出口 IP 都不通＝上游掛了，只有某一區不通＝ 出口 IP 被擋，2026-10-22 即此型）；聯絡東海網管確認防火牆／黑名單。 探針 pod 與 litellm-proxy 同節點同出口，結果可直接代表 LiteLLM 的處境。"
           - exp_labels:
               severity: critical
+              depends_on: dns
               job: llm-upstream-probe
               namespace: chepb-flap
               instance: https://api.ithu.tw/v1/models
@@ -65,6 +67,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              depends_on: dns
               job: llm-upstream-probe
               namespace: chepb
               instance: https://api.ithu.tw/v1/models
@@ -73,6 +76,7 @@ tests:
               description: "從 chepb 叢集內對 https://api.ithu.tw/v1/models 的主動探測，過去 10 分鐘成功率低於 50% （TCP／TLS／HTTP 任一層不通或回 5xx；時好時壞也算）。這與使用者流量無關：此時走 LLM 的諮詢會降級。 先排除叢集自己：CoreDNS 是否剛重建（k3s 重啟會造成 DNS 空窗，探針日誌會是 「lookup api.ithu.tw ... connection refused」，與上游無關）。 再處置：從 prod 節點測 140.128.97.212:443（curl -v --connect-timeout 10 https://api.ithu.tw/v1/models， 正常回 401）；對照 staging 與外部探測點（不同出口 IP 都不通＝上游掛了，只有某一區不通＝ 出口 IP 被擋，2026-10-22 即此型）；聯絡東海網管確認防火牆／黑名單。 探針 pod 與 litellm-proxy 同節點同出口，結果可直接代表 LiteLLM 的處境。"
           - exp_labels:
               severity: critical
+              depends_on: dns
               job: llm-upstream-probe
               namespace: chepb-flap
               instance: https://api.ithu.tw/v1/models
@@ -85,6 +89,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              depends_on: dns
               job: llm-upstream-probe
               namespace: chepb
               instance: https://api.ithu.tw/v1/models
@@ -109,6 +114,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              namespace: chepb
               job: llm-upstream-probe
             exp_annotations:
               summary: "上游 LLM 探針沒有資料"
@@ -151,6 +157,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              depends_on: dns
               namespace: chepb
             exp_annotations:
               summary: "backend 上游 LLM 斷路器已開（chepb）"

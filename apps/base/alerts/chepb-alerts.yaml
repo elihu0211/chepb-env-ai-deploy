@@ -353,7 +353,7 @@ spec:
           # 計數器——使用者看到具體數字只會覺得系統不可靠，且無法據以採取任何行動。
           # 警告已移除（見 resolve_citations.py 客訴根治），改用這則內部告警取代。
           expr: |
-            sum(rate(chepb_smart_query_citation_fabrication_alert_total[10m])) by (variant, outcome)
+            sum(rate(chepb_smart_query_citation_fabrication_alert_total[10m])) by (namespace, variant, outcome)
               > 0.05
           for: 5m
           labels:
@@ -643,7 +643,7 @@ spec:
           # query_range 回測（2026-09-02 07:45–09:50 的真實中斷）：聚合後 13/13 個取樣點
           # 皆 > 0.05（峰值 0.244），即本規則會在中斷後約 5 分鐘觸發。
           expr: |
-            sum(rate(litellm_deployment_failure_responses_total[10m])) by (litellm_model_name, api_base) > 0.05
+            sum(rate(litellm_deployment_failure_responses_total[10m])) by (namespace, litellm_model_name, api_base) > 0.05
           for: 5m
           labels:
             severity: warning

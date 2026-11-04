@@ -1,0 +1,53 @@
+# chepb 告警的路由與收件人：租戶自己的 AlertmanagerConfig，不寫進平台的全域 Alertmanager 設定。
+# 平台 Alertmanager 的 alertmanagerConfigSelector／NamespaceSelector 皆為 {}，operator 會對本物件
+# 自動加上 namespace="<本 namespace>" 的 matcher，所以只有本 namespace 的告警會進來；
+# 因此告警必須帶 namespace label（沒帶的規則已在 chepb-alerts／llm-upstream-alerts 補上）。
+# metadata.namespace 由 overlay 的 namespace transformer 覆寫成 chepb／chepb-staging。
+#
+# 寄信的 SMTP 主機、寄件人、帳密屬平台（Alertmanager 全域 smtp_*），這裡只指定收件人；
+# email_configs 未指定 smarthost／from 時沿用全域設定。
+#
+# 通知政策（2026-09-02 使用者定案）：critical 寄信，warning／info 走日誌。
+# matchType 省略＝相等比對：kustomize 會把 `matchType: "="` 輸出成沒有引號的 `=`，YAML 1.1 把它讀成
+# value 標籤，Python 門禁（PyYAML）解析會失敗。
+# 路由依序比對（第一個命中為準）：
+#   1. KubeJobFailed：失敗的 Job 物件沒有 TTL，要等同一支 CronJob 下次失敗才被擠掉，repeat_interval
+#      一到就重寄；取代它的 CronJobFailed 有 24h 界限會自行消退（chepb-alerts.yaml）。靜音不寄信。
+#   2. TargetDown 對 chepb-run-golden-eval 這個 job：target 是一次性評測 Job 的 Pod，生命週期以分鐘計，
+#      收尾窗口抓不到屬正常，不影響任何服務。範圍收到 job 這一層，其他 job 的 TargetDown 照常。
+#   3. severity warning／info／none：不寄信（具名的 1、2 刻意保留，是針對特定噪音源，與 severity 政策獨立）。
+# 其餘（critical）走預設 receiver 寄信。group_interval 30m：同一 namespace 內告警成員異動時，
+# 避免短時間連環寄信（2026-08-15 CronJobFailed 事件 40 分鐘 12 封）。
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: chepb
+spec:
+  route:
+    receiver: email
+    groupBy: ["namespace"]
+    groupWait: 30s
+    groupInterval: 30m
+    repeatInterval: 12h
+    routes:
+      - receiver: "null"
+        matchers:
+          - name: alertname
+            value: KubeJobFailed
+      - receiver: "null"
+        matchers:
+          - name: alertname
+            value: TargetDown
+          - name: job
+            value: chepb-run-golden-eval
+      - receiver: "null"
+        matchers:
+          - name: severity
+            value: warning|info|none
+            matchType: "=~"
+  receivers:
+    - name: "null"
+    - name: email
+      emailConfigs:
+        - to: elihu@thu.edu.tw
+          sendResolved: true

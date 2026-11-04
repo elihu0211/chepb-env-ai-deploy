@@ -10,3 +10,4 @@ resources:
   - pgbouncer-pool-alerts.yaml
   - cnpg-backup-alerts.yaml
   - container-memory-alerts.yaml
+  - alertmanagerconfig.yaml

@@ -10,7 +10,7 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 - **不在本庫**：
   - 應用程式碼、映像建置：程式碼庫 [`thuaisse-lab/chepb-1150011621`](https://gitlab.com/thuaisse-lab/chepb-1150011621)。
   - 叢集範圍的共用物件（Argo CD 本身、CNI、Gateway、cert-manager、CNPG operator、監控堆疊、平台告警）：`thuaisse-lab/cluster-deploy`。
-- **契約方向**：應用側的事實（上傳上限、測試用 Postgres 映像、metrics、必要設定鍵）只經應用契約取得，契約隨映像發布（OCI label `tw.gov.chepb.deploy-contract`），門禁讀 overlay `images:` 所引用的那張映像。門禁不讀程式碼庫的檔案，也不讀程式碼庫 `main`（與上線的映像版本錯位）。讀契約的兩支守門（`check-app-deploy-contract.py`、`check-workload-connection-labels.py`）在 label 上線前只跑 `--selftest`。
+- **契約方向**：應用側的事實（上傳上限、測試用 Postgres 映像、metrics、必要設定鍵）只經應用契約取得，契約隨映像發布（OCI label `tw.gov.chepb.deploy-contract`），門禁讀 overlay `images:` 所引用的那張映像。`_app_contract.CONTRACT_OVERLAYS` 列出的 app overlay 各驗它自己引用的那張 backend 映像（`ci/scripts/_app_contract.py`）。門禁不讀程式碼庫的檔案，也不讀程式碼庫 `main`（與上線的映像版本錯位）；映像沒有 label 就紅。
 
 ## 目錄
 
@@ -38,7 +38,7 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 ```bash
 kubectl kustomize apps/overlays/staging            # 渲染單一 overlay
 bash ci/scripts/validate-kustomize.sh              # 建置全部 build root
-bash ci/scripts/run-deploy-gates.sh                # 部署門禁（含各守門 --selftest）
+bash ci/scripts/run-deploy-gates.sh                # 部署門禁（含各守門 --selftest；讀映像 label 需要已登入的 glab）
 RENDER_OUT=rendered bash ci/scripts/validate-kustomize.sh && sh ci/scripts/run-kubeconform.sh rendered/
 kube-linter lint --config .kube-linter.yaml rendered/
 uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 promtool

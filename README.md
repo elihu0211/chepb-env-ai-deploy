@@ -84,13 +84,14 @@ apps/
 | kubectl | `kubectl kustomize` 本機渲染；叢集存取 |
 | kubeconform、kube-linter、promtool | 對應的 CI 檢查（promtool 可選） |
 | python3 + pyyaml | 部署門禁 |
+| glab（已登入） | 本機跑 `run-deploy-gates.sh` 時讀映像上的應用契約 |
 | sops、age、kubeseal | 管理 `.sops.yaml` 定義的加密來源檔、封裝 SealedSecret |
 
 ## 依賴程式碼庫的檔案
 
 | 本庫 | 依賴 | 取得方式 |
 |------|------|----------|
-| `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用映像的 OCI label `tw.gov.chepb.deploy-contract`；label 上線前只跑 `--selftest`，`CHEPB_APP_CONTRACT` 可指向本機的契約檔手動實檢 |
+| `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用 backend 映像的 OCI label `tw.gov.chepb.deploy-contract`，經 registry API 讀取：CI 用 `CI_JOB_TOKEN`（程式碼庫的 job token 允許清單含本庫），本機用已登入 glab 的 token。實檢的 overlay 列在 `_app_contract.CONTRACT_OVERLAYS` |
 | `ci/release/*.sh`（`reseal-app-secret-commit.sh` 除外） | 正式區的發布腳本，在程式碼庫的 pipeline 內執行（`$CI_PROJECT_DIR`、`deploy/prod` tag） | 尚未在本庫使用 |
 | `scripts/ops/check-staging-ready.sh` | 程式碼庫的 `scripts/ci/get-image-tag.sh` | 需在程式碼庫 checkout 中執行 |
 | `scripts/ops/run-golden-eval.sh` | 程式碼庫的 `backend/src/chepb/cli/golden_sets/` | 需在程式碼庫 checkout 中執行 |

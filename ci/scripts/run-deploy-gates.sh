@@ -7,8 +7,8 @@ set -euo pipefail
 # 部署清單的合併 fast-gate runner：容量／配額、NetworkPolicy／路由、Argo CD／平台守門、
 # 應用契約。CI 的 validate job 在 validate-kustomize.sh 之後執行它。
 #
-# 讀應用契約的兩支守門（check-app-deploy-contract.py、check-workload-connection-labels.py）
-# 只跑 --selftest：契約要從 overlay 所引用映像的 OCI label 取得，該 label 上線前不跑實檢。
+# 應用側的事實（上傳上限、Postgres 測試映像…）一律經應用契約取得：契約隨 backend 映像的
+# OCI label 發布，_app_contract.CONTRACT_OVERLAYS 的每個 overlay 驗它所引用的那張映像。
 # ─────────────────────────────────────────────────────────────────────────────
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -56,6 +56,7 @@ run_check "Manifest ConfigMap References" python3 ci/scripts/check-manifest-refs
 # APP_OVERLAYS／INFRA_OVERLAYS，各腳本自己宣告適用哪一份；不要在這裡另貼一份路徑
 # （影子拷貝跟腳本介面跑不同步，曾直接把 gate 打壞，2026-09-09）。
 run_check "NetworkPolicy Capability Labels" python3 ci/scripts/check-np-capability-labels.py
+run_check "Workload Connection Labels" python3 ci/scripts/check-workload-connection-labels.py
 # 轉換期安全：需要一個基準版本才有意義，CI 淺 clone 下由腳本自行解析
 # （CI_MERGE_REQUEST_DIFF_BASE_SHA → origin/main），非 MR pipeline 會明示 SKIP。
 run_check "NetworkPolicy Transition Safety" python3 ci/scripts/check-np-transition-safety.py
@@ -68,6 +69,9 @@ run_check "ArgoCD AppProject Allowlist" python3 ci/scripts/check-argocd-appproje
 run_check "SealedSecret EncryptedData" python3 ci/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
 run_check "LiteLLM Config Sync" bash ci/scripts/check-litellm-config.sh
 run_check "CronJob Lifecycle Safety" python3 ci/scripts/check-cronjob-lifecycle-safety.py
+
+# 3.5 應用契約：清單必須滿足各 overlay 所引用映像的契約。
+run_check "App Deploy Contract" python3 ci/scripts/check-app-deploy-contract.py
 
 # golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，
 # 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。

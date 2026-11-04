@@ -29,7 +29,7 @@ Detection is deliberately limited to manifest-visible *literal* evidence
 (inline-script hosts, ``psycopg.connect``/``redis://`` etc., literal
 env values) plus one code-level signal: a container that runs
 ``python -m chepb.cli.<mod>`` whose module source directly calls ``init_redis()``
-/ ``init_cache()`` (published by the app contract, backend/deploy-contract.json) dials state / cache Valkey (連線意圖在程式碼裡、不在 manifest
+/ ``init_cache()`` (published by the app contract on the overlay's backend image label, see _app_contract.py) dials state / cache Valkey (連線意圖在程式碼裡、不在 manifest
 字面——2026-10-12 warm CronJob 改用 state Valkey 卻沒貼 valkey-access，egress 被擋，
 聽期迴圈空轉灌爆 Loki)。It does NOT infer from secret names or ``envFrom`` — those
 are unreliable (a secret mounted but never dialed is a false
@@ -53,7 +53,7 @@ import re
 import sys
 
 import _app_contract
-from _np_manifest_lib import APP_OVERLAYS, all_containers, literal_text
+from _np_manifest_lib import all_containers, literal_text
 from _np_manifest_lib import kustomize_build as _kustomize_build
 from _np_manifest_lib import pod_template
 
@@ -88,15 +88,13 @@ SIGNATURES: list[tuple[str, re.Pattern[str]]] = [
 # valkey-access 的獨立命中條件，不看後面接哪個 host。
 CACHE_HOST_RX = re.compile(r"(?:redis(?:s)?://\S*?@)?[a-z0-9.$(){}_-]*-valkey-cache\S*", re.I)
 
-# CLI 入口直接呼叫的連線初始化 → 需要的能力標籤：由應用側契約發布（backend/deploy-contract.json 的
+# CLI 入口直接呼叫的連線初始化 → 需要的能力標籤：由應用側契約發布（映像 label 契約的
 # backend.cli_connection_caps，generate_deploy_contract.py 從 chepb/cli/*.py 推導）。這裡不讀應用原始碼。
 CLI_MODULE_RX = re.compile(r"-m\s+chepb\.cli\.(\w+)")
 
 
-def cli_init_caps(text: str, table: dict[str, list[str]] | None = None) -> dict[str, str]:
+def cli_init_caps(text: str, table: dict[str, list[str]]) -> dict[str, str]:
     """``python -m chepb.cli.<mod>`` 的入口模組直接 init 了哪些 Valkey 池 → 能力標籤。"""
-    if table is None:
-        table = _app_contract.load()["backend"]["cli_connection_caps"]
     found: dict[str, str] = {}
     for mod in CLI_MODULE_RX.findall(text):
         for cap in table.get(mod, []):
@@ -114,7 +112,7 @@ SKIP_ANNOTATION = "chepb.dev/connection-labels-skip"
 SKIP = AnnotationExemptions("check-workload-connection-labels", SKIP_ANNOTATION)
 
 
-def required_caps(tmpl: dict, cli_caps: dict[str, list[str]] | None = None) -> dict[str, str]:
+def required_caps(tmpl: dict, cli_caps: dict[str, list[str]]) -> dict[str, str]:
     """Map required capability label → the matched evidence snippet."""
     found: dict[str, str] = {}
     for c in all_containers(tmpl):
@@ -142,11 +140,13 @@ def kustomize_build(overlay: str) -> list[dict]:
 
 # Apps overlays only: the SIGNATURES table above is written against this repo's
 # own backing services, none of which the infrastructure overlays dial.
-DEFAULT_OVERLAYS = list(APP_OVERLAYS)
+DEFAULT_OVERLAYS = list(_app_contract.CONTRACT_OVERLAYS)
 
 
 def check_overlay(overlay: str) -> list[str]:
     violations: list[str] = []
+    _image, contract = _app_contract.load(overlay)
+    cli_caps = contract["backend"]["cli_connection_caps"]
     for doc in kustomize_build(overlay):
         tmpl = pod_template(doc)
         if tmpl is None:
@@ -161,7 +161,7 @@ def check_overlay(overlay: str) -> list[str]:
             if s.strip()
         }
         SKIP.declared(f"{kind}/{name}", skip)
-        for cap, evidence in required_caps(tmpl).items():
+        for cap, evidence in required_caps(tmpl, cli_caps).items():
             if labels.get(cap) != "true":
                 # 先判違規、再問豁免：反過來的話，一個本來就不違規的 workload 也會
                 # 讓它的 annotation 看起來有用，未使用偵測就永遠不會觸發。
@@ -215,9 +215,15 @@ def main() -> int:
         return _selftest()
     overlays = sys.argv[1:] or DEFAULT_OVERLAYS
     all_violations: list[str] = []
+    contract_missing = False
     for overlay in overlays:
         print(f"Checking workload connection labels in {overlay} ...")
-        v = check_overlay(overlay)
+        try:
+            v = check_overlay(overlay)
+        except _app_contract.ContractError as exc:
+            print(f"ERROR: {overlay}: {exc}")
+            contract_missing = True
+            continue
         if v:
             for line in v:
                 print(line)
@@ -226,6 +232,9 @@ def main() -> int:
         all_violations.extend(v)
 
     print()
+    if contract_missing:
+        print("FAIL: 取不到 overlay 所引用映像的應用契約，CLI 入口的連線能力無從判斷。")
+        return 1
     if all_violations:
         print(f"FAIL: {len(all_violations)} workload(s) dial a capability service "
               "without the matching access label.")

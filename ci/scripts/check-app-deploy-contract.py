@@ -2,10 +2,10 @@
 """
 check-app-deploy-contract.py
 
-驗證部署清單滿足應用側發布的契約（backend/deploy-contract.json）。
+驗證部署清單滿足應用側發布的契約。
 
-契約由應用側從程式／Dockerfile 推導（backend/scripts/generate_deploy_contract.py），這裡只讀契約、
-不讀任何應用原始碼：部署倉拆出後，契約是隨應用 release 發布的 artifact，用 CHEPB_APP_CONTRACT 指向它。
+契約由應用側從程式／Dockerfile 推導，隨 backend 映像的 OCI label 發布（見 _app_contract.py）。
+這裡只讀契約、不讀任何應用原始碼；_app_contract.CONTRACT_OVERLAYS 的每個 overlay 各驗它 `images:` 引用的那張映像的契約。
 
 目前涵蓋：
   - 上傳上限：閘道 ClientSettingsPolicy 的 body.maxSize == 契約的單檔上限。
@@ -26,7 +26,7 @@ Usage（從倉庫根）：
   python3 ci/scripts/check-app-deploy-contract.py --selftest
 
 Exit 0: 清單滿足契約。Exit 1: 有違反。
-Dependencies: python3 + pyyaml
+Dependencies: python3 + pyyaml；registry 認證見 _app_contract.py
 """
 from __future__ import annotations
 
@@ -330,18 +330,22 @@ def run(contract: dict[str, Any], root: Path) -> list[str]:
 
 
 def main() -> int:
-    try:
-        contract = _app_contract.load()
-    except (FileNotFoundError, ValueError) as exc:
-        info(f"ERROR: {exc}")
-        return 1
-    errors = run(contract, Path.cwd())
-    for err in errors:
-        info(f"ERROR: {err}")
-    if errors:
-        return 1
-    info("Deployment manifests satisfy the application contract. ✓")
-    return 0
+    failed = False
+    for overlay in _app_contract.CONTRACT_OVERLAYS:
+        try:
+            image, contract = _app_contract.load(overlay)
+        except _app_contract.ContractError as exc:
+            info(f"ERROR: {overlay}: {exc}")
+            failed = True
+            continue
+        errors = run(contract, Path.cwd())
+        for err in errors:
+            info(f"ERROR: {overlay}（契約來自 {image}）: {err}")
+        if errors:
+            failed = True
+        else:
+            info(f"{overlay}: manifests satisfy the contract of {image} ✓")
+    return 1 if failed else 0
 
 
 def _selftest() -> int:

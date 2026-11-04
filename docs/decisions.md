@@ -98,6 +98,7 @@ applies-to: staging, prod
 - 狀態：已採用（2026-11-04）
 - 背景：prod/v0.8.0 晉升 2 分鐘內 parse-worker 三個 pod 因 OOM 被殺（limit 8Gi，exit 137）：同一個 pod 同時跑一般與超大檔兩個解析進程，記憶體峰值疊加。補圖也在同一個行程裡，與解析共用 pod 的資源。
 - 決定：程式的 `KB_PARSE_WORKER_LANE`（`general`／`oversize`／`vision`，必填、沒有預設值）讓一個行程只服務一條通道，部署側一條通道一個 Deployment（`apps/base/parse-worker/{general,oversize,vision}`，共用 pod 規格在 `common/`），各自明寫通道鍵與各自的 KEDA、VPA。`oversize` 與 `vision` 縮到 0、上限 1（全艦隊並行上限在資料庫層強制）；`oversize` 與 `general` 一樣受線上閘門約束，有人在線時只有 `general` 燒核，`check-*-quota-headroom` 的 CPU 加總把三個 Deployment 一起算。`check-workload-runtime-expectations` 釘住三個 Deployment 各自明寫不同的通道。
-- 滾出順序：通道鍵在舊映像下會被忽略，舊映像的行程一律全開，所以映像換新之前新 Deployment 不能起來。`oversize`、`vision` 的 ScaledObject 帶 `autoscaling.keda.sh/paused-replicas: "0"`（KEDA 官方暫停註記）隨清單先上線，`general` 照舊運作；程式 MR 合併、staging 換上新映像並確認後，下一個 MR 拿掉這兩行。兩個 MR 之間不要按 `promote-prod`：prod 會得到新映像但沒有人領超大檔與補圖。
+- 滾出順序：通道鍵在舊映像下會被忽略，舊映像的行程一律全開，所以映像換新之前新 Deployment 不能起來。`oversize`、`vision` 先以 `replicas: 0` 上線（此時還沒有它們的 ScaledObject），`general` 照舊運作；程式碼庫的 MR 合併、staging 換上新映像並確認後，下一個 MR 加入兩個 ScaledObject 並拿掉 `replicas: 0`。兩個 MR 之間不要按 `promote-prod`：prod 會得到新映像但沒有人領超大檔與補圖。
+- 不用 KEDA 的 `autoscaling.keda.sh/paused-replicas`：Argo CD 把被暫停的 ScaledObject 視為 Suspended（不是 Healthy），sync 會一直等它，整個 `chepb-apps-<env>` 卡在 Running（2026-11-04 !42 合併後 staging 與 prod 都發生）。
 - 取捨：`oversize` 有人在線時縮到 0，超大檔在白天可能排很久，在途那份由檢查點續跑；換取線上精排與嵌入不被第二組解析 CPU 搶走（`general` 1 × 3 核 + `oversize` 3 核會讓 prod 的 CPU 加總超出可配置核數）。要讓它白天也跑，得先調降嵌入的 thread budget 或加節點。
 - 被否決：全部通道留在同一個 Deployment 只調大 limit（把 OOM 推遲，疊加峰值仍在）；清單先把新 Deployment 以 0 副本寫死（KEDA 管副本，手寫 `replicas: 0` 會被 KEDA 接手而無效）；先合程式碼再合清單（映像換新後沒有通道鍵的 `general` 會拒絕啟動，staging 的解析中斷到清單合併為止）。

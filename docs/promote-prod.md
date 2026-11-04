@@ -30,7 +30,7 @@ tag 一經建立不移動、不刪除、不重用。規則的實作在 [`ci/rele
 
 ## 晉升
 
-1. 開 GitLab → `thuaisse-lab/chepb-deploy` → Build → Pipelines，選一條 `main` 的 pipeline：它的 commit 就是這次要發的清單，`apps/overlays/staging` 的 `images:` 就是要發的映像（通常選最新一條；Image Updater 的 commit 訊息列出映像與 tag）。
+1. 確認 staging 已就緒：`scripts/ops/check-staging-ready.sh context default`（全部 ✓）。開 GitLab → `thuaisse-lab/chepb-deploy` → Build → Pipelines，選一條 `main` 的 pipeline：它的 commit 就是這次要發的清單，`apps/overlays/staging` 的 `images:` 就是要發的映像（通常選最新一條；Image Updater 的 commit 訊息列出映像與 tag）。
 2. 在該 pipeline 的 `promote` stage 按 `promote-prod` 的 Run（或 `glab ci trigger promote-prod --pipeline-id <id>`）。job 依序做完，任何一關失敗就停，prod 不變：
    1. staging 的每個 tag 解析成此刻的 digest，寫成 `newTag: <tag>@<digest>`（staging 已帶 digest 的 kc 沿用）。映像與 prod 渲染所讀的目錄都和目前上線的 tag 相同時，到此結束、不晉升。
    2. 契約實檢（`check-app-deploy-contract.py`，清單 lint）。
@@ -76,7 +76,7 @@ git push origin --delete promote-prod/<pipeline iid>
 |------|------|
 | 契約實檢紅 | 清單不滿足新 backend 映像的契約：先合併修清單的 MR（staging 的 `validate` 應已同樣紅），再從新的 `main` pipeline 晉升 |
 | 解析 digest 失敗 | staging 的 tag 在 registry 不存在（被刪）；等 Image Updater 換成存在的 tag 再晉升 |
-| CVE gate 紅 | 在程式碼庫修（重建映像或依程式碼庫 `security/README.md` 的豁免治理），等新映像進 staging 後重新晉升 |
+| CVE gate 紅 | 掃描擋下時，在程式碼庫修補映像（重建；或依程式碼庫 `security/README.md` 的豁免治理），新映像經 staging 上線、`check-staging-ready.sh` 通過後再晉升。已在 prod 跑的映像也一樣會擋：每次晉升都掃全部五張 |
 | 映像 MR 逾時 | 看 job log 印出的分支 pipeline：紅就修了再從頭晉升；留下的 MR 與分支 `promote-prod/<iid>` 關掉即可 |
 | 建 tag 被拒 | 按下的人不是 Maintainer（protected tag `prod/*`） |
 | tag 建了但沒有 GitLab Release | tag 已上線，Release 只是紀錄：job log 有 Release 的內容，以 `glab release create <tag> --notes-file …` 補建 |

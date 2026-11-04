@@ -43,14 +43,13 @@ bash ci/scripts/run-deploy-gates.sh                # 部署門禁（含各守門
 RENDER_OUT=rendered bash ci/scripts/validate-kustomize.sh && sh ci/scripts/run-kubeconform.sh rendered/
 kube-linter lint --config .kube-linter.yaml rendered/
 uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 promtool
-python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>          # 與程式碼庫 infra/k8s 逐位元組比對渲染（TWCC 切換前）
 ```
 
 ## Conventions
 
 - **清單先行**：程式碼與清單要一起改時，先合併本庫向後相容的清單（新映像還沒上線也能跑），再合併程式碼庫；清單拿掉舊行為要等新映像已在兩區上線。
 - **叢集只由 Argo CD 依 git 同步**：不手改 live 資源，不對整棵樹遞迴 `kubectl apply`；叢集操作指令（`kubectl`、`helm`、`argocd`）只放 `scripts/ops/`。
-- **staging 追本庫 `main`，prod 仍追程式碼庫**（`infra/k8s/argocd-clusters/twcc`）：本庫 `clusters/prod/` 的改動在 prod 切換前不生效。staging 的映像 tag 由 Image Updater commit 進 `main`，不要手改 `apps/overlays/staging` 的 `images:` 去追新映像。
+- **staging 追本庫 `main`，prod 追 `prod/v*` tag**：`clusters/prod/` 與共用 base 的改動要等下一次晉升才進 prod。staging 的映像 tag 由 Image Updater commit 進 `main`，不要手改 `apps/overlays/staging` 的 `images:` 去追新映像。
 - **機密一律封印**：Secret 以 SealedSecret 進版控；明文來源以 SOPS 加密（`.sops.yaml`），編輯後用 `scripts/ops/reseal-secrets.sh <env>` 重新封裝。不提交明文。
 - **容量**：只改 `capacity/<cluster>.yaml`，ResourceQuota 的 `hard` 由 `check-*-quota-headroom.py --write` 寫回，見 [`capacity/README.md`](capacity/README.md)。
 - 升級含 CRD 的 Helm chart 時，先更新 CRD，再升級 operator。
@@ -63,4 +62,4 @@ python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>          # 與�
 ## Done when
 
 - `validate-kustomize.sh` 與 `run-deploy-gates.sh` 全綠，MR pipeline（`validate`、`kubeconform`、`kube-linter`、`promtool-rules`）全綠。
-- 只搬動或重構、不打算改變叢集狀態時：`compare-legacy-render.py` 零差異。
+- 只搬動或重構、不打算改變叢集狀態時：改動前後各 build root 的 `kubectl kustomize` 輸出逐位元組相同（`RENDER_OUT=… bash ci/scripts/validate-kustomize.sh` 兩次後 `diff -r`）。

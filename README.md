@@ -2,21 +2,12 @@
 
 chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於 git，由 Argo CD 同步至叢集。規則見 [`AGENTS.md`](AGENTS.md)。
 
-## 現況：staging 追本庫，prod 尚未切換
+## 現況
 
-- staging（叢集 staging-server）的 Argo CD 從本庫 `main` 同步（`clusters/staging-server/`），新映像由 Argo CD Image Updater 寫回 overlay。
-- prod（叢集 TWCC）仍從程式碼庫 [`thuaisse-lab/chepb-1150011621`](https://gitlab.com/thuaisse-lab/chepb-1150011621) 的 `infra/k8s/argocd-clusters/twcc` 同步；本庫的 `clusters/prod/` 已指向本庫，切換時才生效。切換前以 `python3 ci/scripts/compare-legacy-render.py <程式碼庫 clone>` 確認 prod 的清單與程式碼庫相同（`clusters/` 的 repoURL、path、targetRevision 為預期差異）。
-
-本庫與程式碼庫 `infra/` 的目錄對應：
-
-| 本庫 | 程式碼庫 `infra/` |
-|------|-------------------|
-| `apps/` | `k8s/apps/`（`apps/base/langfuse-prod` 改為 `apps/overlays/prod/langfuse`，staging 那份為 `apps/overlays/staging/langfuse`） |
-| `infrastructure/` | `k8s/infrastructure/`（`overlays/prod/infra/` 已攤平進 `overlays/prod/`） |
-| `clusters/base/`、`clusters/staging-server/`、`clusters/prod/` | `k8s/argocd/`、`k8s/argocd-clusters/staging-server/`、`k8s/argocd-clusters/twcc/` |
-| `components/`、`capacity/` | `k8s/components/`、`k8s/capacity/` |
-| `ci/scripts/`、`ci/release/`、`ci/schemas/` | `delivery/scripts/`、`delivery/release/`、`k8s/schemas/` |
-| `tests/prometheus-rules/`、`scripts/keycloak-bootstrap/` | `prometheus-rule-tests/`、`keycloak-bootstrap/` |
+| 環境 | 叢集 | 同步來源 | 新映像怎麼上線 |
+|------|------|----------|----------------|
+| staging | staging-server | 本庫 `main`（`clusters/staging-server/`） | Argo CD Image Updater 寫回 overlay，自動上線 |
+| prod | TWCC | 本庫最高版本的 `prod/v*` tag（`clusters/prod/`） | 人按 `promote-prod`，見 [`docs/promote-prod.md`](docs/promote-prod.md) |
 
 ## 目錄結構
 
@@ -66,7 +57,6 @@ apps/
 - 追溯某次部署：staging 看本庫 `main` 的 commit（Image Updater 的 commit 訊息列出映像與 tag）；prod 看 GitLab Environments 的 `production` 與 `prod/v*` tag 的訊息。
 - 晉升、回退、dry-run見 [`docs/promote-prod.md`](docs/promote-prod.md)，理由見 [`docs/decisions.md`](docs/decisions.md)。
 - Image Updater 的設定、tag 規則與限制見 [`clusters/staging-server/image-updater.yaml`](clusters/staging-server/image-updater.yaml)；憑證見 [`docs/argocd-repository.md`](docs/argocd-repository.md)。
-- prod 切換前仍追程式碼庫的 `deploy/prod` tag。
 
 ## CI
 
@@ -97,7 +87,6 @@ apps/
 |------|------|----------|
 | `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用 backend 映像的 OCI label `tw.gov.chepb.deploy-contract`，經 registry API 讀取：CI 用 `CI_JOB_TOKEN`（程式碼庫的 job token 允許清單含本庫），本機用已登入 glab 的 token。實檢的 overlay 列在 `_app_contract.CONTRACT_OVERLAYS` |
 | `ci/release/scan-promotion-images.sh` | 程式碼庫 `scripts/ci/run-container-scan.sh` 的掃描門檻；掃描豁免 `.trivyignore`、`security/vex/chepb.openvex.json` | 門檻照抄，改動要兩邊一起改；豁免檔由 `prepare-prod-promotion.sh` 以 `CI_JOB_TOKEN` 從程式碼庫 `main` 取得 |
-| `scripts/ops/check-staging-ready.sh` | 程式碼庫的 `scripts/ci/get-image-tag.sh` | 需在程式碼庫 checkout 中執行 |
 | `scripts/ops/run-golden-eval.sh` | 程式碼庫的 `backend/src/chepb/cli/golden_sets/` | 需在程式碼庫 checkout 中執行 |
 | `capacity/staging-server.yaml` 的 `gitlabCi.*` | 屬程式碼庫的 CI runner 容量檢查（`scripts/ci/check-node-memory-capacity.py`），它讀的是程式碼庫自己 `infra/k8s/capacity/` 那份 | 本庫的門禁不讀這個區塊 |
 

@@ -893,7 +893,7 @@ spec:
           # kube_job_status_failed counts failed *pods*; with backoffLimit>0 a job that
           # ultimately succeeds after a transient retry keeps failed≥1 until the old
           # Job object is pruned by successfulJobsHistoryLimit/failedJobsHistoryLimit
-          # (no ttlSecondsAfterFinished on these CronJobs — see infra/k8s CronJob specs;
+          # (no ttlSecondsAfterFinished on these CronJobs — see the CronJob specs under apps/base;
           # pruning happens on the next completed run, not on a fixed time deadline).
           # The `unless ... succeeded > 0` clause suppresses those — alert only on jobs
           # with failed pods AND no successful pod (genuinely failing/failed). The

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 手動 promote 到正式區之前，唯讀確認「staging 現在跑的就是 deploy/staging，而且真的起來了」。
+# 按 promote-prod 之前，唯讀確認「staging 現在跑的就是本庫 main，而且真的起來了」（staging 追 main）。
 #
 # 為什麼需要：2026-10-07 一個啟動即 ImportError 的映像先推到 staging、再被 promote 到正式區，
 # 新 pod 各自 CrashLoopBackOff。backend 是 maxUnavailable: 0 的滾動更新，舊 pod 一直在服務，
@@ -12,12 +12,12 @@
 #
 # 檢查項目（全部通過才 exit 0）：
 #   1. ArgoCD Application chepb-apps-staging 為 Synced 且 Healthy
-#   2. ArgoCD 同步的 revision 與 deploy/staging tag 指向的 commit 之間，staging 會渲染的 manifest
-#      沒有差異（revision 不同但 manifest 相同算通過：scripts／docs 這類不影響 staging 的 MR 也會
-#      移動 deploy/staging，ArgoCD 在 manifest 沒變時不會換 revision，逐字比 commit id 會永遠 ✗）
+#   2. ArgoCD 同步的 revision 與 origin/main 之間，staging 會渲染的 manifest 沒有差異（revision 不同
+#      但 manifest 相同算通過：scripts／docs 這類不影響 staging 的 commit 也會移動 main，ArgoCD 在
+#      manifest 沒變時不會換 revision，逐字比 commit id 會永遠 ✗）
 #   3. staging backend Deployment 已全部滾動完成（updated／ready／available 副本數一致）
 #   4. backend 現行 pod 無任何容器重啟
-#   5. 實際跑的 backend 映像 tag 等於 deploy/staging 那個 commit 裡 staging overlay 釘的 tag
+#   5. 實際跑的 backend 映像 tag 等於 origin/main 的 staging overlay 釘的 tag
 #
 # 純唯讀：只下 kubectl get 與 git fetch／show，不改任何東西。
 # exit code：0 全部通過；1 至少一項未通過（不要 promote）；2 用法錯誤或連不上 staging。
@@ -39,7 +39,7 @@ ARGO_NS=argocd
 APP=chepb-apps-staging
 NS=chepb-staging
 DEPLOY=chepb-backend
-TAG_REF=deploy/staging
+TAG_REF=origin/main
 OVERLAY=apps/overlays/staging/kustomization.yaml
 IMAGE_NAME=backend
 # overlay 渲染會讀到的路徑（overlay 本身、../../base、../../components、../../../components）；
@@ -76,17 +76,16 @@ pods_json=$(kc -n "$NS" get pods -l "$selector" -o json) || {
   exit 2
 }
 
-git -C "$REPO_ROOT" fetch -q origin "refs/tags/${TAG_REF}:refs/tags/${TAG_REF}" --force || {
-  echo "無法 fetch tag ${TAG_REF}。" >&2
+git -C "$REPO_ROOT" fetch -q origin main || {
+  echo "無法 fetch origin main。" >&2
   exit 2
 }
-want_commit=$(git -C "$REPO_ROOT" rev-parse "refs/tags/${TAG_REF}^{commit}")
-want_tag=$(
-  tmp=$(mktemp)
-  trap 'rm -f "$tmp"' EXIT
-  git -C "$REPO_ROOT" show "${want_commit}:${OVERLAY}" >"$tmp"
-  bash "$REPO_ROOT/scripts/ci/get-image-tag.sh" "$tmp" "$IMAGE_NAME"
-)
+want_commit=$(git -C "$REPO_ROOT" rev-parse "${TAG_REF}^{commit}")
+want_tag=$(git -C "$REPO_ROOT" show "${want_commit}:${OVERLAY}" | IMAGE_NAME=$IMAGE_NAME python3 -c '
+import os, sys, yaml
+img = next(i for i in yaml.safe_load(sys.stdin)["images"] if i["name"] == os.environ["IMAGE_NAME"])
+print(str(img["newTag"]).partition("@")[0])
+')
 
 argo_commit=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["status"]["sync"].get("revision", ""))' <<<"$app_json")
 # manifest_same：yes＝兩個 commit 之間 staging 渲染路徑無差異；no＝有差異；unknown＝取不到 ArgoCD 那個 commit

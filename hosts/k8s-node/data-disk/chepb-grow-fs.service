@@ -1,9 +1,0 @@
-[Unit]
-Description=把已擴大的區塊裝置上的 ext4／xfs 線上擴到整顆
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/chepb-grow-fs
-# 唯一會寫的是 resize2fs／xfs_growfs 對區塊裝置的操作；其餘全部唯讀。
-ProtectHome=true
-PrivateTmp=true

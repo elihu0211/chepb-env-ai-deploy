@@ -21,7 +21,7 @@
 # successfulJobsHistoryLimit 治理的 Job 一律跳過，不重蹈 2026-07-16 的覆轍。
 #
 # 48h 足夠隔天查昨天失敗的手動 Job log。原本也對齊 kubelet imageMinimumGCAge=48h；
-# 該值 2026-09-22 已改回官方預設 2m（hosts/k8s-node/kubelet/），查 log 這個
+# 該值 2026-09-22 已改回官方預設 2m（cluster-deploy 的 hosts/k8s-node/kubelet/），查 log 這個
 # 理由仍成立，所以 48h 不跟著改。
 #
 # 部署後首次執行（2026-08-28T11:00Z）即撞 activeDeadlineSeconds 被砍——查 Loki

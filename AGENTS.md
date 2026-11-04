@@ -17,7 +17,7 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 | 路徑 | 內容 |
 |------|------|
 | `apps/{base,components,overlays}/` | 應用層 Kustomize：`base/<unit>/` 一個部署單元一個目錄、與環境無關；`components/` 可選功能；`overlays/<env>/` 一個環境一個 overlay（`overlays/<env>/langfuse/` 是該區 Langfuse 的 infra prereqs） |
-| `infrastructure/{base,overlays}/` | 租戶自管的平台層：PostgreSQL（CNPG Cluster）、Valkey、SeaweedFS、namespace、RBAC、NetworkPolicy、StorageClass |
+| `infrastructure/{base,overlays}/` | 租戶自管的平台層：PostgreSQL（CNPG Cluster）、Valkey、SeaweedFS、namespace、RBAC、NetworkPolicy |
 | `clusters/{base,staging-server,twcc}/` | Argo CD 物件：`base/` 兩站共用，站台目錄只放該站的差異 |
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile（ResourceQuota 的唯一真相） |
@@ -25,8 +25,6 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 | `ci/release/` | 發布腳本（映像 tag 寫回、環境 tag、prod 晉升）；本庫 CI 不呼叫 |
 | `tests/prometheus-rules/` | PrometheusRule 的 promtool 單元測試 |
 | `scripts/ops/`、`scripts/keycloak-bootstrap/` | 叢集操作腳本、Keycloak 管理 client 與初始管理員的冪等建立 |
-| `hosts/` | 節點與 CI runner 的主機層設定（不屬 GitOps） |
-| `vendor/sealed-secrets-chart/` | Vendored Sealed Secrets controller chart |
 
 - **base 不帶環境名**：環境差異（namespace、priorityClass、SealedSecret、對外路由、容量）只放 `overlays/<env>/`，用 patch 改 base，不複製一份 base。
 - **Image tag** 只寫在 `apps/overlays/<env>/kustomization.yaml` 的 `images:`。

@@ -48,7 +48,7 @@ while IFS= read -r line; do OVERLAYS+=("$line"); done < <(
 )
 
 # 2. Application 直接部署的目錄。`test -f kustomization.yaml` 排除 Helm chart 來源
-#    （如 vendor/sealed-secrets-chart，沒有 kustomization.yaml）。
+#    （沒有 kustomization.yaml）。
 # [[:space:]] not \s — BSD sed (macOS) doesn't support \s; GNU sed silently no-ops.
 while IFS= read -r p; do
   if [ -f "$p/kustomization.yaml" ] || [ -f "$p/kustomization.yml" ]; then

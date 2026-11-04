@@ -36,7 +36,6 @@ LEGACY_SOURCE_PATHS: tuple[tuple[str, str], ...] = (
     ("infra/k8s/apps/base/langfuse", "apps/overlays/staging/langfuse"),
     ("infra/k8s/argocd-clusters", "clusters"),
     ("infra/k8s/argocd", "clusters/base"),
-    ("infra/k8s/sealed-secrets/chart", "vendor/sealed-secrets-chart"),
     ("infra/k8s/apps", "apps"),
     ("infra/k8s/infrastructure", "infrastructure"),
     ("infra/k8s/components", "components"),

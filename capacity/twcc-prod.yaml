@@ -22,7 +22,7 @@ spec:
     # 記憶體照既有慣例（舊值 55Gi 亦低於當時實測值）取底數，不用小數。
     # 2026-09-22 16→14800m：kubelet 補上 kube-reserved cpu 1＋system-reserved cpu 200m
     # （原本 CPU 完全沒保留；記憶體保留 4Gi→4.5Gi，allocatable 56.79→56.29Gi，底數仍是
-    # 56Gi）。設定與實測依據見 hosts/k8s-node/kubelet/twcc/50-chepb-node.conf。
+    # 56Gi）。設定與實測依據見 cluster-deploy 的 hosts/k8s-node/kubelet/twcc/50-chepb-node.conf。
     cpu: "14800m"
     memory: 56Gi
   # 資料碟（/data，/dev/vdb）：local-path PV、containerd 映像、kubelet 全部共用這一顆。

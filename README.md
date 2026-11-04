@@ -12,16 +12,15 @@ chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於
 | `infrastructure/` | `k8s/infrastructure/`（`overlays/prod/infra/` 已攤平進 `overlays/prod/`） |
 | `clusters/base/`、`clusters/<站>/` | `k8s/argocd/`、`k8s/argocd-clusters/<站>/` |
 | `components/`、`capacity/` | `k8s/components/`、`k8s/capacity/` |
-| `vendor/sealed-secrets-chart/` | `k8s/sealed-secrets/chart/` |
 | `ci/scripts/`、`ci/release/`、`ci/schemas/` | `delivery/scripts/`、`delivery/release/`、`k8s/schemas/` |
-| `tests/prometheus-rules/`、`scripts/keycloak-bootstrap/`、`hosts/` | `prometheus-rule-tests/`、`keycloak-bootstrap/`、`hosts/` |
+| `tests/prometheus-rules/`、`scripts/keycloak-bootstrap/` | `prometheus-rule-tests/`、`keycloak-bootstrap/` |
 
 ## 目錄結構
 
 | 路徑 | 內容 |
 |------|------|
 | `apps/` | 應用工作負載（Backend、Frontend、Keycloak、LiteLLM、Embedding、Parse Worker 等）與各區 Langfuse 的 infra prereqs；Kustomize base／components／overlays |
-| `infrastructure/` | 租戶自管的平台層：資料儲存、namespace、RBAC、網路、儲存類別；叢集共用的監控堆疊與平台告警在 `cluster-deploy` |
+| `infrastructure/` | 租戶自管的平台層：資料儲存、namespace、RBAC、網路；叢集共用的儲存類別、監控堆疊與平台告警在 `cluster-deploy`，節點與 CI runner 的主機層設定在 `cluster-deploy` 的 `hosts/` |
 | `clusters/` | 本庫在各叢集的 Argo CD 物件，見 [clusters/README.md](clusters/README.md) |
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile，見 [capacity/README.md](capacity/README.md) |
@@ -31,10 +30,8 @@ chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於
 | `tests/prometheus-rules/` | Prometheus 告警規則的單元測試，以 `run.sh` 執行 |
 | `scripts/ops/` | 叢集操作腳本（重新封裝 Secret、容量同步、手動 Job、還原） |
 | `scripts/keycloak-bootstrap/` | Keycloak 管理 client 與初始管理員的冪等建立腳本，見 [scripts/keycloak-bootstrap/README.md](scripts/keycloak-bootstrap/README.md) |
-| `hosts/k8s-node/`、`hosts/ci-runner/` | 節點與 CI runner 主機層設定（不屬 GitOps），見 [hosts/k8s-node/README.md](hosts/k8s-node/README.md)、[hosts/ci-runner/README.md](hosts/ci-runner/README.md) |
-| `vendor/sealed-secrets-chart/` | Vendored Sealed Secrets Helm chart（上游文件見其 `README.md`） |
 
-`apps/` 與 `infrastructure/` 的分界：應用層放業務相關的 Deployment、Service、ConfigMap、Job、CronJob 與應用自己的告警規則（`apps/base/alerts/`）；資料儲存（PostgreSQL、Valkey、SeaweedFS）、網路與儲存類別屬平台層。
+`apps/` 與 `infrastructure/` 的分界：應用層放業務相關的 Deployment、Service、ConfigMap、Job、CronJob 與應用自己的告警規則（`apps/base/alerts/`）；資料儲存（PostgreSQL、Valkey、SeaweedFS）與網路屬平台層。
 
 ## Kustomize 結構
 

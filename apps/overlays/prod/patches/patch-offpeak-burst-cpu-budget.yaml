@@ -1,0 +1,27 @@
+# 正式區節點 14.8 核、嵌入 thread budget 9、gate 3、解析 limits.cpu 3。
+# 加總只剩不到一個額外副本：(9−1)+3+3 = 14，14.8−14 = 0.8。
+# 數字對齊 capacity/twcc-prod.yaml 與 prod embedding runtime config。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-offpeak-burst-controller
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: offpeak-burst-controller
+              env:
+                - name: KB_PARSE_NODE_ALLOCATABLE_CPU
+                  value: "14.8"
+                - name: KB_PARSE_EMBEDDING_THREAD_BUDGET
+                  value: "9"
+                - name: KB_PARSE_EMBEDDING_GATE_CAPACITY
+                  value: "3"
+                - name: KB_PARSE_WORKER_CPU_LIMIT
+                  value: "3"
+                # 離峰把嵌入執行緒從 9 降到 6：(6−1)+3+2×3 = 14 ≤ 14.8，解析副本變成 2。
+                # 尖峰還原成 ConfigMap 的 9，副本回到 1。
+                - name: KB_PARSE_OFFPEAK_EMBEDDING_THREAD_BUDGET
+                  value: "6"

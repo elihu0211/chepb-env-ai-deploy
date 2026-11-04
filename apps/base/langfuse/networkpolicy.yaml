@@ -1,0 +1,131 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: langfuse-default-deny
+  namespace: langfuse
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: langfuse-allow-dns-egress
+  namespace: langfuse
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: langfuse-allow-intra-namespace
+  namespace: langfuse
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+---
+# CNPG instance manager (inside postgres pod) must reach the k8s API server
+# to read/update its Cluster CR. The default-deny policy blocks this egress.
+#
+# Must be a CiliumNetworkPolicy, not a standard NetworkPolicy: with Cilium
+# kubeProxyReplacement=false, the BPF load-balancer DNATs the kubernetes
+# ClusterIP (10.43.0.1:443) to the node IP (kube-apiserver, e.g.
+# 140.128.122.19:6443) BEFORE egress policy evaluation. A standard NP
+# `ipBlock: 10.43.0.1/32` therefore never matches (Cilium sees the host
+# identity) and the SYN is dropped (Policy denied, match none). Only Cilium's
+# `toEntities: kube-apiserver` matches the post-DNAT host identity; `toCIDR`
+# covers the pre-DNAT ClusterIP path. Mirrors the chepb/argocd CNPG fix.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: langfuse-allow-cnpg-kube-api-egress
+  namespace: langfuse
+spec:
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: langfuse-postgres
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toCIDR:
+        - 10.43.0.1/32
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+# CNPG operator (cnpg-system) polls the postgres instance manager HTTP endpoint
+# (port 8000) for health / system ID. The default-deny policy blocks this
+# cross-namespace ingress, causing "Instance Status Extraction Error".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: langfuse-allow-cnpg-operator-ingress
+  namespace: langfuse
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: langfuse-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-ingress
+  namespace: langfuse
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - langfuse
+          - langfuse-web
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-gateway
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - nginx-gateway
+                  - cluster-gateway-nginx

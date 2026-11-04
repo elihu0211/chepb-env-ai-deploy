@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ─────────────────────────────────────────────────────────────────────────────
+# run-deploy-gates.sh
+#
+# 部署清單的合併 fast-gate runner：容量／配額、NetworkPolicy／路由、Argo CD／平台守門、
+# 應用契約。CI 的 validate job 在 validate-kustomize.sh 之後執行它。
+#
+# 讀應用契約的兩支守門（check-app-deploy-contract.py、check-workload-connection-labels.py）
+# 只跑 --selftest：契約要從 overlay 所引用映像的 OCI label 取得，該 label 上線前不跑實檢。
+# ─────────────────────────────────────────────────────────────────────────────
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$REPO_ROOT"
+
+echo "================================================================"
+echo " 🚀 Running Deployment Manifest Gates"
+echo "================================================================"
+
+# Install pyyaml if running inside minimal python container
+if ! python3 -c "import yaml" 2>/dev/null; then
+  echo "Installing pyyaml..."
+  pip install --quiet pyyaml || apk add --no-cache py3-yaml -q || true
+fi
+
+# run_check／run_checks_finish 見 _run_checks_lib.sh：失敗只記下來、全部跑完再彙總，忘了彙總也不會變綠燈。
+# shellcheck source=ci/scripts/_run_checks_lib.sh
+source "$REPO_ROOT/ci/scripts/_run_checks_lib.sh"
+
+# 0. 守門自測：會靜默失效的是守門的模型邊界，各腳本以 --selftest 釘住。判準是「檔案裡出現
+#    --selftest」，新增守門不必登記；只在註解提到卻沒實作的會失敗，刻意如此。
+#    run-*.sh 是呼叫別人的 runner，檔內的 --selftest 是傳給別人的旗標，排除。
+for f in ci/scripts/*.py ci/scripts/*.sh; do
+  case "$f" in ci/scripts/run-*.sh) continue ;; esac
+  grep -q -- '--selftest' "$f" || continue
+  case "$f" in
+    *.py) run_check "Selftest $(basename "$f")" python3 "$f" --selftest ;;
+    *.sh) run_check "Selftest $(basename "$f")" bash "$f" --selftest ;;
+  esac
+done
+
+# 1. Capacity & Quota Headroom
+run_check "Embedding Gate CPU Budget" python3 ci/scripts/check-embedding-gate-capacity-cpu-budget.py
+run_check "Staging Quota Headroom" python3 ci/scripts/check-staging-quota-headroom.py
+run_check "Staging Environment Override" python3 ci/scripts/check-staging-environment-override.py
+run_check "Prod Quota Headroom" python3 ci/scripts/check-prod-quota-headroom.py
+run_check "CNPG Storage Never Shrinks" python3 ci/scripts/check-cnpg-storage-never-shrinks.py
+run_check "Prod PVC Declared Capacity" python3 ci/scripts/check-prod-pvc-capacity.py
+run_check "PriorityClass Single Owner" python3 ci/scripts/check-priorityclass-single-owner.py "$REPO_ROOT"
+
+# 2. NetworkPolicy & Routing
+run_check "Gateway Namespace References" python3 ci/scripts/check-gateway-namespace-refs.py "$REPO_ROOT"
+run_check "Manifest ConfigMap References" python3 ci/scripts/check-manifest-refs.py "$REPO_ROOT"
+# 這三支不給 overlay 參數：清單的單一真相在 ci/scripts/_np_manifest_lib.py 的
+# APP_OVERLAYS／INFRA_OVERLAYS，各腳本自己宣告適用哪一份；不要在這裡另貼一份路徑
+# （影子拷貝跟腳本介面跑不同步，曾直接把 gate 打壞，2026-09-09）。
+run_check "NetworkPolicy Capability Labels" python3 ci/scripts/check-np-capability-labels.py
+# 轉換期安全：需要一個基準版本才有意義，CI 淺 clone 下由腳本自行解析
+# （CI_MERGE_REQUEST_DIFF_BASE_SHA → origin/main），非 MR pipeline 會明示 SKIP。
+run_check "NetworkPolicy Transition Safety" python3 ci/scripts/check-np-transition-safety.py
+run_check "HTTPRoute NP Ingress" python3 ci/scripts/check-httproute-np-ingress.py "$REPO_ROOT"
+run_check "Workload Egress NP" python3 ci/scripts/check-workload-egress-np.py
+
+# 3. ArgoCD & Platform Guards
+run_check "ArgoCD Sync Hook Safety" python3 ci/scripts/check-argocd-sync-hook-jobs.py
+run_check "ArgoCD AppProject Allowlist" python3 ci/scripts/check-argocd-appproject-allowlist.py "$REPO_ROOT"
+run_check "SealedSecret EncryptedData" python3 ci/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
+run_check "LiteLLM Config Sync" bash ci/scripts/check-litellm-config.sh
+run_check "CronJob Lifecycle Safety" python3 ci/scripts/check-cronjob-lifecycle-safety.py
+
+# golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，
+# 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。
+run_check "Golden Eval Derives From Backend" python3 ci/scripts/check-golden-eval-derives-from-backend.py
+
+run_checks_finish

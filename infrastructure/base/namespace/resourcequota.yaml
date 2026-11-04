@@ -1,0 +1,54 @@
+# chepb namespace 的配額分三份。requests.memory／requests.cpu 是**推導產物，不要手改**：
+# 由 `python3 ci/scripts/check-prod-quota-headroom.py --write` 從 prod overlay 的 render 與
+# capacity/twcc-prod.yaml 算出，lefthook 的 sync-prod-quota 在動到 infra 清單時
+# 重算並 stage。推導與「為什麼要分」見 ci/scripts/_capacity_manifest_lib.py 的 derive_quota。
+#
+#   chepb-quota        服務（非批次 class）：steady（所有長駐 pod 產生者取 HPA 上限，含 CNPG）
+#                      ＋ 最大滾動更新 surge。批次再多也吃不到這份——被配額擋下的 surge pod 會
+#                      讓 Deployment 永久卡在 ProgressDeadlineExceeded（2026-09-29 正式區就是四支
+#                      手動 golden eval Job 吃掉 surge 空間，embedding rollout 卡死、Argo Degraded）。
+#   chepb-batch-quota  批次（chepb-prod-batch：CronJob 與由它建出的手動 Job）：同分鐘可同時啟動的
+#                      CronJob 總量。刻意不從節點帳本預留：批次是節點上最低、從不搶佔的 class，
+#                      有空位才跑、滿了排隊、記憶體壓力下最先被驅逐。滿了只是排隊，不會卡死。
+#   chepb-object-quota 物件數。PriorityClass 範圍的配額只能管 pod 資源，PVC 數必須另外放。
+#
+# 刻意不追蹤 limits.memory／limits.cpu——requests 才是排程真值，limits hard 只會變成 +Gi 補丁鏈。
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: chepb-quota
+  namespace: chepb
+spec:
+  hard:
+    requests.memory: "34Gi"
+    requests.cpu: "10"
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: NotIn
+        values: ["chepb-prod-batch"]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: chepb-batch-quota
+  namespace: chepb
+spec:
+  hard:
+    requests.memory: "3Gi"
+    requests.cpu: "1"
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: In
+        values: ["chepb-prod-batch"]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: chepb-object-quota
+  namespace: chepb
+spec:
+  hard:
+    pods: "100"
+    persistentvolumeclaims: "10"

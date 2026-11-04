@@ -1,0 +1,204 @@
+# CronJobNotSucceeding（chepb-alerts.yaml）的單元測試：週期由 cron 表達式（next − last schedule）
+# 即時算出，門檻 = 兩個週期、最低一天。
+# 執行：uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh（CI：promtool-rules job）
+#
+#   每日 2 天、每週 14 天、每 10 分鐘套下限 1 天；suspend、稽核類（另有規則）、範圍外 namespace、
+#   從未被排程過的都不報；排程過卻從未成功的以「建立至今」比對同一個門檻。
+rule_files:
+  - chepb-alerts.yaml
+
+evaluation_interval: 1h
+
+tests:
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-sync-daily"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-daily"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-daily"}'
+        values: '86500x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-daily"}'
+        values: '100x800'
+      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-sync-weekly"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-weekly"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-weekly"}'
+        values: '604900x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-weekly"}'
+        values: '100x800'
+      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-sync-frequent"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-frequent"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-frequent"}'
+        values: '700x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-frequent"}'
+        values: '100x800'
+      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '86500x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '100x800'
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '1x800'
+      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-audit-something"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-audit-something"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-audit-something"}'
+        values: '86500x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-audit-something"}'
+        values: '100x800'
+      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-kg-audit"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-kg-audit"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-kg-audit"}'
+        values: '86500x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-kg-audit"}'
+        values: '100x800'
+      - series: 'kube_cronjob_created{namespace="other",cronjob="chepb-sync-elsewhere"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="other",cronjob="chepb-sync-elsewhere"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="other",cronjob="chepb-sync-elsewhere"}'
+        values: '86500x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="other",cronjob="chepb-sync-elsewhere"}'
+        values: '100x800'
+      - series: 'kube_cronjob_created{namespace="chepb-staging",cronjob="chepb-sync-never-ok"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-never-ok"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-never-ok"}'
+        values: '86500x800'
+      - series: 'kube_cronjob_created{namespace="chepb-staging",cronjob="chepb-sync-never-scheduled"}'
+        values: '0x800'
+      # 從未成功的另一種表示法：last_successful_time 為 0（不是沒有序列）。不能被 `> 0` 守衛誤判成「很久沒成功」
+      # 而在第一個排程週期內就亮，也不能被當成「有成功過」而躲過從未成功的分支。
+      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-sync-zero-repr"}'
+        values: '1000x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-zero-repr"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-zero-repr"}'
+        values: '86500x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-zero-repr"}'
+        values: '0x800'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-frequent
+            exp_annotations:
+              summary: "CronJob chepb-sync-frequent 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-frequent 距上次成功執行（從未成功過則距建立）已 1d 5h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+      - eval_time: 50h
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-zero-repr
+            exp_annotations:
+              summary: "CronJob chepb-sync-zero-repr 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 2d 1h 43m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-daily
+            exp_annotations:
+              summary: "CronJob chepb-sync-daily 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 2d 1h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-frequent
+            exp_annotations:
+              summary: "CronJob chepb-sync-frequent 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-frequent 距上次成功執行（從未成功過則距建立）已 2d 1h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb-staging
+              cronjob: chepb-sync-never-ok
+            exp_annotations:
+              summary: "CronJob chepb-sync-never-ok 已超過兩個排程週期沒有成功（chepb-staging）"
+              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 2d 2h 0m 0s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+      - eval_time: 10d
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-zero-repr
+            exp_annotations:
+              summary: "CronJob chepb-sync-zero-repr 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 9d 23h 43m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-daily
+            exp_annotations:
+              summary: "CronJob chepb-sync-daily 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 9d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-frequent
+            exp_annotations:
+              summary: "CronJob chepb-sync-frequent 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-frequent 距上次成功執行（從未成功過則距建立）已 9d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb-staging
+              cronjob: chepb-sync-never-ok
+            exp_annotations:
+              summary: "CronJob chepb-sync-never-ok 已超過兩個排程週期沒有成功（chepb-staging）"
+              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 10d 0h 0m 0s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+      - eval_time: 15d
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-zero-repr
+            exp_annotations:
+              summary: "CronJob chepb-sync-zero-repr 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 14d 23h 43m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-daily
+            exp_annotations:
+              summary: "CronJob chepb-sync-daily 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 14d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-frequent
+            exp_annotations:
+              summary: "CronJob chepb-sync-frequent 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-frequent 距上次成功執行（從未成功過則距建立）已 14d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-weekly
+            exp_annotations:
+              summary: "CronJob chepb-sync-weekly 已超過兩個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-weekly 距上次成功執行（從未成功過則距建立）已 14d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb-staging
+              cronjob: chepb-sync-never-ok
+            exp_annotations:
+              summary: "CronJob chepb-sync-never-ok 已超過兩個排程週期沒有成功（chepb-staging）"
+              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 15d 0h 0m 0s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"

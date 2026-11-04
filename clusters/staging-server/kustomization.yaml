@@ -1,0 +1,88 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# staging-server 專屬 overlay：長期只跑 chepb-staging，正式區（chepb prod、langfuse-prod）
+# 移到 TWCC（各自獨立本地 ArgoCD，不跨叢集部署，見 handbook A05-TWCC-Production-Cutover）。
+#
+# 放在 clusters/<站>/ 而不是 clusters/base/overlays/：kustomize 的
+# root-cycle 偵測不允許 overlay 是自己 base 的子目錄（../.. 指回 base 會被判定成
+# nested root），所以跟 clusters/base/ 平行放，不當它的子目錄。
+#
+# ⚠ appset-chepb-apps.yaml / appset-chepb-infrastructure.yaml 的 list generator 是
+# staging-server 跟 TWCC 共用同一份 git 檔案，本身沒有「這是哪個實體叢集」這個軸。這個 overlay
+# 用 replace patch 把 elements 整個換成本站要跑的那個 env，只在 staging-server 這邊生效。
+# TWCC 對稱站台見 ../twcc/（拿掉 staging、留 prod）——新站台只要照那份模板複製、
+# 把 env 換掉即可 onboard，不需要重新推導 JSON6902 index。
+resources:
+  - ../base
+  - application-langfuse-helm.yaml
+  # 2026-08-04：staging-server 專屬密文，見 ../base/kustomization.yaml 移除
+  # gitlab-chepb-repo-sealedsecret.yaml 那行的說明。
+  - gitlab-chepb-repo-sealedsecret.yaml
+
+patches:
+  # chepb-root 自我參照：指回這個 overlay，讓拆分在下一輪 sync 後持續生效
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: Application
+      name: chepb-root
+    patch: |-
+      - op: replace
+        path: /spec/source/path
+        value: infra/k8s/argocd-clusters/staging-server
+  # 整個 elements 陣列換成只留 staging（value 照抄 base 的 staging 元素）。
+  # 用 replace 而非 test+remove(index)：不依賴 base 的 list 順序，base 插入
+  # 第三個 env 或對調順序都不影響這裡——這裡本來就無視 base 現有內容，直接宣告
+  # 「本站只跑這個 env」。
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: ApplicationSet
+      name: chepb-apps
+    patch: |-
+      - op: replace
+        path: /spec/generators/0/list/elements
+        value:
+          - env: staging
+            namespace: chepb-staging
+            path: infra/k8s/apps/overlays/staging
+            server: https://kubernetes.default.svc
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: ApplicationSet
+      name: chepb-infrastructure
+    patch: |-
+      - op: replace
+        path: /spec/generators/0/list/elements
+        value:
+          - env: staging
+            namespace: chepb-staging
+            path: infra/k8s/infrastructure/overlays/staging
+            server: https://kubernetes.default.svc
+
+# 本站專屬 Langfuse Application 的注入值：ConfigMap 來自 ../base 已套用的 component，
+# 這裡不能再宣告一次（同名 ConfigMap 會 build 失敗）。
+replacements:
+  - source:
+      kind: ConfigMap
+      name: cluster-domain
+      fieldPath: data.url-langfuse-staging
+    targets:
+      - select:
+          group: argoproj.io
+          kind: Application
+          name: langfuse-helm
+        fieldPaths:
+          - spec.sources.1.helm.valuesObject.langfuse.nextauth.url
+  - source:
+      kind: ConfigMap
+      name: git-source
+      fieldPath: data.git-repo-url
+    targets:
+      - select:
+          group: argoproj.io
+          kind: Application
+          name: langfuse-helm
+        fieldPaths:
+          - spec.sources.0.repoURL

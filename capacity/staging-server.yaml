@@ -1,0 +1,55 @@
+# ClusterCapacityProfile — staging-server 測試區共機節點容量 SSOT
+#
+# 垂直擴展（節點換大台／調整給 chepb-staging 的份額）：改本檔的 allocatable／
+# systemSlack／siblingSteady，再跑
+#   python3 ci/scripts/check-staging-quota-headroom.py
+#
+# ⚠ namespaceChepbStaging.resourceQuota 底下的值是**推導產物，不要手改**：由
+# check-staging-quota-headroom.py 從 staging overlay 的 render 算出，`--write` 會把它跟
+# ResourceQuota manifest 一起改。手動調它只會在下一次跑門禁時被改回去。
+#
+# 2026-08-21：自架 k8s CI runner 已整組退役（CI 改跑 windows-docker），原本
+# 這裡的 gitlabCi.* 區塊（連同 scripts/ci/check-node-memory-capacity.py）
+# 一併移除——該腳本的前提是「同一節點要在 CI job 與 chepb-staging 之間分配
+# 容量」，CI 不再吃這顆節點的資源後前提本身已不成立。
+#
+# allocatable：kubectl get node -o jsonpath='{.status.allocatable.cpu}{" "}{.status.allocatable.memory}{"\n"}'
+#
+# 要幫 chepb-staging 加大配額，改的不是這裡的數字而是工作負載本身（配額是推導值）；
+# 真的要放寬節點份額就調 systemSlack／siblingSteady。
+# ── 業界韌性帳本（單節點）────────────────────────────────────────
+# Memory：requests = 排程真值；app RQ 只追 requests（禁 limits.* hard）。
+#         CI 例外：limits.memory（Terminating 仍計入 quota）。
+# CPU：requests = fair-share；禁 limits.cpu hard（避免 CFS 節流）。
+# concurrent = min(mem terminating-safe, cpu request-safe)；禁止第二節點／Phase B。
+#
+apiVersion: chepb.io/v1alpha1
+kind: ClusterCapacityProfile
+metadata:
+  name: staging-server
+  labels:
+    chepb.io/cluster: staging-server
+    chepb.io/env: staging
+spec:
+  allocatable:
+    # 取實測 allocatable（kube-reserved 200m＋system-reserved 200m 已扣掉），不是 capacity 的 28。
+    cpu: "27600m"
+    memory: 58588296Ki
+  systemSlack:
+    memory: 5Gi
+    cpu: "1"
+  siblingSteady:
+    # 2026-09-23 實測（節點 requests 總和 − chepb-staging RQ used）：memory 7.51Gi、
+    # cpu 3.18。memory 7Gi→8Gi 補上已經超出的部分，cpu 留 4500m 的保守值。
+    memory: 8Gi
+    cpu: "4500m"
+  namespaceChepbStaging:
+    # ⚠ 以下是推導產物，不要手改：check-staging-quota-headroom.py 從 render 推導成服務
+    # （steady＋最大滾動更新 surge，必須放得進節點預算）與批次（CronJob 同時啟動尖峰；
+    # 最低 class、從不搶佔，不佔節點帳本）兩份，`--write` 連同 ResourceQuota manifest 一起改。
+    # 節點預算＝allocatable − systemSlack − siblingSteady。
+    resourceQuota:
+      requestsMemory: 31Gi
+      requestsCpu: "8"
+      batchRequestsMemory: 4Gi
+      batchRequestsCpu: "4"

@@ -1,0 +1,284 @@
+# 清理沒有 owner CronJob 的手動一次性 Job 與 ConfigMap，避免舊 pod 釘住 image、
+# 佔滿節點磁碟。
+#
+# 查證：kubelet image GC 對「completed Pod 物件還存在」這類引用管不到（2026-08-24
+# 已加的 containerd-image-prune 也管不到，那支只清 containerd 層已無引用的
+# image，是不同層級的縫隙）。chepb namespace 當時堆了 45 個 Completed/Failed
+# 舊 pod，每個都各自釘住一個獨立 backend image tag（4.4~6GB／個）。
+#
+# 一度想比照 successfulJobsHistoryLimit 的精神幫全部 CronJob 補
+# `ttlSecondsAfterFinished`，但 ci/scripts/check-cronjob-lifecycle-safety.py
+# 明確禁止兩者並存——2026-07-16（MR !3877）已經因為同一組合出過一次相反方向
+# 的事故：ttlSecondsAfterFinished 比排程間隔短，把 successfulJobsHistoryLimit: 2
+# 該保留的歷史記錄提前砍到只剩 0-1 筆，稽核追不回。這代表 CronJob 產生的 Job
+# 本來就應該只靠 successfulJobsHistoryLimit/failedJobsHistoryLimit 治理，不能碰。
+#
+# 真正沒有治理的缺口，只在「手動建立的一次性 Job」——backfill、驗證修法等日常
+# 操作慣例的一部分，完全沒有 owner CronJob，也就完全沒有 successfulJobsHistoryLimit
+# 這層數量治理，建完就是無限期存在，直到有人記得手動 kubectl delete。這支
+# CronJob 只鎖定這個缺口：只清「沒有 CronJob 當 owner」的 Job（已結束超過 48h，
+# 或卡在 active 超過 72h——後者見 2026-09-23 段落），由 CronJob 自己產生、受
+# successfulJobsHistoryLimit 治理的 Job 一律跳過，不重蹈 2026-07-16 的覆轍。
+#
+# 48h 足夠隔天查昨天失敗的手動 Job log。原本也對齊 kubelet imageMinimumGCAge=48h；
+# 該值 2026-09-22 已改回官方預設 2m（hosts/k8s-node/kubelet/），查 log 這個
+# 理由仍成立，所以 48h 不跟著改。
+#
+# 部署後首次執行（2026-08-28T11:00Z）即撞 activeDeadlineSeconds 被砍——查 Loki
+# 找回已被 GC 的 pod log：kubectl 連 K8s API server 本身都連不上
+# （dial tcp 10.43.0.1:443: i/o timeout），每 30s 重試一次直到 120s 逾時，
+# 4 次全部落空。根因是 NetworkPolicy：這個叢集 kubeProxyReplacement: false，
+# Cilium ipcache 把 ClusterIP 10.43.0.1 標成 world，需要額外的
+# CiliumNetworkPolicy（toEntities: kube-apiserver + toCIDR 10.43.0.1/32）才放行，
+# 同 backend／cnpg 兩支既有 pod 的模式（見 overlays/{prod,staging}/network/
+# allow-*-apiserver-cilium.yaml）。這支 pod template 補上 `app: stale-job-reaper`
+# label 供對應的 NetworkPolicy 選取。
+#
+# 2026-09-08：只清 Job 本身留下了第二層縫隙。手動一次性 Job 常常帶一個一起手工
+# 建立的 ConfigMap（程式碼 overlay、探針設定）。這種 ConfigMap 沒有 owner、沒有
+# ArgoCD tracking，Job 一走就永久留在 namespace 裡，被 ArgoCD 的 orphanedResources
+# 監控（AppProject chepb 開了 warn: true）算成孤兒——chepb-apps-staging 當天累積
+# 到 5 個而掛上 OrphanedResourceWarning，其中 3 個是三天前 nginx 探針的殘留。
+#
+# 第一版設計是「從被回收的 Job 反查它引用到的 ConfigMap，一起刪」。當場就被現實
+# 否決：實際觀察到的流程是人／agent 自己先把 Job 刪掉、ConfigMap 留在原地，reaper
+# 根本沒機會看到那層關聯，當天那 5 個一個都清不到。所以第二段改成獨立掃描，判準
+# 不依賴 Job 還在不在：
+#   1. 沒有 ownerReferences（有的話交給 K8s GC）；
+#   2. 沒有 ArgoCD tracking（有的話是 GitOps 的，永遠不碰）；
+#   3. 沒有 app.kubernetes.io/managed-by（有控制器認領的不碰）。這條不是拿樣本
+#      特徵圈子集：managed-by 是 K8s 官方 recommended label，語意就是「這東西由
+#      某個工具／operator 管理」。實測兩區「未追蹤且無 owner」的 ConfigMap 只有
+#      cnpg-default-monitoring 帶著它（cloudnative-pg 建的），其餘全是手工殘留。
+#      也因為有這條，reaper 不需要再抄一份 AppProject orphanedResources.ignore，
+#      同一個領域事實不會變成兩份要各自維護的清單；
+#   4. 沒有任何存活 workload 引用（掃 pods/jobs/cronjobs/deployments/statefulsets/
+#      daemonsets 的整棵 spec，volumes、projected.sources、envFrom、env.valueFrom
+#      都吃得到。掃的是 spec 不是 replica 數，所以縮到 0 的 workload 一樣保得住
+#      它的 ConfigMap）；
+#   5. 建立超過同一個 STALE_THRESHOLD_SECONDS（48h）；
+#   6. kube-root-ca.crt 這種控制平面自建的另外硬擋。
+# 六條全中才刪，任何一條不確定就留著——失敗方向刻意偏向「少刪」，下一輪再收。
+#
+# 範圍刻意只收 ConfigMap 不收 Secret：實際發生的洩漏全是 ConfigMap，而給 reaper
+# 一支 secrets delete 權限的爆炸半徑大得多，不划算。
+#
+# 同一輪把餵 JSON 進 jq 的 `echo "$X"` 全改成 `printf '%s' "$X"`。這顆 image 的
+# /bin/sh 是 busybox，實測（同一組 digest 起一顆 pod 對照）它的 echo 不展開 \n，
+# 所以既有寫法在這裡是好的、沒有壞掉；但同一段在 macOS 的 /bin/sh（bash 3.2
+# xpg_echo）下會把 JSON 字串裡的 \n 展成真換行，jq 立刻吐 "control characters
+# must be escaped"，而 set -e 讓整個迴圈提前中止（90 個 Job 只處理到 33 個）。
+# 也就是說正確性完全押在 base image 的 echo 語意上，換 image 就靜默改變行為。
+# printf '%s' 在哪個 shell 都一樣，把這個相依性拿掉。
+#
+# 2026-09-23：第三層縫隙——「沒有 owner 但卡在 active」的手動 Job 完全逃過上面那條。
+# 原本 `.status.active != 0` 就無條件 skip，理由是「還在跑的不要動」；但手動 Job 沒有
+# owner，也就沒有任何 activeDeadlineSeconds 之類的生命週期上限，pod 一旦卡在 Init／
+# ImagePullBackOff／Pending，Job 就永遠停在 active: 1，這條 skip 等於永久豁免，跟
+# 2026-08-28 要堵的「建完就無限期存在」是同一個缺口、只是換了一種狀態。
+#
+# chepb-staging 的 ofx-e2e-a3／ofx-e2e-b3（2026-09-15 建立，pod 卡在 Init:1/2 的
+# wait-for-golden-set）就這樣活了 8 天：Loki 查得到 reaper 每小時逐字印一次
+# "still active, skip"。兩支合計佔住 chepb-staging-quota 的 0.2 CPU／1.0Gi；而且因為
+# Job 還「活著」，第二段也把它們的 ofx-e2e-*-overlay ConfigMap 判成「還被 live
+# workload 引用」而一併保住——一條 skip 同時擋死兩段回收。
+#
+# 補的判準刻意比「已結束超過 48h」那條更嚴，維持既有「偏向少刪」的失敗方向，同時
+# 中兩條才刪：
+#   1. active 已超過 STUCK_ACTIVE_THRESHOLD_SECONDS（72h，刻意比 48h 再寬，留給
+#      合法長跑的手動 backfill）；
+#   2. 且該 Job 這一刻 `.status.ready` 為 0——沒有任何 pod 處於 Ready。真正在做事的
+#      batch pod 多半沒有 readinessProbe，容器一 running 就是 Ready，ready>=1 永遠
+#      不會被這條碰到；卡在 Init／拉不到 image／排不進節點的才會是 0。也就是說這裡
+#      分辨的是「卡住」，不是「跑很久」。
+# 只中一條就留著等下一輪。反過來說，pod 明明在跑、只是邏輯上 hang 住的 Job 這裡刻意
+# 不收——那跟「還在做事」從外部分不出來，寧可漏掉。
+#
+# 不走「patch 一個 activeDeadlineSeconds 上去讓它自己 Failed、下一輪再由第一段收掉」
+# 那條路：手動一次性 Job 在本專案的慣例是不掛 activeDeadlineSeconds（例行排程用的硬殺
+# 上限被複製到一次性重抽任務上，已經害過一次），而且那會讓同一件事分成兩套生命週期
+# 機制、實際回收再延後 48h。直接刪與第一段行為一致。
+#
+# 範圍仍然只收 Job，不收無 owner 的裸 Pod（例如同一個 namespace 裡 ImagePullBackOff
+# 卡了 12 天的 kg-img-probe）：那要多給 reaper 一支 pods delete 權限，爆炸半徑跟
+# 「誤刪還在跑的 workload pod」的風險都遠大於這裡要省的資源，維持 Role 只讀 pods。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: stale-job-reaper
+  annotations:
+    ignore-check.kube-linter.io/run-as-non-root: "沿用 containerd-image-prune 同款需求：alpine/k8s 沒內建 jq，需 runtime apk add 安裝，non-root 無寫入 /etc/apk 權限"
+    ignore-check.kube-linter.io/no-read-only-root-fs: "同上，apk add 需要可寫的 root fs"
+spec:
+  schedule: "0 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 1800
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      # 180s（原 120s）：第二段多出一次跨 6 種資源的 list 與逐個候選 ConfigMap 的
+      # get，仍遠低於這個上限，留餘裕給 apk add 與 API server 偶發慢回應。
+      activeDeadlineSeconds: 180
+      podFailurePolicy:
+        rules:
+        # 被搶佔／節點壓力驅逐不算這支 Job 失敗：批次 class 是節點上最低的（見
+        # base/priorityclasses），被搶佔的機率本來就高，不能讓它吃掉 backoffLimit。
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+      template:
+        metadata:
+          labels:
+            app: stale-job-reaper
+        spec:
+          serviceAccountName: stale-job-reaper
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: reaper
+              # 沿用 argocd-sync-watchdog 同一顆 image／同款 runtime apk add jq 方式
+              # （見該檔案），維持一致，不另外評估新的 securityContext 限制組合。
+              image: alpine/k8s:1.36.2@sha256:44ef4942e171939b9c665a4a84beb80e2dcdb9a24330d4651cfdfd2e9deecc47
+              env:
+                - name: STALE_THRESHOLD_SECONDS
+                  value: "172800"
+                # 72h：卡住的 active Job 才適用（見檔頭 2026-09-23 段落）。刻意比
+                # STALE_THRESHOLD_SECONDS 更寬——那條量的是「結束多久了」，這條量的是
+                # 「已經佔著資源多久」，誤判成本高得多。
+                - name: STUCK_ACTIVE_THRESHOLD_SECONDS
+                  value: "259200"
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  command -v jq >/dev/null 2>&1 || apk add --no-cache jq
+                  NOW=$(date -u +%s)
+
+                  # 從任意 K8s 物件遞迴挖出它引用到的 ConfigMap 名稱。用 `..` 而不是
+                  # 逐條列 volumes/envFrom/env.valueFrom 的路徑，是為了連 projected
+                  # volume、initContainers、ephemeralContainers 以及日後新增的引用
+                  # 形式都自動吃到——這裡漏一種引用形式就等於誤刪還在用的 ConfigMap。
+                  CM_REFS='[.. | objects
+                    | (select(has("configMap")).configMap.name?),
+                      (select(has("configMapRef")).configMapRef.name?),
+                      (select(has("configMapKeyRef")).configMapKeyRef.name?)]
+                    | map(select(. != null)) | unique | .[]'
+
+                  : > /tmp/reaped-jobs
+
+                  kubectl get jobs -o json | jq -c '.items[]' | while read -r JOB; do
+                    NAME=$(printf '%s' "$JOB" | jq -r '.metadata.name')
+                    OWNED_BY_CRONJOB=$(printf '%s' "$JOB" | jq -r '[.metadata.ownerReferences[]? | select(.kind=="CronJob")] | length > 0')
+                    if [ "$OWNED_BY_CRONJOB" = "true" ]; then
+                      echo "$NAME: owned by a CronJob, governed by successfulJobsHistoryLimit — skip (see check-cronjob-lifecycle-safety.py)"
+                      continue
+                    fi
+                    ACTIVE=$(printf '%s' "$JOB" | jq -r '.status.active // 0')
+                    if [ "$ACTIVE" != "0" ]; then
+                      # 判準見檔頭 2026-09-23 段落：ready 有值就是還在做事，一律不碰；
+                      # ready 為 0 且 active 已超過門檻才算「卡住」。
+                      READY=$(printf '%s' "$JOB" | jq -r '.status.ready // 0')
+                      STARTED=$(printf '%s' "$JOB" | jq -r '.status.startTime // .metadata.creationTimestamp')
+                      STARTED_EPOCH=$(printf '%s' "$STARTED" | jq -Rr 'fromdateiso8601')
+                      ACTIVE_FOR=$((NOW - STARTED_EPOCH))
+                      if [ "$READY" != "0" ]; then
+                        echo "$NAME: active ${ACTIVE_FOR}s with ${READY} ready pod(s) — still doing work, skip"
+                      elif [ "$ACTIVE_FOR" -gt "$STUCK_ACTIVE_THRESHOLD_SECONDS" ]; then
+                        echo "$NAME: manually-created, active ${ACTIVE_FOR}s (> ${STUCK_ACTIVE_THRESHOLD_SECONDS}s) with no ready pod — deleting stuck Job (releases quota + pinned image ref)"
+                        echo "$NAME" >> /tmp/reaped-jobs
+                        kubectl delete job "$NAME" --ignore-not-found
+                      else
+                        echo "$NAME: manually-created, active ${ACTIVE_FOR}s with no ready pod, within threshold, leaving alone"
+                      fi
+                      continue
+                    fi
+                    COMPLETION=$(printf '%s' "$JOB" | jq -r '.status.completionTime // empty')
+                    FAILED_AT=$(printf '%s' "$JOB" | jq -r '[.status.conditions[]? | select(.type=="Failed" and .status=="True")][0].lastTransitionTime // empty')
+                    FINISHED="${COMPLETION:-$FAILED_AT}"
+                    if [ -z "$FINISHED" ]; then
+                      echo "$NAME: not yet finished (or unknown state), skip"
+                      continue
+                    fi
+                    FINISHED_EPOCH=$(printf '%s' "$FINISHED" | jq -Rr 'fromdateiso8601')
+                    AGE=$((NOW - FINISHED_EPOCH))
+                    if [ "$AGE" -gt "$STALE_THRESHOLD_SECONDS" ]; then
+                      echo "$NAME: manually-created, finished ${AGE}s ago (> ${STALE_THRESHOLD_SECONDS}s) — deleting stale Job (releases pinned image ref)"
+                      echo "$NAME" >> /tmp/reaped-jobs
+                      kubectl delete job "$NAME" --ignore-not-found
+                    else
+                      echo "$NAME: manually-created, finished ${AGE}s ago, within threshold, leaving alone"
+                    fi
+                  done
+
+                  # ---- 第二段：回收手工殘留的孤兒 ConfigMap ----
+                  # 判準見檔頭 2026-09-08 段落。刻意不依賴第一段刪過什麼，因為實際
+                  # 情況常常是 Job 早就被人自己刪掉、只剩 ConfigMap。
+                  #
+                  # 先算候選再算保留集合，順序不能反過來：候選那次 list 只讀
+                  # ConfigMap（小），保留集合那次要跨 6 種資源（大，見下方 resources
+                  # 的量測註解）。絕大多數輪次候選是空的，這樣就直接結束，不必付那
+                  # 個成本。
+                  kubectl get configmaps -o json \
+                    | jq -r --argjson now "$NOW" --argjson maxage "$STALE_THRESHOLD_SECONDS" '
+                        .items[]
+                        | select((.metadata.ownerReferences // []) | length == 0)
+                        | select((((.metadata.annotations["argocd.argoproj.io/tracking-id"]
+                                    // .metadata.labels["app.kubernetes.io/instance"]) // "") == ""))
+                        | select((.metadata.labels["app.kubernetes.io/managed-by"] // "") == "")
+                        | select(.metadata.name != "kube-root-ca.crt")
+                        | select(($now - (.metadata.creationTimestamp | fromdateiso8601)) > $maxage)
+                        | .metadata.name' \
+                    | sort -u > /tmp/candidate-cms
+
+                  if [ ! -s /tmp/candidate-cms ]; then
+                    echo "no orphaned ConfigMap candidates this run"
+                    exit 0
+                  fi
+
+                  # 還活著的東西引用到哪些 ConfigMap：剛回收掉的那批整串排除，否則
+                  # 附屬 ConfigMap 會被自己那條將死的血緣保住（Pod 是背景 cascade
+                  # 回收、這一輪可能還列得到；Job 物件即使 delete 已回傳，也不值得賭
+                  # list 的可見性時序）。用名字直接排掉，判準就與刪除時序無關。
+                  kubectl get pods,jobs,cronjobs,deployments,statefulsets,daemonsets -o json \
+                    | jq --rawfile reaped /tmp/reaped-jobs '
+                        ($reaped | split("\n") | map(select(. != ""))) as $gone
+                        | .items
+                        | map(select(
+                            ((.kind == "Job") and (.metadata.name as $n | $gone | index($n))) | not
+                          ))
+                        | map(select([.metadata.ownerReferences[]? | select(.name as $n | $gone | index($n))] | length == 0))
+                      ' > /tmp/live.json
+                  jq -r "$CM_REFS" /tmp/live.json | sort -u > /tmp/live-cms
+
+                  while read -r CM; do
+                    [ -n "$CM" ] || continue
+                    if grep -qxF "$CM" /tmp/live-cms; then
+                      echo "$CM: unmanaged but still referenced by a live workload — keep"
+                      continue
+                    fi
+                    echo "$CM: unmanaged, unreferenced, older than ${STALE_THRESHOLD_SECONDS}s — deleting (clears Argo CD orphaned-resource warning)"
+                    kubectl delete configmap "$CM" --ignore-not-found
+                  done < /tmp/candidate-cms
+              # 2026-09-08：原本 limits 64Mi，第二段上線後第一次實跑就 OOMKilled
+              # （exit 137）。在叢集裡量過峰值（cgroup v2 memory.peak，chepb-staging
+              # 實際資料）：整段跑完 71 MiB，其中光是那次
+              # `kubectl get pods,jobs,cronjobs,deployments,statefulsets,daemonsets
+              # -o json` 就 66 MiB——payload 本身只有 3.4 MB，成本全在 kubectl 自己
+              # 把 list 解成 Go 物件。實測把 JSON 先投影掉 status（3.4 MB → 0.9 MB）
+              # 再餵 jq，峰值一個位元組都沒降，所以不做那層瘦身，純粹把上限拉到
+              # 涵蓋真實峰值並留成長空間。requests 一併從 32Mi 拉到 96Mi，讓排程看到
+              # 的數字貼近實際用量，不是每小時偷用節點餘裕。
+              resources:
+                requests:
+                  cpu: "10m"
+                  memory: "96Mi"
+                limits:
+                  memory: "192Mi"

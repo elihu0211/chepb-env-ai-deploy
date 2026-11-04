@@ -1,0 +1,77 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chepb-force-sync-moj-laws
+  # namespace 由呼叫方 kubectl -n <ns> 指定（見 run-force-sync-moj.sh）
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: chepb-sync-moj-laws        # Alloy 收 log 需要 app label
+        embedding-access: "true"
+        postgres-access: "true"
+        litellm-access: "true"
+        internet-egress: "true"
+    spec:
+      serviceAccountName: chepb-backend
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      imagePullSecrets:
+      - name: chepb-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: sync-moj-laws
+        image: BACKEND_IMAGE_PLACEHOLDER
+        imagePullPolicy: IfNotPresent
+        command:
+        - /bin/sh
+        - -c
+        - python -m chepb.cli.sync_moj_laws --force && python -m chepb.cli.sync_moenv_rules
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: DB_SECRET_PLACEHOLDER
+              key: uri
+        - name: TZ
+          value: Asia/Taipei
+        - name: ENVIRONMENT
+          value: production
+        - name: JSON_LOGS
+          value: 'true'
+        envFrom:
+        - configMapRef:
+            name: chepb-llm-config
+        - secretRef:
+            name: chepb-app-secret
+        - secretRef:
+            name: litellm-api-key-secret
+            optional: true
+        - secretRef:
+            name: chepb-infra-secret
+            optional: true
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "512Mi"
+          limits:
+            memory: "1Gi"
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 200Mi

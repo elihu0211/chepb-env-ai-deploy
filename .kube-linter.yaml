@@ -1,0 +1,10 @@
+# CI `kube-linter` job 的設定（blocking：allow_failure: false）。
+# 沿用預設檢查集，只排除對本 repo rendered manifests 結構性誤報的檢查；
+# 新的誤報加在 exclude，不要把 job 改成 allow_failure。
+# 鍵名文件：https://github.com/stackrox/kube-linter/blob/main/docs/configuring-kubelinter.md
+checks:
+  exclude:
+    # CNPG pooler 的 Service selector 指向 operator 於執行期建立的 Pod，靜態分析看不到，一律判為 dangling。
+    - "dangling-service"
+    # 此檢查要求 CronJob 的 jobTemplate 不設 ttlSecondsAfterFinished，但那是 CronJob 建立的 Job 唯一能設 TTL 的位置。
+    - "job-ttl-seconds-after-finished"

@@ -1,0 +1,127 @@
+# 2026-07-21：cluster.yaml 曾是 base/datastores/cluster-postgres.yaml 的獨立全量副本，
+# 兩邊需手動同步數值（idle_in_transaction_session_timeout 這類根治型設定曾因此差點只改
+# 到一邊）。改為直接引用 base 資源 + 這份 strategic-merge patch，只列出 staging 真正需要
+# 不同的欄位；其餘（含未來新增的 postgresql.parameters）自動繼承 base，不會再漂移。
+#
+# checkpoint_completion_target / effective_io_concurrency / random_page_cost 這三個
+# base 有設但這裡沒列的 SSD 調校參數，是刻意讓 staging 也一併繼承（staging 同樣用
+# storageClass: chepb-ssd，這些值對較小的 staging DB 一樣安全且有益，不需要为了保留
+# 「staging 原本沒設」這個歷史巧合而特地用 null 蓋掉）。
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: chepb-postgres
+spec:
+  priorityClassName: chepb-staging
+  # imageName 不在此覆寫，繼承 base（PostGIS 映像，理由與 digest 見
+  # base/cnpg-core/cluster-postgres.yaml 的註解）：staging 與 prod 是同一顆映像，
+  # 「staging 先驗證」驗到的就是 prod 會跑的那個 digest。PG 18.6 換映像的舊註解
+  # （舊式 tag 停產、system 變體與 barman 的選擇）已隨 prod 同步，只留在 base。
+  # 這裡原本的 `postgresql.extensions: null` 也一併移除：base 已沒有
+  # postgresql.extensions（pgvector 由映像內建），沒有東西需要用 null 蓋掉。
+  postgresql:
+    parameters:
+      # Guaranteed 2Gi（見下方 resources）：shared_buffers 取 25%、effective_cache_size
+      # 取 75%（CNPG resource management 與 PG runtime-config-resource／-query 建議）。
+      # 原 effective_cache_size 1GB／shared_buffers 256MB 是對應舊的 512Mi request 設的。
+      effective_cache_size: 1536MB
+      shared_buffers: 512MB
+      # 與記憶體上限同比例（1/8）放大。pgvector 建議圖放得進 maintenance_work_mem 建索引最快；目前唯一的
+      # 向量索引是 reg.penalty_case_embeddings 各縣市分區的 halfvec HNSW（全部合計約 390 MB，最大一顆建立約 9 秒），
+      # 逐顆建立，遠小於這個值。舊的 reg.penalty_cases_embedding_hnsw（約 1.1–1.4 GB）已隨 d7a2e5c9b140 刪除。
+      # https://github.com/pgvector/pgvector#index-build-time
+      maintenance_work_mem: 256MB
+      work_mem: 8MB
+      # ── 可觀測性（原本全關：看不到是哪條查詢在吃 temp／做全表掃描）──
+      # 設任一 pg_stat_statements.* 參數，CNPG 就自動加進 shared_preload_libraries 並在
+      # 所有可連線資料庫 CREATE EXTENSION（base 的 shared_preload_libraries: "" 屬
+      # operator 固定參數，使用者值被忽略，不會蓋掉這個自動加入）。
+      # https://cloudnative-pg.io/docs/devel/postgresql_conf
+      # max 10000：同一 instance 有 app／keycloak／litellm 三個應用的語句；
+      # track top：只記 client 送進來的頂層語句，正好對應「哪個呼叫方」。
+      pg_stat_statements.max: "10000"
+      pg_stat_statements.track: top
+      # pg_test_timing 實測 12ns／loop（tsc），遠低於官方 100ns 門檻，計時開銷可忽略。
+      # https://www.postgresql.org/docs/18/pgtesttiming.html
+      track_io_timing: "on"
+      # 10MB 以上的暫存檔才記，只留下異常大的暫存檔，不會洗版。
+      log_temp_files: 10MB
+      # 1s：backend app 角色 statement_timeout 15s，1s 以上已屬異常慢；目前 PG 日誌
+      # 每天僅約 2–3MB，不會洗版。
+      log_min_duration_statement: 1s
+  superuserSecret:
+    name: cnpg-staging-superuser-secret
+  # managed.roles 是 list，strategic-merge 對沒有註冊 schema 的 CRD 是整條替換而非
+  # per-item 合併，所以這裡必須列出 staging 完整的三個角色（connectionLimit 與 base
+  # 一致——litellm 的 25 暫時領先 base，見該角色註解——只有 keycloak／litellm
+  # 的 passwordSecret.name 因為 staging 有自己獨立的 sealed secret 而不同；app 角色
+  # 的 secret 名稱兩邊本來就相同）。
+  managed:
+    roles:
+      - name: app
+        ensure: present
+        login: true
+        inherit: true
+        connectionLimit: 60
+        passwordSecret:
+          name: chepb-postgres-app
+      - name: keycloak
+        ensure: present
+        login: true
+        inherit: true
+        connectionLimit: 10
+        passwordSecret:
+          name: cnpg-staging-keycloak-secret
+      # 20→25（staging 先行，下一支 MR 同步 base）：litellm 經 chepb-postgres Service
+      # 走 PgBouncer（transaction pooling），同一 (db, user) 的伺服器端連線最多可開到
+      # default_pool_size(20)＋reserve_pool_size(5)=25，角色上限 20 會讓第 21 條被
+      # Postgres 以 too many connections for role 拒絕。Pooler CRD 沒有 per-database
+      # pool_size，max_user_connections 又是全域值（會連 app 一起壓到 20），所以對齊點
+      # 放在角色上限。keycloak 直連 -rw，不受 pooler 上限影響。
+      - name: litellm
+        ensure: present
+        login: true
+        inherit: true
+        connectionLimit: 25
+        passwordSecret:
+          name: cnpg-staging-litellm-secret
+  storage:
+    # 15Gi：與叢集現值一致，不能改小。!4302 讓 Cluster 記下 15Gi；CNPG admission webhook 拒絕縮小
+    # （"can't shrink existing storage"），改回 10Gi 會讓 Argo sync 失敗並卡住同一個 Cluster 的其他變更
+    # （含 3Gi 記憶體）。staging 的 chepb-ssd 是 rancher.io/local-path（allowVolumeExpansion=false），PVC 實際仍是
+    # 10Gi、無法擴，但 local-path 不強制容量，名義值無影響；實際上限是節點磁碟。
+    # 這個值**不要再動**，升降都不行：降會被 webhook 拒絕；升則 CNPG 對 PVC 發擴容請求、被 apiserver 以
+    # 「storageclass must support resize」拒絕，operator reconcile 一路報錯。2026-10-29 這就是 Postgres 停機約
+    # 14 分鐘的原因——單實例 pod 因 3Gi 記憶體變更被重建，新 pod 要等 reconcile 放行才建得出來
+    # （13:40～13:55Z），LiteLLM 閘道與 run-migrations 跟著告警。資源變更重啟單實例本身是計畫內的短暫停機；
+    # 拖長到十幾分鐘的是這個卡死。ci/scripts/check-cnpg-storage-never-shrinks.py 兩個方向都擋，
+    # 直到 StorageClass 在基準樹與目前樹都宣告 allowVolumeExpansion: true。
+    size: 15Gi
+  # Guaranteed QoS（requests＝limits）：CNPG 官方建議 PostgreSQL 一律 Guaranteed，
+  # postmaster OOM score 才會壓到 -997、OOM 時先殺子行程而非整個 instance。
+  # https://cloudnative-pg.io/docs/devel/resource_management
+  # 上限維持原本的 2CPU／2Gi（不縮 DB 可用的記憶體與 CPU），只把 request 拉到同值：
+  # 14 天實測 working set 最高 2037Mi（頁快取把上限吃滿）、CPU 5 分鐘平均最高 0.54 核。
+  # 資源帳：chepb-staging RQ 實用 31.5Gi→33Gi／40Gi、節點 requests 73%→約 76%；
+  # ⚠ check-staging-quota-headroom.py 只加總 Deployment／StatefulSet，看不到 CNPG
+  # Cluster／Pooler 的 pod：把本 pod（2Gi）與 pooler 算進去，HPA 全開時的真實 steady
+  # 約 36Gi，離 hard 40Gi 剩約 4Gi 而非門禁印的 6Gi。RQ hard 不動，節點帳本不受影響。
+  # 2026-10-29：2Gi→3Gi（仍 Guaranteed）。7 天 working set 峰值 2002Mi 已頂到 2Gi，`kb` schema 加入後熱資料
+  # （HNSW 約 260MiB＋sparse 精確掃描讀的資料列）再多約 0.8GiB；RQ hard 同步 +1Gi（resourcequota.yaml），
+  # 不吃掉既有 rollout surge 的餘裕。量測同上 §3.3–3.4。
+  resources:
+    requests:
+      cpu: "2"
+      memory: 3Gi
+    limits:
+      cpu: "2"
+      memory: 3Gi
+  backup:
+    barmanObjectStore:
+      destinationPath: s3://chepb-staging-pg-backups/
+      endpointURL: http://staging-seaweedfs.chepb-staging.svc.cluster.local:8333
+      s3Credentials:
+        accessKeyId:
+          name: cnpg-staging-s3-secret
+        secretAccessKey:
+          name: cnpg-staging-s3-secret

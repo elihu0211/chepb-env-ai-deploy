@@ -2,7 +2,7 @@
 
 CI runner 主機層的持久服務設定：與 GitLab Runner、Docker 同一層級，**不是** CI pipeline 的一部分，不會被任何 `.gitlab-ci.yml` job 執行。檔案在主機上手動套用（初始化新主機或重建時），納入版控是為了可重現、可 review。
 
-[← infra](../../README.md)
+[← chepb-deploy](../../README.md)
 
 GitLab Runner 的 `config.toml` 牽涉密鑰，不在此管理；此處只收與本專案建置流程直接相關、可安全公開的部分。
 

@@ -2,7 +2,7 @@
 
 k3s 節點**主機層**設定：手動在節點上套用的一次性設定，納入版控是為了可重現、可 review。**不屬 GitOps 範圍**——Argo CD 只管叢集內的 API 物件，這一層在 API server 之下。新增節點時須各套用一次，不會隨叢集自動散佈。
 
-[← infra](../../README.md)
+[← chepb-deploy](../../README.md)
 
 | 檔案 | 內容 | 套用後是否重啟 k3s |
 |------|------|--------------------|
@@ -70,7 +70,7 @@ k3s 預設把 `pinned_images.sandbox` 寫成**簡名** `rancher/mirrored-pause:3
 既有映像的標籤只有在 CRI 再次參照它時才會依設定補上，所以 `apply` 重啟後會 `crictl pull` 一次——這是 CRI 原生的路徑，標籤補得上就同時證明名稱比對已經對得上。
 
 ```bash
-scp infra/hosts/k8s-node/apply-sandbox-pin.sh <account>@<host>:/tmp/
+scp hosts/k8s-node/apply-sandbox-pin.sh <account>@<host>:/tmp/
 sudo bash /tmp/apply-sandbox-pin.sh preflight   # 唯讀
 sudo bash /tmp/apply-sandbox-pin.sh apply       # 備份 → 追加一行 → 重啟 → pull → 驗收
 sudo bash /tmp/apply-sandbox-pin.sh verify      # 唯讀
@@ -103,7 +103,7 @@ kubelet 調校（資源保留、驅逐門檻、image GC）以 k3s 官方的 kube
 
 ```bash
 # 將整個目錄送上節點
-scp -r infra/hosts/k8s-node <account>@<host>:/tmp/k8s-node
+scp -r hosts/k8s-node <account>@<host>:/tmp/k8s-node
 
 # 在節點上執行；<節點> 為 kubelet/ 下的子目錄名
 sudo bash /tmp/k8s-node/apply-kubelet-config.sh <節點> preflight   # 唯讀
@@ -155,7 +155,7 @@ sudo bash /tmp/k8s-node/apply-kubelet-config.sh <節點> rollback [時間戳]   
 - 結果在 `journalctl -u chepb-grow-fs.service`；`chepb-grow-fs --check` 唯讀列出每個檔案系統的裝置／檔案系統大小。
 
 ```bash
-scp -r infra/hosts/k8s-node <account>@<host>:/tmp/k8s-node
+scp -r hosts/k8s-node <account>@<host>:/tmp/k8s-node
 sudo bash /tmp/k8s-node/apply-data-disk-grow.sh preflight   # 唯讀
 sudo bash /tmp/k8s-node/apply-data-disk-grow.sh apply       # 放檔 → 啟用 timer → 立即跑一次
 sudo bash /tmp/k8s-node/apply-data-disk-grow.sh verify      # 唯讀

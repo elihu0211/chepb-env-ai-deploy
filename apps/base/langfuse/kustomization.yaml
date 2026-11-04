@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Langfuse 的 infra prereqs 中兩區共用的部分（Helm chart 本體由各站的 Application 帶入）。
+# namespace、SealedSecret、對外路由、保留期設定與 Job、SeaweedFS egress、priorityClass
+# 都是環境差異，放在 apps/overlays/<env>/langfuse/。
+# 命名空間寫死 `langfuse`；prod overlay 以 patch 換成 `langfuse-prod`。
+resources:
+  - resourcequota.yaml
+  - networkpolicy.yaml
+  - cnpg-cluster.yaml
+  - cronjob-clickhouse-optimize-ttl.yaml

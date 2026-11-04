@@ -1,0 +1,109 @@
+# CI for chepb-deploy：驗證清單，不套用——套用是 Argo CD 的事。
+#
+# job 跑在 thuaisse-lab 的 group runner（windows-docker-thin），不計入 GitLab.com 的 CI/CD 分鐘數。
+# 映像以 digest 釘選；localhost:5002 是 runner 主機上的 ghcr.io pull-through mirror，
+# Docker Hub 來源由 daemon 的 registry-mirrors 轉址。
+workflow:
+  # 只在 MR 與 main 跑：沒開 MR 的分支不留 branch pipeline，否則先 push 再開 MR 同一 SHA 會跑兩條。
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+  auto_cancel:
+    on_new_commit: interruptible
+
+default:
+  tags: [windows-docker-thin]
+  interruptible: true
+  # 只重試 runner 的暫時性失敗；驗證失敗重跑結果相同，不重試。
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - api_failure
+      - scheduler_failure
+      - unknown_failure
+      - data_integrity_failure
+      - runner_interrupted
+      - runner_external_dependency_failure
+      - stuck_pending_with_matching_runners
+      - stuck_pending_no_matching_runners
+      - no_updates_running
+      - no_updates_canceling
+
+stages:
+  - validate
+  - lint
+
+variables:
+  # check-np-transition-safety／check-cnpg-storage-never-shrinks 要在淺 clone 裡找到 MR 的基準 commit。
+  GIT_DEPTH: "20"
+  IMG_ALPINE_K8S: "alpine/k8s:1.36.2@sha256:44ef4942e171939b9c665a4a84beb80e2dcdb9a24330d4651cfdfd2e9deecc47"
+  IMG_KUBECONFORM: "localhost:5002/yannh/kubeconform:v0.8.0-alpine@sha256:6b90a5f23d846140ce0194fe050b1995e546eba938f3a6bf10c039dd5e24588f"
+  # promtool 版本必須跟叢集實際跑的 Prometheus 一致（`kubectl get prometheus -o jsonpath={.spec.version}`），
+  # 不追最新：新版接受的 PromQL 語法舊版 server 不一定認，閘門綠了叢集仍會載入失敗。
+  IMG_PROMTOOL: "prom/prometheus:v3.3.1@sha256:e2b8aa62b64855956e3ec1e18b4f9387fb6203174a4471936f4662f437f04405"
+  IMG_KUBE_LINTER: "stackrox/kube-linter:v0.8.3-alpine@sha256:b8311611c27032d4922bc67719225e373e4a0ab0c767bbdcf5f20a9306b1a3bb"
+
+# 建置每個 build root、跑部署門禁，並把渲染結果與 PrometheusRule 抽出的規則檔交給 lint 階段。
+# 下游 job 以 needs: 指名它，不要改名。
+validate:
+  stage: validate
+  timeout: 10m
+  needs: []
+  image: $IMG_ALPINE_K8S
+  variables:
+    RENDER_OUT: "$CI_PROJECT_DIR/rendered"
+  script:
+    - timeout 90s bash ci/scripts/validate-kustomize.sh
+    - bash ci/scripts/run-deploy-gates.sh
+    # promtool-rules 的 prom/prometheus 映像沒有 python，抽取在這裡做。不放進 rendered/：
+    # kubeconform／kube-linter 會把整個 rendered/ 當 k8s manifest 掃。
+    - python3 ci/scripts/extract-prometheus-rules.py "$CI_PROJECT_DIR/prometheus-rules"
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - rendered/
+      - prometheus-rules/
+
+kubeconform:
+  stage: lint
+  timeout: 8m
+  needs: [{ job: validate, artifacts: true }]
+  image:
+    name: $IMG_KUBECONFORM
+    entrypoint: [""]
+  variables:
+    KC_CACHE: "$CI_PROJECT_DIR/.kc-schema-cache"
+  cache:
+    key: "kubeconform-schemas-k8s-1.34.0"
+    paths:
+      - .kc-schema-cache/
+  script:
+    - timeout 4m sh ci/scripts/run-kubeconform.sh rendered/
+
+kube-linter:
+  stage: lint
+  timeout: 5m
+  needs: [{ job: validate, artifacts: true }]
+  image:
+    name: $IMG_KUBE_LINTER
+    entrypoint: [""]
+  script:
+    - |
+      KL="$(command -v kube-linter || true)"
+      [ -z "$KL" ] && for c in /kube-linter /usr/local/bin/kube-linter /usr/bin/kube-linter /bin/kube-linter; do [ -x "$c" ] && KL="$c" && break; done
+      [ -z "$KL" ] && { echo "ERROR: kube-linter binary not found in image"; exit 1; }
+      timeout 90s "$KL" lint --config .kube-linter.yaml rendered/
+
+# 每一份 PrometheusRule 都要過 `promtool check rules`（壞掉的 expr 會讓 operator 整份規則載入失敗、
+# 告警靜默消失；kubeconform 只驗 CR 形狀），tests/prometheus-rules/*.test.yaml 再跑 `promtool test rules`。
+promtool-rules:
+  stage: lint
+  timeout: 5m
+  needs: [{ job: validate, artifacts: true }]
+  image:
+    name: $IMG_PROMTOOL
+    entrypoint: [""]
+  script:
+    # busybox sh，沒有 bash——run.sh 刻意寫成 POSIX sh。
+    - timeout 2m sh tests/prometheus-rules/run.sh --prebuilt "$CI_PROJECT_DIR/prometheus-rules"

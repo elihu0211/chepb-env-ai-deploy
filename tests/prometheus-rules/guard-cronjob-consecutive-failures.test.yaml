@@ -1,0 +1,77 @@
+# GuardCronJobConsecutiveFailures（chepb-alerts.yaml）的單元測試：距上次成功超過 3 個排程週期
+# （下限 30 分鐘）才亮；單次失敗自癒、suspend、上一輪仍在跑、範圍外 CronJob 都不報。
+# 執行：uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh（CI：promtool-rules job）
+rule_files:
+  - chepb-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # */10：上次排程 t=0，下次 t=600 → 週期 600s，門檻 max(1800,1800)=1800s
+      # 最後成功停在 t=0；之後一直沒成功（連續失敗）
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-offpeak-burst-controller"}'
+        values: '1x120'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-offpeak-burst-controller"}'
+        values: '0x120'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-offpeak-burst-controller"}'
+        values: '600x120'
+      # 單次失敗自癒：最後成功時間每分鐘跟著時間走
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-housekeeping-frequent"}'
+        values: '1+60x120'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-housekeeping-frequent"}'
+        values: '0x120'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-housekeeping-frequent"}'
+        values: '600x120'
+      # suspend
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="stale-job-reaper"}'
+        values: '1x120'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="stale-job-reaper"}'
+        values: '0x120'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="stale-job-reaper"}'
+        values: '600x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb",cronjob="stale-job-reaper"}'
+        values: '1x120'
+      # 上一輪仍在跑（data-init 首次載入）
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb-staging",cronjob="staging-data-init"}'
+        values: '1x120'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb-staging",cronjob="staging-data-init"}'
+        values: '0x120'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb-staging",cronjob="staging-data-init"}'
+        values: '600x120'
+      - series: 'kube_cronjob_status_active{namespace="chepb-staging",cronjob="staging-data-init"}'
+        values: '1x120'
+      # 每小時：週期 3600 → 門檻 3 小時；本測試只跑 2 小時，不該亮
+      - series: 'kube_cronjob_status_last_successful_time{namespace="nginx-gateway",cronjob="ngf-dataplane-cert-reload"}'
+        values: '1x120'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="nginx-gateway",cronjob="ngf-dataplane-cert-reload"}'
+        values: '0x120'
+      - series: 'kube_cronjob_next_schedule_time{namespace="nginx-gateway",cronjob="ngf-dataplane-cert-reload"}'
+        values: '3600x120'
+      # 範圍外的 CronJob
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-daily"}'
+        values: '1x120'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-daily"}'
+        values: '0x120'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-daily"}'
+        values: '600x120'
+    alert_rule_test:
+      # 20 分鐘：僅約兩輪沒成功，未達門檻
+      - eval_time: 20m
+        alertname: GuardCronJobConsecutiveFailures
+        exp_alerts: []
+      # 40 分鐘：超過 30 分鐘，但 for 5m 尚未滿（pending）
+      - eval_time: 34m
+        alertname: GuardCronJobConsecutiveFailures
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: GuardCronJobConsecutiveFailures
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: chepb
+              cronjob: chepb-offpeak-burst-controller
+            exp_annotations:
+              summary: "守門 CronJob chepb-offpeak-burst-controller 連續約三輪沒有成功（chepb）"
+              description: "chepb/chepb-offpeak-burst-controller 距上次成功執行已 44m 59s，超過三個排程週期（最低 30 分鐘）。單次失敗下一輪會自癒， 連續失敗代表守門功能停擺。查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）； 確定不需要時暫停該 CronJob（suspend），暫停的不會告警。"

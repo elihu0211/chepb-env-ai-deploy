@@ -1,0 +1,45 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Prod NetworkPolicy overlay — default-deny-all + explicit whitelist.
+# All pod selectors use chepb-* app labels (prod naming convention).
+resources:
+  - default-deny-all.yaml
+  - allow-dns.yaml
+  - allow-gateway-ingress.yaml
+  - allow-backend-ingress.yaml
+  - allow-backend-egress.yaml
+  - allow-stale-job-reaper-apiserver-cilium.yaml
+  - allow-offpeak-burst-apiserver-cilium.yaml
+  - allow-litellm-egress.yaml
+  - allow-llm-upstream-probe-egress.yaml
+  - allow-litellm-ingress.yaml
+  - allow-keycloak-ingress.yaml
+  - allow-keycloak-egress.yaml
+  - allow-keycloak-config-cli-egress.yaml
+  - allow-postgres-ingress.yaml
+  - allow-postgres-pooler-ingress.yaml
+  - allow-cnpg-egress.yaml
+  - allow-cnpg-apiserver-cilium.yaml
+  - allow-embedding-access-egress.yaml
+  - allow-valkey-access-egress.yaml
+  - allow-valkey-cache-ingress.yaml
+  - allow-valkey-cache-access-egress.yaml
+  - allow-postgres-access-egress.yaml
+  - allow-seaweedfs-access-egress.yaml
+  - allow-litellm-access-egress.yaml
+  - allow-embedding-ingress.yaml
+  - allow-seaweedfs-ingress.yaml
+  - allow-valkey-ingress.yaml
+  - allow-jobs-egress.yaml
+  - allow-frontend-egress.yaml
+  - allow-prometheus-scrape.yaml
+  - allow-pooler-egress.yaml
+  - allow-backend-to-langfuse.yaml
+  - allow-gotenberg-ingress.yaml
+  - allow-gotenberg-egress.yaml
+  - allow-gotenberg-access-egress.yaml
+  # allow-kg-extraction-egress (merged cites+concept policy, MR !1470) is managed by
+  # chepb-infrastructure-prod via infrastructure/base/network/ —
+  # deliberately NOT defined here to avoid SharedResourceWarning (duplicate owner
+  # conflict). Prod owns it in the infra-base layer; staging owns it in its own apps
+  # overlay (staging has no infra-base network layer).

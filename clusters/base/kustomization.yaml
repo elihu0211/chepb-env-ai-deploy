@@ -1,0 +1,42 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# app-of-apps：chepb-root Application sync 此路徑。
+# 叢集控制面與基盤（Argo CD 自我管理、Cilium CNI、Cluster Gateway、Cert-Manager、
+# CNPG、Sealed-Secrets、Reloader、Metrics-Server、KEDA、Observability 等）已完全解耦
+# 遷移至獨立平台倉儲 thuaisse-lab/cluster-deploy（由 cluster-root Application 統一管理）。
+# 本目錄專注於 chepb 業務租戶應用、專屬資料庫與租戶可觀測性。
+resources:
+  - application-chepb-root.yaml
+  - appproject-chepb.yaml
+  - appset-chepb-apps.yaml
+  - appset-chepb-infrastructure.yaml
+
+# 對外網域唯一真相來源（components/cluster-domain）／ArgoCD source repo URL
+# 唯一真相來源（components/git-source）。
+components:
+  - ../../components/cluster-domain
+  - ../../components/git-source
+
+replacements:
+  - source:
+      kind: ConfigMap
+      name: git-source
+      fieldPath: data.git-repo-url
+    targets:
+      - select:
+          group: argoproj.io
+          kind: Application
+          name: chepb-root
+        fieldPaths:
+          - spec.source.repoURL
+      - select:
+          group: argoproj.io
+          kind: ApplicationSet
+        fieldPaths:
+          - spec.template.spec.source.repoURL
+      - select:
+          group: argoproj.io
+          kind: AppProject
+          name: chepb
+        fieldPaths:
+          - spec.sourceRepos.0

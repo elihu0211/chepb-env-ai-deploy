@@ -39,3 +39,6 @@ spec:
         # llm-upstream-probe（blackbox-exporter /probe），見 base/llm-upstream-probe/servicemonitor.yaml
         - protocol: TCP
           port: 9115
+        # SeaweedFS（weed server -metricsPort），見 infrastructure/base/monitoring/servicemonitor-seaweedfs.yaml
+        - protocol: TCP
+          port: 9327

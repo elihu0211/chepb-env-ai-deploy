@@ -10,4 +10,5 @@ resources:
   - pgbouncer-pool-alerts.yaml
   - cnpg-backup-alerts.yaml
   - container-memory-alerts.yaml
+  - seaweedfs-alerts.yaml
   - alertmanagerconfig.yaml

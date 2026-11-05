@@ -3,6 +3,10 @@ kind: Service
 metadata:
   name: staging-seaweedfs
   namespace: chepb-staging
+  # ServiceMonitor（infrastructure/base/monitoring/servicemonitor-seaweedfs.yaml）比對這個 label；
+  # 同一組 pod 的別名 Service chepb-seaweedfs（service-alias.yaml）刻意不帶，避免同一個目標被抓兩次。
+  labels:
+    app: staging-seaweedfs
 spec:
   clusterIP: None
   ports:
@@ -12,5 +16,8 @@ spec:
     - name: s3
       port: 8333
       targetPort: 8333
+    - name: metrics
+      port: 9327
+      targetPort: 9327
   selector:
     app: staging-seaweedfs

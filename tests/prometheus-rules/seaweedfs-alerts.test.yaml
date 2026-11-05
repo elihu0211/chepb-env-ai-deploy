@@ -1,0 +1,102 @@
+# Unit tests for SeaweedFS alerts (seaweedfs-alerts.yaml → chepb.seaweedfs).
+# Run: uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh (CI: promtool-rules job)
+#
+# SeaweedFSDown（up==0 持續 3m）：
+#   down    t=10m 起 up=0 → 12m 還在 pending 不告警，14m 告警。
+#   healthy up 一直是 1，不得告警。
+#   other   非 chepb 命名空間的 job 掉線不在範圍內，不得告警。
+# SeaweedFSS3ServerErrors（占比 >5% 且 10 分鐘內 ≥5 筆，持續 10m）：
+#   errors   每分鐘 10 筆 200＋3 筆 500（占比約 23%、10 分鐘約 30 筆）→ 告警。
+#   healthy  只有 200，不得告警。
+#   lowratio 每分鐘 100 筆 200＋1 筆 500（筆數夠、占比約 1%）→ 不得告警。
+#   fewerrs  每分鐘 10 筆 200＋0.3 筆 500（占比夠高、10 分鐘只約 3 筆）→ 不得告警。
+# SeaweedFSVolumeWriteFailures（15 分鐘內 file_write_failures 有增加，不等 for）：
+#   t=10m 計數從 0 跳到 2 → 15m 告警；之後計數不再增加，窗口滑過後 40m 解除。
+rule_files:
+  - seaweedfs-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="chepb-seaweedfs",namespace="chepb"}'
+        values: '1x10 0x30'
+      - series: 'up{job="staging-seaweedfs",namespace="chepb-staging"}'
+        values: '1x40'
+      - series: 'up{job="chepb-seaweedfs",namespace="other"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: SeaweedFSDown
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: SeaweedFSDown
+        exp_alerts:
+          - exp_labels:
+              job: chepb-seaweedfs
+              namespace: chepb
+              severity: critical
+            exp_annotations:
+              summary: "SeaweedFS 無法抓取（chepb）"
+              description: "Prometheus 對 chepb-seaweedfs 的 :9327/metrics 已連續 3 分鐘抓取失敗。這個 pod 是 PG 備份與原檔、Langfuse 物件的唯一落點：先查 `kubectl -n chepb get pod -l app=chepb-seaweedfs` 是否 Ready、CrashLoopBackOff 或 OOMKilled；pod 正常仍抓不到時查 NetworkPolicy allow-prometheus-scrape 是否放行 9327。"
+
+  - interval: 1m
+    input_series:
+      - series: 'SeaweedFS_s3_request_total{namespace="chepb",bucket="b",code="200",type="PUT"}'
+        values: '0+10x40'
+      - series: 'SeaweedFS_s3_request_total{namespace="chepb",bucket="b",code="500",type="PUT"}'
+        values: '0+3x40'
+      - series: 'SeaweedFS_s3_request_total{namespace="chepb-staging",bucket="b",code="200",type="PUT"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SeaweedFSS3ServerErrors
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SeaweedFSS3ServerErrors
+        exp_alerts:
+          - exp_labels:
+              namespace: chepb
+              severity: warning
+            exp_annotations:
+              summary: "SeaweedFS S3 回 5xx 比例偏高（chepb）"
+              description: "過去 10 分鐘 S3 gateway 的 5xx 回應 ≥5 筆且占比超過 5%。CNPG WAL 歸檔、backend 原檔存取與 Langfuse 都走這條：先看 pod 日誌與記憶體、磁碟（歷史上大檔批次 PUT 曾 OOMKill）。"
+
+  - interval: 1m
+    input_series:
+      - series: 'SeaweedFS_s3_request_total{namespace="chepb",bucket="b",code="200",type="PUT"}'
+        values: '0+100x40'
+      - series: 'SeaweedFS_s3_request_total{namespace="chepb",bucket="b",code="500",type="PUT"}'
+        values: '0+1x40'
+      - series: 'SeaweedFS_s3_request_total{namespace="chepb-staging",bucket="b",code="200",type="PUT"}'
+        values: '0+10x40'
+      - series: 'SeaweedFS_s3_request_total{namespace="chepb-staging",bucket="b",code="500",type="PUT"}'
+        values: '0+0.3x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SeaweedFSS3ServerErrors
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'SeaweedFS_volumeServer_file_write_failures{namespace="chepb",job="chepb-seaweedfs"}'
+        values: '0x10 2x40'
+      - series: 'SeaweedFS_volumeServer_file_write_failures{namespace="chepb-staging",job="staging-seaweedfs"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SeaweedFSVolumeWriteFailures
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SeaweedFSVolumeWriteFailures
+        exp_alerts:
+          - exp_labels:
+              namespace: chepb
+              severity: warning
+            exp_annotations:
+              summary: "SeaweedFS volume 寫入失敗（chepb）"
+              description: "過去 15 分鐘 volume server 的 file_write_failures 有增加，可能是磁碟滿、唯讀或 I/O 錯誤。查節點資料碟用量與 pod 事件；失敗期間的上傳可能沒有落盤。"
+      - eval_time: 40m
+        alertname: SeaweedFSVolumeWriteFailures
+        exp_alerts: []

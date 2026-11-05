@@ -1,3 +1,18 @@
+# 連線預算（instances × 每實例池大小，必須落在各 role 的 connectionLimit 內）：
+# PgBouncer 的池是「每個 Pooler 實例各一份」，instances 加倍，同一 (database, user) 的
+# 後端連線理論上限就加倍。所以 default_pool_size／reserve_pool_size 是**每實例**的值，
+# 改 instances 或改池大小都要回 cluster-postgres.yaml 重算：
+#   litellm（只走本 Pooler）：2 × (10 + 2) = 24 ≤ connectionLimit 25
+#   app（本 Pooler ＋ pooler-session）：2 × (10 + 2) + 2 × 10 = 44 ≤ connectionLimit 60
+#   Postgres 全域：max_connections 320，三個 role 加總的理論上限 44 + 10 + 24 = 78
+# reserve 取 2 而非對半的 2.5：整數，且 3 會讓 litellm 到 26 > 25，被 Postgres 以
+# too many connections for role 拒絕。
+# 滾動更新用 maxSurge 0／maxUnavailable 1（見 deploymentStrategy）：任何時刻最多 2 個
+# 行程，上面的算式在更新期間也成立，不需要再為新舊行程並存另留餘裕。
+#
+# ⚠ 兩個實例只提供行程層級冗餘：滾動更新、OOM 重啟、單一行程當機時另一個仍接得住
+# 連線。prod／staging 都是單節點，反親和只能是 preferred（見 template.spec.affinity），
+# 兩個實例會落在同一節點，節點故障或整機重啟時兩者一起消失——這不是跨節點 HA。
 apiVersion: postgresql.cnpg.io/v1
 kind: Pooler
 metadata:
@@ -6,7 +21,15 @@ metadata:
 spec:
   cluster:
     name: chepb-postgres
-  instances: 1
+  instances: 2
+  # 預設的 25%／25% 在 2 個副本時會先多起 1 個（maxSurge 25% 進位為 1），更新期間有 3 個
+  # 行程各握一份池，連線預算要乘 3/2。maxSurge 0 讓更新改為先下一個再起一個：
+  # 另一個實例持續服務，連線預算不膨脹，ResourceQuota 也不必為 Pooler 的 surge 另留空間。
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   type: rw
   # 2026-07-21 session → transaction：session pooling 下一條真連線整個 client
   # session 期間都被鎖死，即使 client 大部分時間在發呆也不能借給別人，撐更高並發
@@ -24,14 +47,20 @@ spec:
   pgbouncer:
     poolMode: transaction
     parameters:
-      # Clients queued rather than rejected when pool is full。這是 client 端硬上限，超過直接拒絕：
-      # backend 每 pod 最多 70 條（2 workers × (SQLAlchemy 10+10 + checkpointer 15)，見
-      # backend/src/chepb/platform/db/engine.py）× HPA maxReplicas 4 = 280，其餘留給走 pooler 的
-      # CronJob。調 workers／pool 大小／maxReplicas 時要回來重算。staging 共用此值，不另覆寫。
+      # Clients queued rather than rejected when pool is full。這是**每實例**的 client 端硬上限，
+      # 超過直接拒絕：backend 每 pod 最多 70 條（2 workers × (SQLAlchemy 10+10 + checkpointer 15)，
+      # 見 backend/src/chepb/platform/db/engine.py）× HPA maxReplicas 4 = 280，其餘留給走 pooler 的
+      # CronJob。Service 依連線輪流分到兩個實例，平均各約一半，但單一實例要能獨自接下全部
+      # （另一個實例重啟時），所以每實例仍留 400，不隨 instances 減半。調 workers／pool 大小／
+      # maxReplicas 時要回來重算。staging 共用此值，不另覆寫。
       max_client_conn: "400"
-      # Max real postgres connections held by this Pooler
-      default_pool_size: "20"
-      reserve_pool_size: "5"
+      # 每實例、每個 (database, user) 持有的真實 postgres 連線上限；兩個實例合計
+      # 2 × (10 + 2) = 24，見檔頭的連線預算。2026-11-05 由單實例的 20／5 對半。
+      # 注意總量沒有增加：prod 的 app 池過去 10 天有 4 個小時 cl_waiting 衝到 15～59、maxwait 最長
+      # 9 秒（池 25 條用滿），兩實例後仍是這個上限；要加大得先調高 litellm 的 connectionLimit
+      # （Pooler 沒有 per-database pool_size，litellm 與 app 共用這個值）。
+      default_pool_size: "10"
+      reserve_pool_size: "2"
       # 池滿時 client 排隊的上限。未設時退回 PgBouncer 預設 120 秒——比 app 角色的
       # statement_timeout（15s）長得多，而且排隊時間不算在 statement_timeout 裡，
       # 池被慢查詢塞滿時，互動請求會卡兩分鐘才失敗。client 端不再有自己的連線池可以
@@ -69,6 +98,17 @@ spec:
       labels:
         app: chepb-postgres-pooler-rw
     spec:
+      # 單節點下沒有第二個節點可散開，這條只在日後多節點時生效；用 preferred 是因為
+      # required 在單節點會讓第二個實例永遠 Pending。
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: chepb-postgres-pooler-rw
       containers:
         - name: pgbouncer
           resources:

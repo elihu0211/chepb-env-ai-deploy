@@ -15,6 +15,9 @@ spec:
         # 同時最多約 5 條（pool 上限 20）。以下門檻是「偏離基線」的警訊，不是容量預測。
         #
         # 只看業務 database：排除 pgbouncer 自己的 admin 與 CNPG 管理用的 postgres pool。
+        #
+        # 每條車道有 2 個 Pooler 實例，池是每實例各一份，所以三條排隊／用量告警都 by pod 評估
+        # （保留 pod 標籤）：任一實例的池貼近上限就該示警，不能被另一個閒置實例的數字平均掉。
 
         # 有 client 在等後端連線。transaction 車道正常情況下幾乎不會排隊；持續 5 分鐘代表
         # default_pool_size 不夠，或有長交易／連線洩漏佔住池。
@@ -29,8 +32,9 @@ spec:
           annotations:
             summary: "PgBouncer 有 client 排隊（{{ $labels.namespace }}/{{ $labels.pod }}，db={{ $labels.database }}）"
             description: >-
-              cl_waiting > 0 已持續 5 分鐘。先看 cnpg_pgbouncer_pools_sv_active 是否貼近 default_pool_size(20)：
-              貼近 → 評估加大 pool（注意 app role connectionLimit=60 是兩條車道加總上限）；
+              cl_waiting > 0 已持續 5 分鐘。先看 cnpg_pgbouncer_pools_sv_active 是否貼近每實例 default_pool_size(10)：
+              貼近 → 評估加大 pool（注意池是每個 Pooler 實例各一份，各 role 的 connectionLimit 是 instances × 池大小的上限，
+              算式見 pooler-rw.yaml 檔頭）；
               沒貼近 → 查長交易（pg_stat_activity 的 xact_start）。query_wait_timeout 是 transaction 10s／session 120s，
               超過就會對 client 回錯。
 
@@ -50,23 +54,26 @@ spec:
               有 client 等後端連線超過 1 秒並持續 2 分鐘。transaction 車道 query_wait_timeout=10s，
               繼續惡化會開始出現連線錯誤。
 
-        # 後端連線貼近 default_pool_size(20)：在開始排隊之前先示警。
-        # 20 是 pooler-rw／pooler-session 在 prod 與 staging 共用的 default_pool_size；
-        # 調整該值時要一起改這裡的 18。
+        # 後端連線貼近**每實例**的 default_pool_size(10)：在開始排隊之前先示警。
+        # 10 是 pooler-rw／pooler-session 在 prod 與 staging 共用的每實例 default_pool_size
+        # （2026-11-05 兩條車道各提到 2 個實例時由 20 對半）；調整該值時要一起改這裡的 9。
+        # ⚠ 門檻若沒跟著池一起降，永遠到不了，這條告警就是死的——exporter 沒有輸出
+        # pool_size，無法在 PromQL 裡自己推導，只能靠這個註解與單元測試提醒。
         - alert: PgBouncerPoolNearlyFull
           expr: |
             max by (namespace, pod, database) (
               cnpg_pgbouncer_pools_sv_active{database!~"pgbouncer|postgres"}
               + cnpg_pgbouncer_pools_sv_used{database!~"pgbouncer|postgres"}
-            ) >= 18
+            ) >= 9
           for: 10m
           labels:
             severity: warning
           annotations:
             summary: "PgBouncer 後端連線池接近上限（{{ $labels.namespace }}/{{ $labels.pod }}，db={{ $labels.database }}）"
             description: >-
-              使用中的後端連線 ≥ 18（default_pool_size=20）已持續 10 分鐘。session 車道可能是
-              CronJob 或 LISTEN 連線堆積；transaction 車道則先查長交易。
+              使用中的後端連線 ≥ 9（每實例 default_pool_size=10）已持續 10 分鐘。session 車道可能是
+              CronJob 或 LISTEN 連線堆積（Service 依新連線輪流分配，長壽命連線可能偏向某一個實例）；
+              transaction 車道則先查長交易。
 
         # exporter 自己查 pgbouncer 的 SHOW 指令失敗：此時上面三條告警會因為沒有資料而靜默，
         # 不是健康。

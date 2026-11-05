@@ -20,7 +20,7 @@ metadata:
   namespace: chepb
 spec:
   hard:
-    requests.memory: "43Gi"
+    requests.memory: "44Gi"
     requests.cpu: "9"
   scopeSelector:
     matchExpressions:

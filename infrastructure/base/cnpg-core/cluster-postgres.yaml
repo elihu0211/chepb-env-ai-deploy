@@ -198,11 +198,13 @@ spec:
 
   managed:
     roles:
-      # connectionLimit=60：app role 對 Postgres 的連線全部經兩條 Pooler（pooler-rw 的
-      # default_pool_size 20＋reserve 5、pooler-session 的 default_pool_size 20，合計
-      # 最多 45 條伺服器端連線），backend 用 NullPool、不再自帶 client 端連線池，
-      # 所以此上限與 backend replica 數、HPA maxReplicas 完全脫鉤。60＝45＋15 的餘裕
-      # （Pooler 滾動重啟時新舊行程短暫並存）。原本 220 是為了容納 backend 兩個各自獨立
+      # connectionLimit=60：app role 對 Postgres 的連線全部經兩條 Pooler。PgBouncer 的池是
+      # 「每個 Pooler 實例各一份」，所以算式是 instances × 每實例池大小：pooler-rw 2 實例 ×
+      # (default_pool_size 10＋reserve 2)＝24、pooler-session 2 實例 × default_pool_size 10＝20，
+      # 合計最多 44 條伺服器端連線（Pooler 的 maxSurge 為 0，更新期間也不會超過 2 個實例）。
+      # backend 用 NullPool、不再自帶 client 端連線池，所以此上限與 backend replica 數、HPA
+      # maxReplicas 完全脫鉤。60＝44＋16 的餘裕。調 Pooler 的 instances 或池大小時要回來重算
+      # （pooler-rw.yaml 檔頭有完整算式）。原本 220 是為了容納 backend 兩個各自獨立
       # 連線池的 worst-case 加總（2026-07-15 稽核），那個前提已隨連線池一併移除。
       - name: app
         ensure: present
@@ -228,8 +230,9 @@ spec:
       # database 由獨立 Database CRD（database-litellm.yaml）建立，同 database-app.yaml 慣例。
       # 2026-09-22：20→25（staging 先行同步）。litellm 經 chepb-postgres Service 走
       # PgBouncer（transaction pooling），同一 (db, user) 的伺服器端連線最多可開到
-      # pooler-rw.yaml 的 default_pool_size(20)＋reserve_pool_size(5)=25，角色上限
-      # 20 會讓第 21 條被 Postgres 以 too many connections for role 拒絕。Pooler CRD
+      # pooler-rw.yaml 的 instances(2) × (default_pool_size(10)＋reserve_pool_size(2))=24，
+      # 角色上限必須不小於這個值，否則超過的那條會被 Postgres 以 too many connections for
+      # role 拒絕（單實例 20＋5 時同為 25）。Pooler CRD
       # 沒有 per-database pool_size，max_user_connections 又是全域值（會連 app 一起
       # 壓到 20），所以對齊點放在角色上限。keycloak 走 pooler-session（session pooling），連線數由該 Pooler 的 default_pool_size 管控。
       - name: litellm

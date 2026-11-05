@@ -330,7 +330,7 @@ images:
     newTag: bk-20f9ba2e56a0a5ab@sha256:7ade29ee9b82ccf317d8c7922ad3e03880c2a42a1a1bf79907b5c1a2d2d6ae53
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-6009f38b86beb949@sha256:91c0947401689260f66b74e6e32d2b541003c54747b445b759731aabf12b7543
+    newTag: fe-1b1191d46373cda6@sha256:2f878199759092032f62a2667f943cddf551d9f56fa4f4670c7cabf527359a3a
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
     newTag: emb-5dbf6098d4443776@sha256:4d225f414e22e7231f2aa1a74f0575594e9b833cf07306b7f8406f9090deae30

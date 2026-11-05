@@ -4,7 +4,7 @@
 # 算 queued 與 picked：處理中的那份也算，所以不會在跑到一半時被縮掉。副本被收掉時（節點維護等）
 # 在途的那份由 PgQueuer 心跳逾時後接手、從檢查點續跑。
 #
-# 線上閘門（online，與一般通道同一個訊號）：近 15 分鐘有人在問答時縮到 0，把 CPU 讓給線上的精排與嵌入。
+# 線上閘門（online，與一般通道同一個訊號）：近 5 分鐘有人在問答時縮到 0，把 CPU 讓給線上的精排與嵌入。
 # cpu-bound 加總守門（check-*-quota-headroom）把一般與超大檔兩個 Deployment 的 limits.cpu 一起算，
 # 有人在線時只允許一般通道的 1 個副本燒核；超大檔因此只在沒人使用時跑，被收掉的在途那份由檢查點續跑。
 apiVersion: keda.sh/v1alpha1
@@ -44,5 +44,5 @@ spec:
       metadata:
         serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
         query: >-
-          max_over_time((sum(chepb_heavy_requests_in_flight{job="chepb-backend-active"}) or vector(0))[15m:30s])
+          max_over_time((sum(chepb_heavy_requests_in_flight{job="chepb-backend-active"}) or vector(0))[5m:30s])
         threshold: "1"

@@ -8,6 +8,5 @@
 | [argocd-repository.md](argocd-repository.md) | 操作指南 | staging、prod：Argo CD 讀取本庫的 deploy key、staging Image Updater 的 registry 憑證 |
 | [promote-prod.md](promote-prod.md) | 操作指南 | prod：晉升（`prod/v*` tag 與版號）、回退、dry-run |
 | [reseal-prod-secret.md](reseal-prod-secret.md) | 操作指南 | prod：更新應用機密、CI 封裝所需變數 |
-| [gotenberg-fonts.md](gotenberg-fonts.md) | 說明（含驗證指令） | staging、prod：Gotenberg 衍生映像、標楷體解析到全字庫正楷體、字型授權依據 |
 | [decisions.md](decisions.md) | 說明（決策紀錄） | staging、prod：以 CI 守門取代人工核准、Image Updater 與 prod 的隔離、digest 釘選、目錄依環境命名、prod 追 `prod/v*` tag、prod 的晉升政策、欄位擁有權交給 SSA、parse worker 依通道拆 Deployment 與滾出順序 |
 | [parse-worker-concurrency-staging-measurement.md](parse-worker-concurrency-staging-measurement.md) | 說明（實測報告） | staging 實測；prod：parse-worker 並行上限 3→4 的線上影響與是否合併 |

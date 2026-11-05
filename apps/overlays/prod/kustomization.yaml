@@ -343,9 +343,6 @@ images:
   - name: base-image-pin-reconciler
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/base-image-pin-reconciler
     newTag: pr-cc8748f5f5d1f52d@sha256:d84e3f3bdf0365b89cf16b0503d29d120cf236b21f92b18ada9afa035305d243
-  - name: gotenberg
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/gotenberg
-    newTag: gt-89993af2314e474e@sha256:9bb8c733a9edd18cb43ebce2f55abfbe26d294c589f16277d29971f532fb500b
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.0-events-0.57@sha256:7fcac94877a3b0162f5ea055bfd71404e117b3d2722a1ebf216474b0a8f7d9d9

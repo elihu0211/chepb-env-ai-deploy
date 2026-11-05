@@ -22,6 +22,11 @@ data:
     # 2026-10-31 SeaweedFS 最佳化：
     # -master.volumeSizeLimitMB=4096：控制單一 volume 在 4GB 滾動，避免預設 30GB 在 50Gi PVC 下無法 compaction。
     # -volume.max=200 放寬 volume 總量上限，搭配 -volume.readBufferSizeMB=8 加速 S3 GET/Range 循序讀取。
+    # -metricsPort=9327：Prometheus pull metrics。`weed server` 的這一個埠就涵蓋行程內
+    # master／volume／filer／S3 全部指標（本機以同版映像實測 SeaweedFS_s3_request_total、
+    # SeaweedFS_volumeServer_*、SeaweedFS_master_is_leader 都在同一個 /metrics）；
+    # 抓取設定見 infrastructure/base/monitoring/servicemonitor-seaweedfs.yaml。
+    # https://github.com/seaweedfs/seaweedfs/wiki/System-Metrics
     weed server \
       -dir=/data/volumes \
       -master.port=9333 \
@@ -29,6 +34,7 @@ data:
       -volume.port=8080 \
       -volume.max=200 \
       -volume.readBufferSizeMB=8 \
+      -metricsPort=9327 \
       -filer \
       -s3 \
       -s3.port=8333 \

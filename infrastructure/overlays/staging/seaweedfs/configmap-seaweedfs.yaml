@@ -17,6 +17,8 @@ data:
     # 2026-10-31 SeaweedFS staging 最佳化：
     # -master.volumeSizeLimitMB=2048：staging PVC 僅 20Gi，控制單一 volume 在 2GB 滾動，杜絕 14GB 巨型 volume 導致無法 compaction。
     # -volume.max=200，搭配 -volume.readBufferSizeMB=8 加速 S3 GET/Range 讀取。
+    # -metricsPort=9327：Prometheus pull metrics，涵蓋行程內 master／volume／filer／S3 全部指標，
+    # 理由與抓取設定見 base 的 configmap-seaweedfs.yaml 與 infrastructure/base/monitoring/servicemonitor-seaweedfs.yaml。
     mkdir -p /data/volumes
     weed server \
       -dir=/data/volumes \
@@ -25,6 +27,7 @@ data:
       -volume.port=8080 \
       -volume.max=200 \
       -volume.readBufferSizeMB=8 \
+      -metricsPort=9327 \
       -filer \
       -s3 \
       -s3.port=8333 \

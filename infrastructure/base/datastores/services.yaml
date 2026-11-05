@@ -75,6 +75,10 @@ kind: Service
 metadata:
   name: chepb-seaweedfs
   namespace: chepb
+  # servicemonitor-seaweedfs.yaml 的 selector 比對這裡（Service 自己的 metadata.labels），
+  # 缺了這個 label，Prometheus 端 targets 永遠是 0（同 chepb-valkey 上方的說明）。
+  labels:
+    app: chepb-seaweedfs
 spec:
   clusterIP: None
   ports:
@@ -84,6 +88,9 @@ spec:
     - name: s3
       port: 8333
       targetPort: 8333
+    - name: metrics
+      port: 9327
+      targetPort: 9327
   selector:
     app: chepb-seaweedfs
 

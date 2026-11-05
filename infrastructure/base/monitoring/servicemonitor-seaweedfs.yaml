@@ -1,0 +1,28 @@
+# SeaweedFS `weed server -metricsPort=9327`（Service 的 metrics 埠）。
+# 一個埠涵蓋行程內 master／volume／filer／S3 全部指標（SeaweedFS_s3_request_total、
+# SeaweedFS_volumeServer_*、SeaweedFS_master_*），所以只需要一個 endpoint。
+# 放在租戶 namespace、只抓自己的 namespace（不寫 namespaceSelector）；平台 Prometheus 以
+# release 標籤撿取。job 標籤＝Service 名稱（chepb-seaweedfs／staging-seaweedfs），
+# 告警（apps/base/alerts/seaweedfs-alerts.yaml）靠它定位。
+# selector 比對 Service 自己的 metadata.labels.app（見 datastores/services.yaml 與 staging overlay 的
+# seaweedfs/service.yaml），缺了 label 抓取目標會是 0。放行 9327 的 NetworkPolicy 在
+# apps overlays 的 network/allow-prometheus-scrape.yaml。
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: chepb-seaweedfs
+  namespace: chepb
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - chepb-seaweedfs
+          - staging-seaweedfs
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

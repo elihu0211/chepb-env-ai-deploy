@@ -54,6 +54,9 @@ spec:
           protocol: TCP
         - containerPort: 8080
           protocol: TCP
+        - name: metrics
+          containerPort: 9327
+          protocol: TCP
         env:
         - name: S3_BUCKET
           value: chepb-docs

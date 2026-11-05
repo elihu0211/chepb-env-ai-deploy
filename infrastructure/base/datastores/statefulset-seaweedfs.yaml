@@ -64,6 +64,9 @@ spec:
           protocol: TCP
         - containerPort: 8080
           protocol: TCP
+        - name: metrics
+          containerPort: 9327
+          protocol: TCP
         env:
         # S3 identities 改由 SealedSecret chepb-seaweedfs-s3-identities 提供
         # （mount /etc/seaweedfs-s3，見 configmap-seaweedfs.yaml）；不再以

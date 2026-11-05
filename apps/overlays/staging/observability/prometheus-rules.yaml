@@ -163,6 +163,49 @@ spec:
             summary: "STAGING staging-valkey（noeviction）出現非預期淘汰"
             description: "maxmemory-policy 應為 noeviction，任何淘汰都代表設定已經漂移。"
 
+        # 對稱於 chepb.valkey 的 ValkeyCacheHitRateLow（理由與判斷邏輯見該條註解）。
+        # staging 的 exporter job 名稱與 prod 相同（chepb-valkey-cache），只差 namespace。
+        # 只放命中率這條：staging 快取刻意開得比 prod 小，6 小時換一輪的淘汰訊號在這裡
+        # 是常態；staging 是應用端編碼改動上 prod 前的驗證場，需要的是「有沒有效益」。
+        - alert: StagingValkeyCacheHitRateLow
+          expr: |
+            (
+              sum by (namespace, job) (
+                increase(redis_keyspace_hits_total{namespace="chepb-staging", job="chepb-valkey-cache"}[6h])
+              )
+                /
+              sum by (namespace, job) (
+                increase(redis_keyspace_hits_total{namespace="chepb-staging", job="chepb-valkey-cache"}[6h])
+                +
+                increase(redis_keyspace_misses_total{namespace="chepb-staging", job="chepb-valkey-cache"}[6h])
+              )
+                < 0.05
+            )
+            and on (namespace, job)
+            (
+              sum by (namespace, job) (
+                increase(redis_evicted_keys_total{namespace="chepb-staging", job="chepb-valkey-cache"}[6h])
+              ) > 0
+            )
+            and on (namespace, job)
+            (
+              sum by (namespace, job) (
+                increase(redis_keyspace_hits_total{namespace="chepb-staging", job="chepb-valkey-cache"}[6h])
+                +
+                increase(redis_keyspace_misses_total{namespace="chepb-staging", job="chepb-valkey-cache"}[6h])
+              ) >= 1000
+            )
+          for: 1h
+          labels:
+            severity: warning
+            env: staging
+          annotations:
+            summary: "STAGING chepb-valkey-cache 已滿且 6 小時命中率 < 5%"
+            description: >
+              過去 6 小時區間命中率 {{ $value | humanizePercentage }}（快取已開始淘汰、
+              查詢量 ≥ 1000 次才判斷）。先分辨容量不足還是 key 本來就很少被重讀，
+              見 prod 同名規則 ValkeyCacheHitRateLow 的說明。
+
     # Node CPU pressure (NodeCPUPressureHigh/Critical) previously duplicated here
     # (added 2026-08-06, back when cluster-deploy 倉 manifests/base/monitoring/rules/
     # cluster-critical-alerts.yaml was only wired to the prod overlay). Removed

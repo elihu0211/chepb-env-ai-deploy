@@ -1,0 +1,159 @@
+# chepb-valkey-cache 淘汰與命中率告警
+#   prod：chepb-alerts.yaml → chepb.valkey（ValkeyCacheEvictionRateHigh／ValkeyCacheHitRateLow）
+#   staging：prometheus-rules.yaml → chepb-staging.valkey（StagingValkeyCacheHitRateLow）
+# Run: uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh (CI: promtool-rules job)
+#
+# 數字取自 2026-11-05 prod 實測：快取滿載後每小時約 4000 次 miss／淘汰、命中率 1–2%，
+# 舊門檻 `rate(evicted[15m]) > 5` 從未觸發。五種情境各自獨立一個 test（同一組 namespace／job
+# 的序列會被 `sum by` 加總，不能放在同一個 test 裡互相對照）：
+#   thrash     已滿、命中率 ~0.5%、整顆被換掉多輪 → 兩條都該響；t=30m 仍在 pending（for 1h）
+#   busy       已滿、命中率高 → 只有換手率那條響；命中率那條不得響（有效益的忙碌快取）
+#   cold-start 還沒滿（無淘汰）、命中率低 → 都不得響（冷啟動，不是失效）
+#   low-traffic 查詢量太小 → 都不得響
+rule_files:
+  - chepb-alerts.yaml
+  - prometheus-rules.yaml
+
+evaluation_interval: 10m
+
+tests:
+  # ── thrash：prod ──
+  - interval: 10m
+    input_series:
+      - series: 'redis_keyspace_hits_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+2x60'
+      - series: 'redis_keyspace_misses_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+400x60'
+      - series: 'redis_evicted_keys_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+400x60'
+      - series: 'redis_db_keys{namespace="chepb",job="chepb-valkey-cache",pod="c-1",db="db0"}'
+        values: '1000x60'
+      - series: 'redis_db_keys{namespace="chepb",job="chepb-valkey-cache",pod="c-1",db="db1"}'
+        values: '0x60'
+      # staging namespace 的同形序列：prod 規則不得連它一起告警。
+      - series: 'redis_keyspace_hits_total{namespace="chepb-staging",job="chepb-valkey-cache",pod="s-1"}'
+        values: '0+2x60'
+      - series: 'redis_keyspace_misses_total{namespace="chepb-staging",job="chepb-valkey-cache",pod="s-1"}'
+        values: '0+400x60'
+      - series: 'redis_evicted_keys_total{namespace="chepb-staging",job="chepb-valkey-cache",pod="s-1"}'
+        values: '0+400x60'
+      - series: 'redis_db_keys{namespace="chepb-staging",job="chepb-valkey-cache",pod="s-1",db="db0"}'
+        values: '1000x60'
+    alert_rule_test:
+      # t=30m：條件才成立約 20 分鐘，for 1h 未滿 → 都還在 pending。
+      - eval_time: 30m
+        alertname: ValkeyCacheHitRateLow
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ValkeyCacheEvictionRateHigh
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: ValkeyCacheHitRateLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              job: chepb-valkey-cache
+            exp_annotations:
+              summary: "chepb-valkey-cache 已滿且 6 小時命中率 < 5%，快取幾乎沒有效益"
+              description: "過去 6 小時區間命中率 0.4975%（快取已開始淘汰、 查詢量 ≥ 1000 次才判斷，排除冷啟動與低流量）。每次 miss 都會重算並寫回、 再淘汰另一筆，等於白花運算與記憶體頻寬。先分辨是「容量不足」還是「key 本來 就很少被重讀」：後者加 --maxmemory 沒有用。單筆體積過大是常見原因， 見 ValkeyCacheEvictionRateHigh 的處理建議。\n"
+      - eval_time: 3h
+        alertname: ValkeyCacheEvictionRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              job: chepb-valkey-cache
+            exp_annotations:
+              summary: "chepb-valkey-cache 6 小時內被整顆換過一輪（新寫入的 key 活不到半天）"
+              description: "過去 6 小時淘汰的 key 數超過目前快取內的 key 總數：LRU 殘留時間短於 6 小時， 重讀間隔更長的內容都會 miss。注意這不等於「加 --maxmemory 就會變好」—— 先看 ValkeyCacheHitRateLow 是否同時響，並用 `valkey-cli INFO stats` 隔一段 時間取兩次算區間命中率、`--scan` 抽樣 `MEMORY USAGE` 看單筆大小； 單筆過大（例如 JSON 文字編碼的向量）時，縮小編碼比加記憶體有效。\n"
+
+  # ── busy：已滿但命中率高 ──
+  - interval: 10m
+    input_series:
+      - series: 'redis_keyspace_hits_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+300x60'
+      - series: 'redis_keyspace_misses_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+100x60'
+      - series: 'redis_evicted_keys_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+100x60'
+      - series: 'redis_db_keys{namespace="chepb",job="chepb-valkey-cache",pod="c-1",db="db0"}'
+        values: '1000x60'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ValkeyCacheHitRateLow
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: ValkeyCacheEvictionRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              job: chepb-valkey-cache
+            exp_annotations:
+              summary: "chepb-valkey-cache 6 小時內被整顆換過一輪（新寫入的 key 活不到半天）"
+              description: "過去 6 小時淘汰的 key 數超過目前快取內的 key 總數：LRU 殘留時間短於 6 小時， 重讀間隔更長的內容都會 miss。注意這不等於「加 --maxmemory 就會變好」—— 先看 ValkeyCacheHitRateLow 是否同時響，並用 `valkey-cli INFO stats` 隔一段 時間取兩次算區間命中率、`--scan` 抽樣 `MEMORY USAGE` 看單筆大小； 單筆過大（例如 JSON 文字編碼的向量）時，縮小編碼比加記憶體有效。\n"
+
+  # ── cold-start：還沒滿，沒有淘汰 ──
+  - interval: 10m
+    input_series:
+      - series: 'redis_keyspace_hits_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+2x60'
+      - series: 'redis_keyspace_misses_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+400x60'
+      - series: 'redis_evicted_keys_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0x60'
+      - series: 'redis_db_keys{namespace="chepb",job="chepb-valkey-cache",pod="c-1",db="db0"}'
+        values: '0+400x60'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: ValkeyCacheHitRateLow
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: ValkeyCacheEvictionRateHigh
+        exp_alerts: []
+
+  # ── low-traffic：6 小時查詢量不到 1000 ──
+  - interval: 10m
+    input_series:
+      - series: 'redis_keyspace_hits_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0x60'
+      - series: 'redis_keyspace_misses_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+5x60'
+      - series: 'redis_evicted_keys_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+1x60'
+      - series: 'redis_db_keys{namespace="chepb",job="chepb-valkey-cache",pod="c-1",db="db0"}'
+        values: '1000x60'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: ValkeyCacheHitRateLow
+        exp_alerts: []
+
+  # ── staging：同形序列，STAGING 版命中率告警 ──
+  - interval: 10m
+    input_series:
+      - series: 'redis_keyspace_hits_total{namespace="chepb-staging",job="chepb-valkey-cache",pod="s-1"}'
+        values: '0+2x60'
+      - series: 'redis_keyspace_misses_total{namespace="chepb-staging",job="chepb-valkey-cache",pod="s-1"}'
+        values: '0+400x60'
+      - series: 'redis_evicted_keys_total{namespace="chepb-staging",job="chepb-valkey-cache",pod="s-1"}'
+        values: '0+400x60'
+      # 同形序列放在 prod namespace：STAGING 規則不得告警到它（prod 規則會，但那不是這個 alertname）。
+      - series: 'redis_keyspace_hits_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+2x60'
+      - series: 'redis_keyspace_misses_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+400x60'
+      - series: 'redis_evicted_keys_total{namespace="chepb",job="chepb-valkey-cache",pod="c-1"}'
+        values: '0+400x60'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: StagingValkeyCacheHitRateLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: staging
+              namespace: chepb-staging
+              job: chepb-valkey-cache
+            exp_annotations:
+              summary: "STAGING chepb-valkey-cache 已滿且 6 小時命中率 < 5%"
+              description: "過去 6 小時區間命中率 0.4975%（快取已開始淘汰、 查詢量 ≥ 1000 次才判斷）。先分辨容量不足還是 key 本來就很少被重讀， 見 prod 同名規則 ValkeyCacheHitRateLow 的說明。\n"

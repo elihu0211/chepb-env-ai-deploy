@@ -821,20 +821,77 @@ spec:
               `valkey-cli config get maxmemory-policy` 的實際值，而不是假設
               manifest 描述的就是執行中的設定。
 
-        # cache 允許淘汰（allkeys-lru），高淘汰率本身不是事故，是「這顆快取太小、
-        # 命中率可能正在下降」的容量訊號——warning，不 paging。
+        # cache 允許淘汰（allkeys-lru），單看淘汰率不是事故，所以這兩條都是 warning、不 paging。
+        #
+        # 2026-11-05 實測（prod，快取滿載後 3 天）：淘汰率 15 分鐘平均最高 3.2/s、
+        # 平常約 1/s，舊門檻「> 5/s」從來沒碰過，卻同時命中率只剩 1–2%——絕對淘汰率
+        # 跟負載走，不跟「快取有沒有用」走。改成兩個各自有明確意義的訊號：
+        #   * ValkeyCacheEvictionRateHigh：整顆快取在 6 小時內被換掉一輪以上，
+        #     重讀間隔超過 6 小時的 key 必定 miss（容量／殘留時間的訊號）。
+        #   * ValkeyCacheHitRateLow：快取已滿且區間命中率過低（效益的訊號）。
+        # 命中率一律用區間 increase 而非 exporter 的累計值：累計值被冷啟動期的高重用
+        # 稀釋，也會被一次性的全量掃描（例如稽核逐 key STRLEN）灌高。
+        # db0 以外的 db 恆為 0，filter 掉避免 label 變動時比較對象錯位。
         - alert: ValkeyCacheEvictionRateHigh
           expr: |
-            rate(redis_evicted_keys_total{namespace="chepb", job="chepb-valkey-cache"}[15m]) > 5
-          for: 15m
+            sum by (namespace, job) (
+              increase(redis_evicted_keys_total{namespace="chepb", job="chepb-valkey-cache"}[6h])
+            )
+              >
+            sum by (namespace, job) (
+              redis_db_keys{namespace="chepb", job="chepb-valkey-cache", db="db0"}
+            )
+          for: 1h
           labels:
             severity: warning
           annotations:
-            summary: "chepb-valkey-cache 淘汰率偏高，容量可能不足"
+            summary: "chepb-valkey-cache 6 小時內被整顆換過一輪（新寫入的 key 活不到半天）"
             description: >
-              過去 15 分鐘平均每秒淘汰 {{ $value | printf "%.1f" }} 個 key。
-              全部落在這顆快取的 key 都有 TTL、被淘汰只是多算一次，不影響正確性，
-              但持續高淘汰率代表 --maxmemory 384mb 可能已經不夠，命中率會跟著下降。
+              過去 6 小時淘汰的 key 數超過目前快取內的 key 總數：LRU 殘留時間短於 6 小時，
+              重讀間隔更長的內容都會 miss。注意這不等於「加 --maxmemory 就會變好」——
+              先看 ValkeyCacheHitRateLow 是否同時響，並用 `valkey-cli INFO stats` 隔一段
+              時間取兩次算區間命中率、`--scan` 抽樣 `MEMORY USAGE` 看單筆大小；
+              單筆過大（例如 JSON 文字編碼的向量）時，縮小編碼比加記憶體有效。
+
+        - alert: ValkeyCacheHitRateLow
+          expr: |
+            (
+              sum by (namespace, job) (
+                increase(redis_keyspace_hits_total{namespace="chepb", job="chepb-valkey-cache"}[6h])
+              )
+                /
+              sum by (namespace, job) (
+                increase(redis_keyspace_hits_total{namespace="chepb", job="chepb-valkey-cache"}[6h])
+                +
+                increase(redis_keyspace_misses_total{namespace="chepb", job="chepb-valkey-cache"}[6h])
+              )
+                < 0.05
+            )
+            and on (namespace, job)
+            (
+              sum by (namespace, job) (
+                increase(redis_evicted_keys_total{namespace="chepb", job="chepb-valkey-cache"}[6h])
+              ) > 0
+            )
+            and on (namespace, job)
+            (
+              sum by (namespace, job) (
+                increase(redis_keyspace_hits_total{namespace="chepb", job="chepb-valkey-cache"}[6h])
+                +
+                increase(redis_keyspace_misses_total{namespace="chepb", job="chepb-valkey-cache"}[6h])
+              ) >= 1000
+            )
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "chepb-valkey-cache 已滿且 6 小時命中率 < 5%，快取幾乎沒有效益"
+            description: >
+              過去 6 小時區間命中率 {{ $value | humanizePercentage }}（快取已開始淘汰、
+              查詢量 ≥ 1000 次才判斷，排除冷啟動與低流量）。每次 miss 都會重算並寫回、
+              再淘汰另一筆，等於白花運算與記憶體頻寬。先分辨是「容量不足」還是「key 本來
+              就很少被重讀」：後者加 --maxmemory 沒有用。單筆體積過大是常見原因，
+              見 ValkeyCacheEvictionRateHigh 的處理建議。
 
     - name: chepb.penalty_embed
       rules:

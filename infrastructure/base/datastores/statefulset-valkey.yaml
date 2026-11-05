@@ -38,6 +38,98 @@ spec:
         fsGroup: 999
         seccompProfile:
           type: RuntimeDefault
+      # 一次性 RDB→AOF 轉換（冪等；PVC 已有 appendonlydir 時只印一行就結束）。
+      # 不能只靠主容器改成 --appendonly yes：既有 PVC 只有 dump.rdb，Valkey 啟用 AOF 時
+      # 只載入 AOF、不會回頭讀 RDB，首次啟動會得到空資料集（本機以同一張映像實測：106 個
+      # key 變 0，等於全站登出、限流歸零），而且之後第一次 SIGTERM 的最終 RDB 存檔還會把
+      # dump.rdb 也覆寫成空的。官方 persistence 文件的切換步驟是在載入了 RDB 的實例上線
+      # 上 CONFIG SET appendonly yes 讓它從記憶體重寫出 AOF 基底，這裡把那個步驟自動化：
+      # 在暫存目錄用 dump.rdb 起一個只開 unix socket 的暫時實例，CONFIG SET 後等重寫完成、
+      # 再只靠 AOF 載入一次驗證不會過期的 key 數相同，最後把整個 appendonlydir 一次 rename 到 /data。
+      # appendonlydir 只會在完全成功後才出現，所以中途失敗（行程被殺、驗證不過）不會留下
+      # 半成品讓下一輪誤判為「已轉換」；dump.rdb 全程不動，是原本就有的備份。失敗時 pod 停在
+      # Init 階段而不是用空資料集上線——寧可大聲失敗。
+      # PVC 全部轉換後（prod 驗到 appendonlydir 存在）這個 initContainer 可以整段刪除。
+      initContainers:
+      - name: aof-migrate
+        image: valkey/valkey:9.1.0@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        command:
+        - sh
+        - -c
+        - |
+          set -eu
+          data=/data
+          tmp=$data/.aof-migrate
+          sock=/run/valkey/migrate.sock
+          if [ -d "$data/appendonlydir" ]; then echo "appendonlydir 已存在，略過"; exit 0; fi
+          if [ ! -s "$data/dump.rdb" ]; then echo "沒有 dump.rdb（全新 PVC），略過"; exit 0; fi
+          pid=
+          trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null || true; rm -rf "$tmp" "$sock"' EXIT
+          cli() { valkey-cli -s "$sock" "$@"; }
+          # 暫時實例：只開 unix socket（不佔 6379），資料目錄是暫存副本。
+          start_tmp() {
+            valkey-server --port 0 --unixsocket "$sock" --unixsocketperm 700 \
+              --dir "$tmp" --save "" "$@" >/dev/null &
+            pid=$!
+            i=0
+            until cli -e ping >/dev/null 2>&1; do
+              i=$((i + 1)); [ "$i" -le 600 ] || { echo "暫時實例 120 秒內未就緒"; exit 1; }
+              sleep 0.2
+            done
+          }
+          stop_tmp() { cli shutdown nosave 2>/dev/null || true; wait "$pid" || true; pid=; }
+          # 不會過期的 key 數（總數減去帶 TTL 的）：限流／session 的 key 在轉換期間可能剛好
+          # 到期，直接比 DBSIZE 會誤判；沒有 TTL 的佇列與系統 key 數量必須完全相等。
+          persistent() {
+            n=0
+            cli info keyspace | tr -d '\r' \
+              | sed -n 's/^db[0-9]*:keys=\([0-9]*\),expires=\([0-9]*\).*/\1 \2/p' > "$tmp/ks"
+            while read -r k e; do n=$((n + k - e)); done < "$tmp/ks"
+            echo "$n"
+          }
+          rm -rf "$tmp"; mkdir "$tmp"; cp "$data/dump.rdb" "$tmp/dump.rdb"
+          start_tmp --appendonly no
+          want=$(persistent)
+          echo "dump.rdb 載入完成：$(cli dbsize) 個 key（其中不會過期的 $want 個），開始重寫 AOF"
+          cli config set appendonly yes >/dev/null
+          i=0
+          while :; do
+            info=$(cli info persistence | tr -d '\r')
+            case "$info" in *aof_rewrite_in_progress:0*aof_rewrite_scheduled:0*) break;; esac
+            i=$((i + 1)); [ "$i" -le 600 ] || { echo "AOF 重寫 120 秒內未完成"; exit 1; }
+            sleep 0.2
+          done
+          case "$info" in *aof_last_bgrewrite_status:ok*) ;; *) echo "AOF 重寫失敗"; exit 1;; esac
+          stop_tmp
+          # 驗證：拿掉 dump.rdb，只靠 AOF 再載入一次，不會過期的 key 數必須與 RDB 載入時相同。
+          # （valkey-check-aof 認不得 Valkey 9 的 RDB 基底檔，會誤報格式錯誤，不能用。）
+          rm "$tmp/dump.rdb"
+          start_tmp --appendonly yes
+          got=$(persistent)
+          [ "$got" = "$want" ] || { echo "AOF 驗證失敗：期望 $want 個不會過期的 key，載入得到 $got"; exit 1; }
+          stop_tmp
+          mv "$tmp/appendonlydir" "$data/appendonlydir"
+          echo "轉換完成：AOF 載入驗證通過（不會過期的 key $got 個）"
+        volumeMounts:
+        - mountPath: /data
+          name: valkey-data
+        - mountPath: /run/valkey
+          name: valkey-run
+        # 只在 pod 啟動時跑一次，主容器還沒起來，不會與主容器同時佔用；limit 與主容器
+        # 相同，足夠載入 maxmemory 上限的資料集再 fork 重寫。不設 CPU limit（同主容器理由）。
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 10m
+            memory: 64Mi
       containers:
       - name: valkey
         image: valkey/valkey:9.1.0@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411
@@ -48,10 +140,30 @@ spec:
           capabilities:
             drop: ["ALL"]
           readOnlyRootFilesystem: true
+        # 密碼不放進行程參數：`--requirepass $(VALKEY_PASSWORD)` 會被 kubelet 展開成明文
+        # 寫進容器的 command，進到 OCI runtime spec（節點上 crictl inspect／containerd 的
+        # config.json 都讀得到）；valkey-server 啟動後雖會改寫自己的行程標題、之後
+        # /proc/1/cmdline 只剩 `valkey-server *:6379`，啟動瞬間與 runtime spec 仍是明文。
+        # 改由 sh 把環境變數寫進記憶體型 emptyDir 的設定檔（umask 077），再 exec
+        # valkey-server --include 讀它；exec 讓 valkey-server 取代 sh 成為 PID 1，SIGTERM
+        # 照樣直接送到 valkey（最終存檔與 AOF fsync 不受影響）。密碼仍來自環境變數
+        # （與 REDISCLI_AUTH、redis-exporter 的 REDIS_PASSWORD 一樣沿用 chepb-infra-secret
+        # 的 VALKEY_PASSWORD，密碼值不變），只是不再出現在 command。
+        # 設定檔字串用雙引號，反斜線與雙引號先跳脫，含空白、$、# 的密碼也能原樣讀回。
+        # script 裡不能出現與 env 同名的 `$(NAME)`（kubelet 會先展開成明文），這裡只用 "$NAME"。
+        # 以下的 `valkey` 是 $0，後面的旗標原樣由 "$@" 帶入，旗標與其註解維持原本的清單形式。
         command:
-        - valkey-server
-        - --requirepass
-        - $(VALKEY_PASSWORD)
+        - sh
+        - -c
+        - |
+          umask 077
+          {
+            printf 'requirepass "'
+            printf '%s' "$VALKEY_PASSWORD" | sed 's/[\\"]/\\&/g'
+            printf '"\n'
+          } > /run/valkey/auth.conf
+          exec valkey-server --include /run/valkey/auth.conf "$@"
+        - valkey
         - --maxmemory
         - 256mb
         # noeviction：這個實例只放不可淘汰的 state（session/SSO/限流/任務佇列），
@@ -64,15 +176,26 @@ spec:
         # 與極端場景的緩衝空間，見下方 resources.limits 的計算。
         - --maxmemory-policy
         - noeviction
-        # 開 RDB 持久化（PVC 已掛在 /data，先前 --save "" 從未寫入過）。300 秒內
-        # 有 ≥10 個 key 變動才存檔，避免對這種輕量 session 資料集做過度頻繁的磁碟
-        # I/O；SIGTERM 時 Valkey 本身會先同步存一次檔才結束程序（見官方文件
-        # signals.md），配合現有 terminationGracePeriodSeconds:30 + preStop
-        # sleep 5，正常滾動更新／pod 重啟不會丟資料，這個週期只是應付非優雅
-        # 崩潰（OOM kill／節點故障）時的安全網。
+        # 持久化＝RDB＋AOF 並用（Valkey 官方 persistence 文件：要接近資料庫級的資料安全
+        # 應兩者並用）。AOF everysec 最壞丟 1 秒（原本只有 RDB，最壞丟 5 分鐘）；這個實例
+        # 約 9 ops/s、百餘個 key／1.6MB，fsync 與 rewrite 的成本可忽略。RDB 保留當備份與
+        # 快速重建來源：300 秒內 ≥10 個 key 變動才存檔，SIGTERM 時 Valkey 會先同步存 RDB 並
+        # fsync AOF 才結束程序（官方 signals.md），配合 terminationGracePeriodSeconds:30 +
+        # preStop sleep 5，正常滾動更新／pod 重啟不會丟資料。啟動時兩者並存只載入 AOF。
+        # 既有 PVC 的 RDB→AOF 轉換由上面的 aof-migrate initContainer 處理，不能省。
+        # AOF 重寫由預設門檻觸發（>64MB 且成長一倍），重寫 fork 的寫時複製用量遠小於
+        # memory limit 512Mi（見下方 resources）。
         - --save
         - "300"
         - "10"
+        - --appendonly
+        - "yes"
+        - --appendfsync
+        - everysec
+        # 延遲監控：超過 100ms 的事件（fork、AOF fsync、慢指令）才記錄，讓 LATENCY LATEST／
+        # HISTORY／DOCTOR 可用；官方 latency-monitor 文件的示範值，平時零成本。
+        - --latency-monitor-threshold
+        - "100"
         ports:
         - containerPort: 6379
           protocol: TCP
@@ -90,7 +213,7 @@ spec:
               key: VALKEY_PASSWORD
               name: chepb-infra-secret
         # preStop：讓 Service endpoint controller 先摘除此 pod 再送 SIGTERM。
-        # 已開 RDB 持久化，SIGTERM 觸發時 Valkey 會先同步 SAVE 一次才結束程序；
+        # 已開 RDB＋AOF 持久化，SIGTERM 觸發時 Valkey 會先同步 SAVE 並 fsync AOF 才結束程序；
         # 5 秒 + 存檔時間仍在 terminationGracePeriodSeconds:30 內，不需額外調整。
         lifecycle:
           preStop:
@@ -139,6 +262,8 @@ spec:
         volumeMounts:
         - mountPath: /data
           name: valkey-data
+        - mountPath: /run/valkey
+          name: valkey-run
       # redis_exporter：見 datastores/deployment-valkey-cache.yaml 同一段註解——兩邊共用
       # 同一份 image 與 REDIS_ADDR/REDIS_PASSWORD 接線方式。
       - name: redis-exporter
@@ -168,6 +293,13 @@ spec:
             memory: 16Mi
           limits:
             memory: 64Mi
+      volumes:
+      # 放 auth.conf（含密碼）：medium: Memory 不落節點磁碟，pod 結束即消失。容量算進容器
+      # 記憶體，只有一個小檔案；aof-migrate 的暫時 unix socket 也在這裡。
+      - name: valkey-run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 1Mi
   volumeClaimTemplates:
   # K8s always injects apiVersion/kind/status.phase into VCT after apply.
   # All three are explicitly declared here so git == cluster, eliminating

@@ -39,12 +39,23 @@ spec:
           capabilities:
             drop: ["ALL"]
           readOnlyRootFilesystem: true
+        # 密碼不放進行程參數、改寫進記憶體型 emptyDir 的設定檔再 --include：理由、跳脫與
+        # "$@" 的用法同 prod infrastructure/base/datastores/statefulset-valkey.yaml 同一段註解。
         command:
-        - valkey-server
-        - --requirepass
-        - $(VALKEY_PASSWORD)
+        - sh
+        - -c
+        - |
+          umask 077
+          {
+            printf 'requirepass "'
+            printf '%s' "$VALKEY_PASSWORD" | sed 's/[\\"]/\\&/g'
+            printf '"\n'
+          } > /run/valkey/auth.conf
+          exec valkey-server --include /run/valkey/auth.conf "$@"
+        - valkey
         # ── 完全無持久化 ────────────────────────────────────────────────────
-        # staging 不持久化：重啟即清空可接受，AOF 曾損壞造成事故。
+        # staging 不持久化：重啟即清空可接受，AOF 曾損壞造成事故。/data 是 emptyDir，pod 重建
+        # 就沒了，開 AOF 也不會留下任何東西——prod 的 RDB＋AOF 並用不套用在這裡。
         - --appendonly
         - 'no'           # 關閉 AOF（事故根因）
         - --save
@@ -57,6 +68,9 @@ spec:
         # 與兩份 exporter。
         - --maxmemory-policy
         - noeviction
+        # 延遲監控，同 prod：讓 LATENCY 指令可用，超過 100ms 的事件才記錄。
+        - --latency-monitor-threshold
+        - "100"
         ports:
         - containerPort: 6379
           protocol: TCP
@@ -101,6 +115,8 @@ spec:
         volumeMounts:
         - mountPath: /data
           name: valkey-data
+        - mountPath: /run/valkey
+          name: valkey-run
       - name: redis-exporter
         image: oliver006/redis_exporter:v1.79.0@sha256:67e175f144212fe5796b3134dae1f3db33782b57dc53f7c6f5d938f8f70d9754
         imagePullPolicy: IfNotPresent
@@ -134,3 +150,8 @@ spec:
       - name: valkey-data
         emptyDir:
           sizeLimit: 1Gi
+      # 放 auth.conf（含密碼），medium: Memory 不落節點磁碟；理由同 prod。
+      - name: valkey-run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 1Mi

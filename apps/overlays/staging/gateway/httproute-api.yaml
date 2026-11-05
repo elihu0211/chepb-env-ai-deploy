@@ -2,8 +2,8 @@
 # 而不是直接指向 chepb-backend-active：WAF 擺在既有 cluster-gateway **後面**當
 # 純內部反向代理，由 Apache 再轉發到 chepb-backend-active:8000。
 #     Client → cluster-gateway（TLS 終止）→ chepb-waf:8080 → chepb-backend-active:8000
-# 完整拓撲與涵蓋範圍見 security/README.md
-# 〈WAF（ModSecurity v2 + Apache + OWASP CRS，僅 staging）〉。
+# 完整拓撲與涵蓋範圍見程式碼庫 security/docs/runtime-controls.md
+# 〈WAF（ModSecurity + Apache + OWASP CRS）〉。
 #
 # 只有 /api 這份 HTTPRoute 走 WAF，是刻意的最小範圍：frontend 是靜態資源
 # （伺服器端 WAF 對 DOM XSS 沒有意義）、keycloak 是第三方產品且屬 CRS 已知高

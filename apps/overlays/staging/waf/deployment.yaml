@@ -1,6 +1,6 @@
 # WAF：Apache + ModSecurity v2 + OWASP CRS（官方 reference implementation），
-# 僅 staging。整體拓撲、涵蓋範圍與 DetectionOnly 起手理由見 security/README.md
-# 〈WAF（ModSecurity v2 + Apache + OWASP CRS，僅 staging）〉。
+# 僅 staging。整體拓撲、涵蓋範圍與攔截模式（DetectionOnly／On）見程式碼庫
+# security/docs/runtime-controls.md〈WAF（ModSecurity + Apache + OWASP CRS）〉。
 #
 # 擺在既有 cluster-gateway **後面**當純內部反向代理，不是擋在它前面：
 #     Client → cluster-gateway（LoadBalancer，TLS 終止）
@@ -19,7 +19,8 @@
 # 轉發，backend 看到的仍是對外網域。
 #
 # 只有 /api 這條路由指向這裡（見 ../gateway/httproute-api.yaml）；frontend 與
-# keycloak 刻意不經過 WAF，理由見 security/README.md 該小節。
+# keycloak 刻意不經過 WAF，理由見程式碼庫 security/docs/runtime-controls.md
+# WAF 章節的涵蓋範圍表。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -160,8 +161,8 @@ spec:
             - name: PORT
               value: "8080"
             # ── ModSecurity / CRS ──────────────────────────────────────────
-            # 純觀察不攔截，見 security/README.md 該小節理由（2.5 週時間預算
-            # 下的刻意漸進式上線）。
+            # 純觀察不攔截；DetectionOnly 與 On 的差別、切換為攔截前的前置條件，
+            # 見程式碼庫 security/docs/runtime-controls.md 的 WAF 章節。
             - name: MODSEC_RULE_ENGINE
               value: DetectionOnly
             - name: BLOCKING_PARANOIA

@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # WAF：Apache + ModSecurity v2 + OWASP CRS（僅 staging），DetectionOnly 起手。
-# 詳見 security/README.md〈WAF（ModSecurity + Apache + OWASP CRS，僅 staging）〉。
+# 詳見程式碼庫 security/docs/runtime-controls.md〈WAF（ModSecurity + Apache + OWASP CRS）〉。
 # REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf：CRS 規則排除（configure-time，非 runtime 例外）
 # ——掛載至官方 owasp/modsecurity-crs 映像文件記載的 exclusion 掛載點
 # `/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`
@@ -19,7 +19,8 @@ kind: Kustomization
 #
 # Keycloak 路徑不需要對應的排除規則：`chepb-staging-keycloak` 這份 HTTPRoute
 # 根本不經過 WAF（只有 /api 指向 chepb-waf，見 ../gateway/httproute-api.yaml
-# 與 security/README.md 的涵蓋範圍表）。日後若把 Keycloak 也納進來，這裡才需要
+# 與程式碼庫 security/docs/runtime-controls.md WAF 章節的涵蓋範圍表）。日後若把
+# Keycloak 也納進來，這裡才需要
 # 觀察 DetectionOnly log 命中哪幾條 rule ID，用 SecRuleRemoveById 精準拔掉。
 #
 # id 選 10001：CRS 官方 ID Reservations 文件（coreruleset.org「About Rules」）

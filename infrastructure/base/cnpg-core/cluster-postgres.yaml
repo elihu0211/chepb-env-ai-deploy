@@ -14,10 +14,15 @@ spec:
   # 跑過並驗證 WAL 歸檔正常）。
   # 選 system 變體：backup.barmanObjectStore（CNPG 內建 barman）需要映像內的
   # barman-cloud 執行檔，standard／minimal 不含，換過去 WAL 歸檔就斷。system 已被
-  # 上游標為棄用、隨內建 barman 一起退場：CNPG 1.30.0（2026-06-29）已移除內建
-  # barman，目前 operator 1.29.x 的 EOL 是 2026-09-29——升 operator 前必須先遷到
-  # Barman Cloud plugin，屆時本映像一併改 standard。
+  # 上游標為棄用、隨內建 barman 一起退場。
+  # 內建 barman 自 CNPG 1.26 起棄用；官方文件（devel）寫明 1.31 是最後一個還帶它的
+  # minor，1.32.0 起移除（移除時程曾由 1.30.0 延到 1.31.0 再到 1.32.0，此處舊版寫
+  # 「1.30.0 已移除」已不成立）。所以 operator 在 1.29→1.30／1.31 之間升級不需要先遷，
+  # 升到 ≥1.32 之前才必須先遷到 Barman Cloud plugin，屆時本映像一併改 standard。
+  # 2026-11-05 實查：兩區 operator 都是 1.29.1，而 1.29.x 的 EOL 約 2026-09，已過期；
+  # operator 在 cluster-deploy，升級走那邊，不受上述遷移順序阻擋。
   # https://cloudnative-pg.io/docs/devel/supported_releases
+  # https://cloudnative-pg.io/docs/devel/appendixes/backup_barmanobjectstore/
   # rc1／18.0／18.6 catversion 同為 202506291，換映像重啟即可，不需 pg_upgrade；
   # 18.1–18.6 release notes 要求的手動步驟（ltree／btree_gist reindex、pgcrypto、
   # 非內建 logical decoding plugin）本庫皆未使用（staging 已查證 GIN reltuples 正常）。

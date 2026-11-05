@@ -76,13 +76,25 @@ spec:
           preStop:
             exec:
               command: ["sleep", "5"]
+        # 探針分工：這個行程同時是 master（9333）、volume（8080）、filer（8888）與 S3 gateway
+        # （8333），客戶端（CNPG barman 備份、backend、Langfuse）只打 S3。原本三條探針都只打
+        # master 的 /cluster/status，S3 listener 沒起來或掛了 pod 照樣 Ready。
+        # startup／readiness 改打 S3 gateway 自己的 /healthz（/status、/healthz、/readyz 都由
+        # StatusHandler 回 200、免簽章；根路徑 / 要簽章會回 403，不可用）：
+        # https://github.com/seaweedfs/seaweedfs/blob/master/weed/s3api/s3api_server.go
+        # 它只證明 S3 listener 在服務、不往下檢查 filer／volume。timeout 放寬到 3 秒：S3 與
+        # volume 同一行程，大檔批次 PUT 尖峰時 1 秒太緊，連續 3 次失敗才會摘除。
+        # liveness 刻意仍看 master：同行程重啟的代價高（WAL 歸檔中斷、進行中的上傳失敗），
+        # 只讓它對「行程整個失聯」反應；volume 的 /healthz 在與 master 失聯時回 503，拿來
+        # 當 liveness 會讓暫態斷線也觸發重啟。門禁 check-workload-runtime-expectations.py 釘住
+        # startup／readiness 必須打 entrypoint.sh 宣告的 S3 port。
         startupProbe:
           httpGet:
-            path: /cluster/status
-            port: 9333
+            path: /healthz
+            port: 8333
           failureThreshold: 30
           periodSeconds: 10
-          timeoutSeconds: 1
+          timeoutSeconds: 3
         livenessProbe:
           httpGet:
             path: /cluster/status
@@ -92,11 +104,11 @@ spec:
           timeoutSeconds: 1
         readinessProbe:
           httpGet:
-            path: /cluster/status
-            port: 9333
+            path: /healthz
+            port: 8333
           periodSeconds: 10
           failureThreshold: 3
-          timeoutSeconds: 1
+          timeoutSeconds: 3
         resources:
           # mem 1Gi 在大檔批次併發 PUT 下被 OOMKill（SIGKILL 跳過 preStop flush →
           # 未落盤 blob 永久遺失 → parse 期 "can not find file from minio"）。

@@ -2,7 +2,7 @@
 """
 check-workload-runtime-expectations.py
 
-三條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
+五條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
 屬部署側責任）。驗的都是渲染結果，不讀應用原始碼。
 
 1. **探針 CronJob 的 deadline**（staging `chepb-probe-structured-output-window`）：最後一發可能在 duration
@@ -17,6 +17,10 @@ check-workload-runtime-expectations.py
    default-deny NetworkPolicy 認這個標籤；少了它，每次快取查詢都要等到連線逾時。
 4. **parse-worker 三個通道各一個 Deployment，各自明寫 `KB_PARSE_WORKER_LANE`**：一個行程只服務一條通道，鍵在程式裡
    沒有預設值；少一個通道就沒人領那個佇列，兩個 Deployment 指到同一條通道就重複領、記憶體疊加（2026-11-04 OOMKilled）。
+5. **兩區 SeaweedFS 的 startup／readiness 探針必須打 S3 gateway**：同一個行程是 master、volume、filer 與 S3，
+   客戶端（CNPG barman 備份、backend、Langfuse）只打 S3；探針若只看 master（9333），S3 listener 起不來或掛了
+   pod 照樣 Ready。S3 port 從同一份渲染結果的 entrypoint.sh（`-s3.port=`）推導，不另寫一份常數；路徑限
+   S3 gateway 的免簽章健康路由（根路徑 `/` 要簽章，會回 403）。
 
 Usage:
   python3 ci/scripts/check-workload-runtime-expectations.py
@@ -47,6 +51,13 @@ PARSE_WORKERS = {
     "chepb-parse-worker-vision": "vision",
 }
 LANE_ENV = "KB_PARSE_WORKER_LANE"
+# infra overlay → 該區 SeaweedFS StatefulSet 名稱（staging 有自己的 overlay statefulset，prod 直接吃 base）。
+INFRA_STAGING = "infrastructure/overlays/staging"
+INFRA_PROD = "infrastructure/overlays/prod"
+SEAWEEDFS = {INFRA_STAGING: "staging-seaweedfs", INFRA_PROD: "chepb-seaweedfs"}
+# S3 gateway 的免簽章健康路由（weed/s3api/s3api_server.go，皆由 StatusHandler 回 200）。
+S3_HEALTH_PATHS = ("/healthz", "/readyz", "/status")
+S3_PORT_RE = re.compile(r"-s3\.port=(\d+)")
 
 
 def _find(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any] | None:
@@ -124,6 +135,39 @@ def parse_worker_violations(docs: list[dict[str, Any]]) -> list[str]:
     return errs
 
 
+def seaweedfs_probe_violations(docs: list[dict[str, Any]], name: str) -> list[str]:
+    sts = _find(docs, "StatefulSet", name)
+    if sts is None:
+        return [f"渲染結果沒有 StatefulSet {name}"]
+    pod = sts["spec"]["template"]["spec"]
+    container = next((c for c in pod.get("containers") or [] if c.get("name") == "seaweedfs"), None)
+    if container is None:
+        return [f"{name} 沒有名為 seaweedfs 的容器"]
+    cm_name = next(
+        ((v.get("configMap") or {}).get("name") for v in pod.get("volumes") or [] if v.get("name") == "config"),
+        None,
+    )
+    cm = _find(docs, "ConfigMap", cm_name) if cm_name else None
+    match = S3_PORT_RE.search(((cm or {}).get("data") or {}).get("entrypoint.sh", ""))
+    if match is None:
+        return [f"{name} 的 entrypoint.sh 找不到 `-s3.port=`，推導不出 S3 port（探針要打的目標）"]
+    s3_port = int(match.group(1))
+    errs: list[str] = []
+    for probe in ("startupProbe", "readinessProbe"):
+        http = (container.get(probe) or {}).get("httpGet")
+        if http is None:
+            errs.append(f"{name} 的 {probe} 不是 httpGet（要打 S3 gateway :{s3_port}）")
+            continue
+        if http.get("port") != s3_port:
+            errs.append(
+                f"{name} 的 {probe} 打 port {http.get('port')!r}，應為 S3 port {s3_port}"
+                "（只看 master 時 S3 掛了 pod 照樣 Ready）"
+            )
+        if http.get("path") not in S3_HEALTH_PATHS:
+            errs.append(f"{name} 的 {probe} 路徑 {http.get('path')!r} 不是 S3 免簽章健康路由 {S3_HEALTH_PATHS}（根路徑要簽章會回 403）")
+    return errs
+
+
 def main() -> int:
     errs: list[tuple[str, str]] = []
     staging = kustomize_build(STAGING)
@@ -132,10 +176,12 @@ def main() -> int:
     for overlay, docs in ((STAGING, staging), (PROD, prod)):
         errs += [(overlay, e) for e in data_init_violations(docs, DATA_INIT[overlay])]
         errs += [(overlay, e) for e in parse_worker_violations(docs)]
+    for overlay, name in SEAWEEDFS.items():
+        errs += [(overlay, e) for e in seaweedfs_probe_violations(kustomize_build(overlay), name)]
     for overlay, e in errs:
         print(f"[{SCRIPT_NAME}] ERROR: {overlay}: {e}", file=sys.stderr)
     if not errs:
-        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道")
+        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道、SeaweedFS 探針")
     return 1 if errs else 0
 
 
@@ -213,6 +259,50 @@ def _selftest() -> int:
     assert parse_worker_violations(workers(good)[:2]), "少一個通道的 Deployment 必須失敗"
     assert parse_worker_violations(workers(good, {**PARSE_WORKERS, "chepb-parse-worker-vision": "oversize"})), "兩個 Deployment 同一通道必須失敗"
     assert parse_worker_violations(workers(good, {**PARSE_WORKERS, "chepb-parse-worker": ""})), "沒明寫通道必須失敗"
+    def seaweed(
+        startup: dict[str, Any] | None = None,
+        readiness: dict[str, Any] | None = None,
+        entrypoint: str = "weed server -s3 \\\n  -s3.port=8333 \\\n  -filer",
+    ) -> list[dict[str, Any]]:
+        s3 = {"httpGet": {"path": "/healthz", "port": 8333}}
+        return [
+            {
+                "kind": "StatefulSet",
+                "metadata": {"name": "chepb-seaweedfs"},
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "seaweedfs",
+                                    "startupProbe": s3 if startup is None else startup,
+                                    "readinessProbe": s3 if readiness is None else readiness,
+                                    "livenessProbe": {"httpGet": {"path": "/cluster/status", "port": 9333}},
+                                }
+                            ],
+                            "volumes": [{"name": "config", "configMap": {"name": "chepb-seaweedfs-config"}}],
+                        }
+                    }
+                },
+            },
+            {"kind": "ConfigMap", "metadata": {"name": "chepb-seaweedfs-config"}, "data": {"entrypoint.sh": entrypoint}},
+        ]
+
+    master = {"httpGet": {"path": "/cluster/status", "port": 9333}}
+    assert seaweedfs_probe_violations(seaweed(), "chepb-seaweedfs") == []
+    assert seaweedfs_probe_violations(seaweed(readiness=master), "chepb-seaweedfs"), "readiness 只看 master 必須擋"
+    assert seaweedfs_probe_violations(seaweed(startup=master), "chepb-seaweedfs"), "startup 只看 master 必須擋"
+    assert seaweedfs_probe_violations(
+        seaweed(readiness={"httpGet": {"path": "/", "port": 8333}}), "chepb-seaweedfs"
+    ), "S3 根路徑要簽章（403），不能當健康路由"
+    assert seaweedfs_probe_violations(seaweed(readiness={"exec": {"command": ["true"]}}), "chepb-seaweedfs"), "改成 exec 必須擋"
+    assert seaweedfs_probe_violations(
+        seaweed(startup={"httpGet": {"path": "/readyz", "port": 8444}}, readiness={"httpGet": {"path": "/status", "port": 8444}},
+                entrypoint="weed server -s3.port=8444"),
+        "chepb-seaweedfs",
+    ) == [], "S3 port 從 entrypoint.sh 推導，不是寫死 8333"
+    assert seaweedfs_probe_violations(seaweed(entrypoint="weed server -filer"), "chepb-seaweedfs"), "推導不出 S3 port 必須擋，不能默默略過"
+    assert seaweedfs_probe_violations([], "chepb-seaweedfs"), "StatefulSet 不見必須擋"
     print(f"{SCRIPT_NAME} selftest OK")
     return 0
 

@@ -42,11 +42,11 @@ spec:
             summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) 記憶體已達 limit 的 {{ $value | humanizePercentage }}"
             description: "RSS 超過 memory limit 的 95% 已 5 分鐘，隨時會被 OOM 殺掉（gateway nginx 被殺＝整個 ingress 中斷）。"
 
-        # 通用的 OOM 事件：RAGFlow worker 與 embedding 各有自己的告警（見應用倉規則、apps overlays），
-        # 這裡排除它們避免同一件事寄兩封信；後端、gateway、keycloak、資料庫等其餘容器原本沒有任何 OOM 告警。
+        # 通用的 OOM 事件：embedding 有自己的告警（見應用倉規則、apps overlays），
+        # 這裡排除它避免同一件事寄兩封信；後端、gateway、keycloak、資料庫等其餘容器原本沒有任何 OOM 告警。
         - alert: ContainerOOMKilled
           expr: |
-            increase(container_oom_events_total{namespace=~"chepb|chepb-staging", pod!~"chepb-ragflow-worker.*|chepb-embedding.*"}[10m]) > 0
+            increase(container_oom_events_total{namespace=~"chepb|chepb-staging", pod!~"chepb-embedding.*"}[10m]) > 0
           labels:
             severity: critical
           annotations:

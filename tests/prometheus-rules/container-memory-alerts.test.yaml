@@ -6,7 +6,7 @@
 #   at    0.96 → NearLimit 與 AtLimit（> 0.95 持續 5m）都觸發
 #   ok    0.50 → 不得告警
 #   gw    nginx-gateway 命名空間 0.96 → 不在本檔範圍（平台自己的規則涵蓋），不得告警
-# OOM：chepb-backend 計數增加要告警；chepb-embedding／chepb-ragflow-worker 各有專屬告警，被排除。
+# OOM：chepb-backend 計數增加要告警；chepb-embedding 有專屬告警，被排除。
 # Evicted：只對最近 1 小時內才變成 Evicted 的告警，舊事件（1 小時前已存在）不得再響。
 rule_files:
   - container-memory-alerts.yaml
@@ -60,8 +60,6 @@ tests:
       - series: 'container_oom_events_total{namespace="chepb",pod="chepb-backend-1",container="backend"}'
         values: '0x5 1x20'
       - series: 'container_oom_events_total{namespace="chepb",pod="chepb-embedding-1",container="embedding"}'
-        values: '0x5 1x20'
-      - series: 'container_oom_events_total{namespace="chepb-staging",pod="chepb-ragflow-worker-1",container="w"}'
         values: '0x5 1x20'
       - series: 'container_oom_events_total{namespace="nginx-gateway",pod="gw-1",container="nginx"}'
         values: '0x5 1x20'

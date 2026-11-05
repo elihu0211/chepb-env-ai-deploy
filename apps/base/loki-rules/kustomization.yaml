@@ -4,4 +4,3 @@ kind: Kustomization
 # 並寫進 /etc/loki/rules/fake（tenant fake＝auth_enabled:false 的預設），檔名帶 namespace 與 ConfigMap 名。
 resources:
   - chepb-llm-alerts.yaml
-  - chepb-ragflow-alerts.yaml

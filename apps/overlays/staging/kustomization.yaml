@@ -578,7 +578,7 @@ images:
     newTag: emb-ff040363fe0cc83a
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
-    newTag: bm-9e901b6dcf522c26
+    newTag: bm-da03d94d4ed5f5a9
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
     newTag: pw-54aba912245c7af0

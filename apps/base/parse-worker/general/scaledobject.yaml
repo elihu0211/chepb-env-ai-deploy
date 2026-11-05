@@ -1,7 +1,7 @@
 # parse worker 以「解析積壓」與「線上問答負載」擴縮（KEDA），取代自製的離峰控制器與尖峰延後大檔。
 #
 # 規則只有一條，跟幾點無關：
-#   - 近 15 分鐘有人在問答（重請求在途數曾 > 0）→ 1 個副本，把 CPU 留給線上的精排與嵌入；
+#   - 近 5 分鐘有人在問答（重請求在途數曾 > 0）→ 1 個副本，把 CPU 留給線上的精排與嵌入；
 #   - 沒人在用 → 副本數＝現在能領的解析工作數，上限 maxReplicaCount（各區 overlay 依配額設定）。
 # 有人回來時，下一次輪詢（30 秒）就縮回 1；被收掉的副本手上那份由檢查點續跑。
 #
@@ -61,5 +61,5 @@ spec:
       metadata:
         serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
         query: >-
-          max_over_time((sum(chepb_heavy_requests_in_flight{job="chepb-backend-active"}) or vector(0))[15m:30s])
+          max_over_time((sum(chepb_heavy_requests_in_flight{job="chepb-backend-active"}) or vector(0))[5m:30s])
         threshold: "1"

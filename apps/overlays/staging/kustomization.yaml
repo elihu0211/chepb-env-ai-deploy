@@ -584,7 +584,7 @@ images:
     newTag: pw-54aba912245c7af0
   - name: base-image-pin-reconciler
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/base-image-pin-reconciler
-    newTag: pr-6194537f4aa6f4a8
+    newTag: pr-300bf33056aa8a08
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.0-events-0.57
     digest: sha256:7fcac94877a3b0162f5ea055bfd71404e117b3d2722a1ebf216474b0a8f7d9d9

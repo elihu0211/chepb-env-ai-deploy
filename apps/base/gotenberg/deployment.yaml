@@ -28,9 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gotenberg
-          # 佔位名稱，由 overlay 的 `images:` 解析成實際映像：官方 Gotenberg 加上全字庫正楷體（TW-Kai）的衍生映像，
-          # 讓匯出檔指定的「標楷體」「DFKai-SB」轉 PDF 時用楷體而不是換成黑體。映像由程式碼庫建置，說明見 docs/gotenberg-fonts.md。
-          image: gotenberg
+          image: gotenberg/gotenberg:8@sha256:67097317623a503ba2a6a7e9ae8db6929a1f7e1bbd88077bacf2d325fbdab923
           args:
             - gotenberg
             # ponytail: restart LibreOffice every 5 converts to prevent memory leak
@@ -82,6 +80,3 @@ spec:
         - name: gotenberg-home
           emptyDir:
             sizeLimit: 128Mi
-      # 衍生映像在本專案 registry（private）。
-      imagePullSecrets:
-        - name: chepb-registry-secret

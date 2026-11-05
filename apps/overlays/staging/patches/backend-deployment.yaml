@@ -19,11 +19,6 @@ spec:
             # 沒豁免就模擬不了多人。豁免的只是每帳號限速，授權照常；prod 不設這個值（預設空）。
             - name: LLM_RATE_LIMIT_EXEMPT_AZPS
               value: "chepb-staging-dast-scanner"
-            # 報告匯出開放 PDF：Gotenberg 已換成含全字庫正楷體的衍生映像（docs/gotenberg-fonts.md），
-            # 轉出後後端會檢查 PDF 真的內嵌了 REPORT_PDF_REQUIRED_FONTS（預設 TW-Kai），缺了回 fonts_unavailable。
-            # 只開 staging；prod 等 gotenberg 隨 promote-prod 上線、驗過再開。
-            - name: REPORT_PDF_ENABLED
-              value: "true"
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: "http://langfuse-web.langfuse.svc.cluster.local:3000/api/public/otel"
             - name: LANGFUSE_OTLP_AUTH_HEADER

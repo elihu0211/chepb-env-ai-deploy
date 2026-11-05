@@ -101,7 +101,7 @@ git push origin --delete promote-prod/<pipeline iid>
 |------|------|
 | 契約實檢紅 | 清單不滿足新 backend 映像的契約：先合併修清單的 MR（staging 的 `validate` 應已同樣紅），再從新的 `main` pipeline 晉升 |
 | 解析 digest 失敗 | staging 的 tag 在 registry 不存在（被刪）；等 Image Updater 換成存在的 tag 再晉升 |
-| CVE gate 紅 | 掃描擋下時，在程式碼庫修補映像（重建；或依程式碼庫 `security/README.md` 的豁免治理），新映像經 staging 上線、`check-staging-ready.sh` 通過後再晉升。已在 prod 跑的映像也一樣會擋：每次晉升都掃全部五張 |
+| CVE gate 紅 | 掃描擋下時，在程式碼庫修補映像（重建；或依程式碼庫 `security/docs/vuln-exceptions.md` 的豁免治理），新映像經 staging 上線、`check-staging-ready.sh` 通過後再晉升。已在 prod 跑的映像也一樣會擋：每次晉升都掃全部五張 |
 | 晉升 MR 逾時 | 看 job log 印出的分支 pipeline：紅就修了再從頭晉升；留下的 MR 與分支 `promote-prod/<iid>` 關掉即可 |
 | 建 tag 被拒 | 按下的人不是 Maintainer（protected tag `prod/*`） |
 | tag 建了但沒有 GitLab Release | tag 已上線，Release 只是紀錄：job log 有 Release 的內容，以 `glab release create <tag> --notes-file …` 補建 |

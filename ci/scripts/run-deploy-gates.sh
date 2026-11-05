@@ -75,6 +75,9 @@ run_check "Workload Runtime Expectations" python3 ci/scripts/check-workload-runt
 # ServiceMonitor 比不到 Service 時 Prometheus 不報錯，targets 就是 0、連 up==0 告警也不會響；
 # 這支比對渲染結果的 selector／endpoint port 與 Service 的 metadata.labels／ports。
 run_check "ServiceMonitor Targets" python3 ci/scripts/check-servicemonitor-targets.py
+# staging `images:` 裡沒有工作負載在用的條目，kustomize 不報錯，但 promote-prod 會去 registry 解析它的 tag，
+# tag 不在就整支晉升 404（2026-11-05 gotenberg）。
+run_check "Dead Image Overrides" python3 ci/scripts/check-dead-image-overrides.py
 
 # 3.5 應用契約：清單必須滿足各 overlay 所引用映像的契約。
 run_check "App Deploy Contract" python3 ci/scripts/check-app-deploy-contract.py

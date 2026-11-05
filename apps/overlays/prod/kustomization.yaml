@@ -327,25 +327,22 @@ replacements:
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-431ceb9bbbd06e84@sha256:b946477a812526b3c723cf329e81ccf034f306e416f18bf17fbc35fa2c8f9a3a
+    newTag: bk-4c25a68483a9a5c5@sha256:63476255ba09a3cb306b810f4287b4063381b69e2d94f5dd37863cde44201ae1
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-9197cad03d1fc989@sha256:93170892da0aec0f3376445e8a074bf479858e2bdfee7cf56e10b7a48918ae0b
+    newTag: fe-37da364fa872acea@sha256:b44f9dba1b5784053b412bab7f46f3bdf095d8a4548cfcce6ed51d439bfe6c39
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-87c0ea1d5f3db5cb@sha256:8a9614131be76d486befc31debf3b7add1d674c5a74f31a6473758c3e55720c4
+    newTag: emb-f24ebfb038f7973c@sha256:93ebf9490e4e20dd331c107c4cb1c2029e819022c38ee123f729d7c7d1703b2f
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
-    newTag: bm-da03d94d4ed5f5a9@sha256:4df4a258ebe6eb87a6030f09825a834c5b47abeac9c93619ead3187ba3519bc4
+    newTag: bm-4e6dd495d5013074@sha256:5e7f74920aa2daf120c0fab8bbe865d6fcec4ac2f734b349569ac287485016c0
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-4781c900a018695b@sha256:79e65adefe3d4822cd2ef24872019b27758b4ca7d9572bd0388b71878dde03e7
+    newTag: pw-915e621d1aa66f13@sha256:8d68d69248e3dff6cc91ded054aef24b045fb614df787002c2dd0a3e4ab01bbd
   - name: base-image-pin-reconciler
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/base-image-pin-reconciler
-    newTag: pr-cc8748f5f5d1f52d@sha256:d84e3f3bdf0365b89cf16b0503d29d120cf236b21f92b18ada9afa035305d243
+    newTag: pr-87a6286b3c4fcae2@sha256:638c5befe2537ff92f34d06d119cd98592c17fe486b14b612d9cb8d814ee8606
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.0-events-0.57@sha256:7fcac94877a3b0162f5ea055bfd71404e117b3d2722a1ebf216474b0a8f7d9d9
-  - name: gotenberg
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/gotenberg
-    newTag: gt-89993af2314e474e@sha256:9bb8c733a9edd18cb43ebce2f55abfbe26d294c589f16277d29971f532fb500b

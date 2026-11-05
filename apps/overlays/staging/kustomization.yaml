@@ -572,7 +572,7 @@ images:
     newTag: bk-363b277dadf3fcae
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-d98c445dea5fadf1
+    newTag: fe-9197cad03d1fc989
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
     newTag: emb-87c0ea1d5f3db5cb
@@ -581,7 +581,7 @@ images:
     newTag: bm-da03d94d4ed5f5a9
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-5ef4038a2fa8c2ce
+    newTag: pw-0ba19ac5ed3f6dc5
   - name: base-image-pin-reconciler
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/base-image-pin-reconciler
     newTag: pr-cc8748f5f5d1f52d

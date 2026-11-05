@@ -346,3 +346,8 @@ images:
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.0-events-0.57@sha256:7fcac94877a3b0162f5ea055bfd71404e117b3d2722a1ebf216474b0a8f7d9d9
+  # gotenberg 首次引入的過渡值：沿用目前上線的官方映像，渲染結果與改動前相同。第一次 promote-prod 會以
+  # staging 的 images:（自建衍生映像，tag@digest）整段取代，之後不要手改。
+  - name: gotenberg
+    newName: gotenberg/gotenberg
+    newTag: 8@sha256:67097317623a503ba2a6a7e9ae8db6929a1f7e1bbd88077bacf2d325fbdab923

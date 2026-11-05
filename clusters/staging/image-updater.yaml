@@ -88,6 +88,15 @@ spec:
           manifestTargets:
             kustomize:
               name: base-image-pin-reconciler
+        # Gotenberg 衍生映像（官方 Gotenberg + 全字庫正楷體）；tag 是 content-addressed 的 `gt-<16 位雜湊>`。
+        - alias: gotenberg
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/gotenberg
+          commonUpdateSettings:
+            updateStrategy: newest-build
+            allowTags: "regexp:^gt-[0-9a-f]{16}$"
+          manifestTargets:
+            kustomize:
+              name: gotenberg
         # Keycloak 的 tag 是版本號（`<KC 版本>-events-<keycloak-events 版本>`），同一個 tag 會隨
         # base 映像重建而換 digest：追這個 tag 的 digest。版本升級（tag 改變）時改這裡的 imageName。
         # base 已把 `kc` 換成完整 registry 路徑，overlay 的 `images:` 以完整路徑覆寫。

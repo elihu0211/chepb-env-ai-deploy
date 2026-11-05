@@ -209,11 +209,26 @@ spec:
 
         # 趨勢預測：門檻式告警抓不到「還在健康區間但正以每小時數 GB 下滑」的情況。
         # 目標是「預測跨過 kubelet 軟驅逐門檻（剩 20%）」，不是預測填滿——驅逐發生在填滿之前很久。
-        # 短視窗＋短地平線抓突發（映像堆積、評測批次、匯入暴衝）；長視窗＋長地平線抓緩慢爬升。
-        # predict_linear 對映像拉取造成的短暫尖峰敏感，所以視窗放到 6h／12h 並要求持續 1h／2h。
+        #
+        # 預測的對象是「下緣」，不是原始可用空間：kubelet 映像回收（imageGCHighThresholdPercent 70
+        # ／imageGCLowThresholdPercent 60，即剩 30% 時開始回收、回收到剩 40%）讓這顆碟的可用空間
+        # 呈鋸齒——一天內從約 155GiB 緩降到約 125GiB，回收一啟動又拉回 155GiB。對原始序列做 6h／12h
+        # 線性外推，會把鋸齒的下降段當成持續下降（2026-11-05 實測：近 14 天舊 24h 寫法響過 5 段，
+        # 只有 11/02 那段是真的持續下滑；另外 4 段——10/30 14:21 一次性 30GiB 階躍、11/03 18:46／
+        # 11/04 23:16／11/05 21:01 三段鋸齒下降——響起時（含 for: 1h）可用空間在 128GiB 以上，
+        # 離驅逐線 49GiB 以上）。
+        # 回收壓得住的下滑不會讓下緣往下掉；下緣往下掉才表示回收之外有東西在長（PVC、匯入、日誌）。
+        #
+        # 寫法：min_over_time(...[24h]) 取過去 24 小時的滾動最小值（涵蓋一整個鋸齒週期，所以鋸齒下
+        # 緣是平的，真實下滑則因為單調而原樣被保留），再用子查詢取這條下緣序列做 predict_linear。
+        # 前提是鋸齒週期不超過 24h；回收週期被拉長到一天以上時，這個前提要回來重看。
+        # 取捨：窗口變長，偵測延遲也變長——2026-11-02 的真實下滑（約 4GiB/h，從 08:00 起）舊寫法
+        # 13:16 響、新寫法 23:33 響（皆含 for: 1h），新寫法響起時剩約 130GiB、離 20% 線約 51GiB，
+        # 以那個速度還有約 12 小時。
+        # 窗口內的階躍（單次大量寫入）也會被外推成斜率，所以那次事件之後兩條規則各響到階躍滑出窗口。
         - alert: NodeDataDiskEvictionProjectedWithin24h
           expr: |
-            predict_linear(node_filesystem_avail_bytes{mountpoint="/data",fstype!~"tmpfs|overlay|ramfs|squashfs|fuse.*"}[6h], 24 * 3600)
+            predict_linear(min_over_time(node_filesystem_avail_bytes{mountpoint="/data",fstype!~"tmpfs|overlay|ramfs|squashfs|fuse.*"}[24h])[24h:15m], 24 * 3600)
               < 0.20 * node_filesystem_size_bytes{mountpoint="/data",fstype!~"tmpfs|overlay|ramfs|squashfs|fuse.*"}
           for: 1h
           labels:
@@ -221,13 +236,14 @@ spec:
           annotations:
             summary: "Node /data projected to hit the kubelet eviction threshold within 24h"
             description: >-
-              Node {{ $labels.instance }} 的 {{ $labels.mountpoint }} 依過去 6 小時趨勢，24 小時內可用空間會
-              跌破 20%（kubelet imagefs 軟驅逐門檻）。
+              Node {{ $labels.instance }} 的 {{ $labels.mountpoint }} 依過去 24 小時可用空間的下緣趨勢（扣除映像回收的鋸齒），
+              24 小時內可用空間會跌破 20%（kubelet imagefs 軟驅逐門檻）。
               找出是誰在寫：SeaweedFS（langfuse 事件桶）、Langfuse ClickHouse、containerd 映像。
 
+        # 慢性成長：下緣窗口 2 天、外推 3 天。同樣吃下緣，回收鋸齒不會讓它響。
         - alert: NodeDataDiskEvictionProjectedWithin3d
           expr: |
-            predict_linear(node_filesystem_avail_bytes{mountpoint="/data",fstype!~"tmpfs|overlay|ramfs|squashfs|fuse.*"}[12h], 3 * 24 * 3600)
+            predict_linear(min_over_time(node_filesystem_avail_bytes{mountpoint="/data",fstype!~"tmpfs|overlay|ramfs|squashfs|fuse.*"}[24h])[2d:30m], 3 * 24 * 3600)
               < 0.20 * node_filesystem_size_bytes{mountpoint="/data",fstype!~"tmpfs|overlay|ramfs|squashfs|fuse.*"}
           for: 2h
           labels:
@@ -235,8 +251,8 @@ spec:
           annotations:
             summary: "Node /data projected to hit the kubelet eviction threshold within 3 days"
             description: >-
-              Node {{ $labels.instance }} 的 {{ $labels.mountpoint }} 依過去 12 小時趨勢，3 天內可用空間會
-              跌破 20%（kubelet imagefs 軟驅逐門檻）。這是慢性成長訊號：某個元件沒有保留期或保留期過長。
+              Node {{ $labels.instance }} 的 {{ $labels.mountpoint }} 依過去 2 天可用空間的下緣趨勢（扣除映像回收的鋸齒），
+              3 天內可用空間會跌破 20%（kubelet imagefs 軟驅逐門檻）。這是慢性成長訊號：某個元件沒有保留期或保留期過長。
 
     - name: chepb.argocd
       rules:

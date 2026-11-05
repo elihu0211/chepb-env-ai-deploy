@@ -1,0 +1,187 @@
+# Unit tests for the trend alerts' immunity to kubelet image-GC sawtooth (chepb-alerts.yaml → chepb.node).
+# Run: uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh (CI: promtool-rules job)
+#
+# Split from data-disk-early-warning.test.yaml on purpose: these series are days long and the trend
+# rules run a 24h/2d subquery on every evaluation, so at the 1m evaluation interval of that file they
+# took ~50s locally and tripped the CI job's . Here samples and evaluations are 15m apart
+# (same results, ~15x cheaper). Keep this file's evaluation_interval at 15m; every eval_time must be a
+# multiple of it.
+rule_files:
+  - chepb-alerts.yaml
+
+evaluation_interval: 15m
+
+tests:
+  # ── kubelet 映像回收鋸齒：兩條趨勢告警都不響 ───────────────────────────────────────
+  # 2026-11-05 正式區 /data（/dev/vdb，421608472576 B）的實況：imageGC 70%→60% 讓可用空間每天
+  # 從約 155GiB 掉到約 125GiB（傍晚起一次快速下降、夜間緩降、清晨再掉一點），回收一啟動又拉回
+  # 155GiB。下面這條序列照該形狀每 24h 一輪（6h 持平 155→153、8h 降到 127、8h 緩降到 125、
+  # 2h 降到 121，然後被回收拉回 155），共 6 輪。
+  # 舊寫法（對原始序列做 6h／12h 外推）在這條序列上，72h～141h 的 70 個整點評估裡有 18 個讓 24h
+  # critical 響著、28 個讓 3d warning 響著；新寫法吃 24h 滾動下緣，下緣是平的，全程不響。
+  # 前 72h 是暖機（24h 下緣 + 2d 子查詢視窗要填滿），評估從 72h 起每 3h 一次，涵蓋整個週期的各個相位。
+  # 注意這條序列的下緣約 31～32% 可用，NodeDataDiskBelowEarlyWarning 會依水位響，與本案例無關。
+  - interval: 15m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '421608472576x576'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7'
+    alert_rule_test:
+      - {eval_time: 72h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 72h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 75h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 75h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 78h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 78h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 81h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 81h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 84h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 84h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 87h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 87h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 90h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 90h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 93h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 93h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 96h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 96h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 99h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 99h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 102h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 102h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 105h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 105h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 108h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 108h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 111h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 111h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 114h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 114h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 117h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 117h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 120h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 120h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 123h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 123h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 126h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 126h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 129h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 129h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 132h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 132h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 135h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 135h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 138h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 138h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+      - {eval_time: 141h, alertname: NodeDataDiskEvictionProjectedWithin24h, exp_alerts: []}
+      - {eval_time: 141h, alertname: NodeDataDiskEvictionProjectedWithin3d, exp_alerts: []}
+
+  # ── 鋸齒底下的真實成長：回收壓不住時兩條都要響 ────────────────────────────────────
+  # 同一個鋸齒，但從 72h 起每天多吃 24GiB（回收只能拉回映像那一塊，這是回收之外的成長，例如
+  # PVC 或匯入）。下緣因此每天往下掉 24GiB，約 118h 時跌破 20% 線（kubelet 開始驅逐）。
+  # 趨勢告警必須在那之前響：24h critical 約 97h 響、3d warning 約 100h 響，領先約 18～21 小時。
+  - interval: 15m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '421608472576x672'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-361804310x23 157840048128-1168993115x31 121332826112-337709122x31 110595407872-882002213x7 140660178944-361804310x23 132070244352-1168993115x31 95563022336-337709122x31 84825604096-882002213x7 114890375168-361804310x23 106300440576-1168993115x31 69793218560-337709122x31 59055800320-882002213x7 89120571392-361804310x23 80530636800-1168993115x31 44023414784-337709122x31 33285996544-882002213x7'
+    alert_rule_test:
+      # 成長開始 18 小時，下緣才剛開始往下，24h critical 還沒到 for: 1h
+      - eval_time: 90h
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts: []
+      # 105h：剩 109.9GiB（28.0%），離 20% 線（約 118h）還有約 13 小時
+      - eval_time: 105h
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data projected to hit the kubelet eviction threshold within 24h"
+              description: "Node n1 的 /data 依過去 24 小時可用空間的下緣趨勢（扣除映像回收的鋸齒）， 24 小時內可用空間會跌破 20%（kubelet imagefs 軟驅逐門檻）。 找出是誰在寫：SeaweedFS（langfuse 事件桶）、Langfuse ClickHouse、containerd 映像。"
+      - eval_time: 105h
+        alertname: NodeDataDiskEvictionProjectedWithin3d
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data projected to hit the kubelet eviction threshold within 3 days"
+              description: "Node n1 的 /data 依過去 2 天可用空間的下緣趨勢（扣除映像回收的鋸齒）， 3 天內可用空間會跌破 20%（kubelet imagefs 軟驅逐門檻）。這是慢性成長訊號：某個元件沒有保留期或保留期過長。"
+
+  # ── 2026-11-02 真實下滑重播：持續單向下降要響 ──────────────────────────────────────
+  # 正式區 11/02 08:00 起可用空間從約 199GiB 以約 4.3GiB/h 單向下降（沒有回收介入），這裡
+  # 先持平 48h 再線性下降。24h critical 要在跌破 20% 線（下降開始後約 28h）之前響。
+  # 代價：窗口拉長，偵測比舊寫法晚約 10 小時（實況舊寫法 13:16、新寫法 23:33 響，皆含 for: 1h）；
+  # 下面 66h（下降開始後 18h）時剩 121.6GiB（31.0%），離 20% 線還有約 10 小時。
+  - interval: 15m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '421608472576x352'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '213674622976x191 213674622976-1154272461x159'
+    alert_rule_test:
+      # 下降開始後 8h：for: 1h 與窗口都還沒累積到足夠的斜率
+      - eval_time: 56h
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts: []
+      - eval_time: 66h
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data projected to hit the kubelet eviction threshold within 24h"
+              description: "Node n1 的 /data 依過去 24 小時可用空間的下緣趨勢（扣除映像回收的鋸齒）， 24 小時內可用空間會跌破 20%（kubelet imagefs 軟驅逐門檻）。 找出是誰在寫：SeaweedFS（langfuse 事件桶）、Langfuse ClickHouse、containerd 映像。"
+      - eval_time: 66h
+        alertname: NodeDataDiskEvictionProjectedWithin3d
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data projected to hit the kubelet eviction threshold within 3 days"
+              description: "Node n1 的 /data 依過去 2 天可用空間的下緣趨勢（扣除映像回收的鋸齒）， 3 天內可用空間會跌破 20%（kubelet imagefs 軟驅逐門檻）。這是慢性成長訊號：某個元件沒有保留期或保留期過長。"
+
+  # ── 慢性成長：只有 3d warning 響，24h critical 不響 ──────────────────────────────────
+  # 鋸齒底下每天多吃 8GiB：下緣每天掉 8GiB，24h 內不會碰到 20% 線，不該寄 critical；
+  # 但 3 天尺度會碰到（下緣約 121GiB，離 20% 線約 42GiB，要 5 天多才真的跌破，約 199h）。
+  - interval: 15m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '421608472576x672'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data",device="/dev/vdb",fstype="ext4",instance="n1"}'
+        values: '166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-93368854x23 164282499072-900557659x31 136365211648-69273666x31 134217728000-613566757x7 166429982720-182847340x23 162135015424-990036144x31 131354416469-158752151x31 126343621291-703045242x7 157840048128-182847340x23 153545080832-990036144x31 122764481877-158752151x31 117753686699-703045242x7 149250113536-182847340x23 144955146240-990036144x31 114174547285-158752151x31 109163752107-703045242x7 140660178944-182847340x23 136365211648-990036144x31 105584612693-158752151x31 100573817515-703045242x7'
+    alert_rule_test:
+      - eval_time: 150h
+        alertname: NodeDataDiskEvictionProjectedWithin24h
+        exp_alerts: []
+      # 150h：3d warning 約 130h 起響（領先約 69 小時），此刻離 20% 線還有約兩天
+      - eval_time: 150h
+        alertname: NodeDataDiskEvictionProjectedWithin3d
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              mountpoint: /data
+              device: /dev/vdb
+              fstype: ext4
+              instance: n1
+            exp_annotations:
+              summary: "Node /data projected to hit the kubelet eviction threshold within 3 days"
+              description: "Node n1 的 /data 依過去 2 天可用空間的下緣趨勢（扣除映像回收的鋸齒）， 3 天內可用空間會跌破 20%（kubelet imagefs 軟驅逐門檻）。這是慢性成長訊號：某個元件沒有保留期或保留期過長。"

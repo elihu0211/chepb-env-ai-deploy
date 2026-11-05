@@ -61,14 +61,15 @@ spec:
           preStop:
             exec:
               command: ["sleep", "5"]
-        # startupProbe 涵蓋冷啟動，避免 liveness 過早誤殺。比照 base seaweedfs。
+        # startupProbe 涵蓋冷啟動，避免 liveness 過早誤殺。探針分工與理由比照 base seaweedfs
+        # （startup／readiness 打 S3 gateway 的 /healthz，liveness 仍看 master）。
         startupProbe:
           httpGet:
-            path: /cluster/status
-            port: 9333
+            path: /healthz
+            port: 8333
           failureThreshold: 30
           periodSeconds: 10
-          timeoutSeconds: 1
+          timeoutSeconds: 3
         livenessProbe:
           httpGet:
             path: /cluster/status
@@ -79,12 +80,12 @@ spec:
           timeoutSeconds: 1
         readinessProbe:
           httpGet:
-            path: /cluster/status
-            port: 9333
+            path: /healthz
+            port: 8333
           initialDelaySeconds: 20
           periodSeconds: 10
           failureThreshold: 3
-          timeoutSeconds: 1
+          timeoutSeconds: 3
         resources:
           # mem 1Gi 在大檔批次併發 PUT 下被 OOMKill（10× 實測，SIGKILL 跳過 preStop flush →
           # 未落盤 blob 永久遺失 → parse 期 "can not find file from minio"）。

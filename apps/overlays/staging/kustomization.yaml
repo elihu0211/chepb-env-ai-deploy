@@ -569,13 +569,13 @@ replacements:
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-4c25a68483a9a5c5
+    newTag: bk-6557019de6cb3a6c
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
     newTag: fe-7510444014d29230
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-f24ebfb038f7973c
+    newTag: emb-bf4073325c8fcdd4
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
     newTag: bm-70f23f913c6bf94e

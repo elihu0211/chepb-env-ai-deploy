@@ -34,8 +34,13 @@ spec:
     spec:
       serviceAccountName: chepb-backend
       automountServiceAccountToken: false
-      # 必須大於一批頁的收尾時間（子行程回收、檢查點寫入）。取消時 worker 在批次邊界停下。
-      terminationGracePeriodSeconds: 120
+      # 這是 SIGTERM 到 SIGKILL 的上限，不是等待時間：worker 收到 SIGTERM 後在批次邊界停下（app 倉 !4727），
+      # 閒置的 worker 立刻結束；忙碌的要做完手上那一批（含檢查點寫入）。
+      # 120 → 300：staging 實測一批在 4 個行程搶 3 顆核時約 89 秒（平常 25–30 秒），SIGTERM 到 pod 消失 93 秒；
+      # 120 秒在這種負載下只剩約 30 秒餘裕，批次超過就被 SIGKILL，任務要等心跳逾時才回佇列。
+      # 300 約為高負載批次的 3 倍。不設到 900（批次逾時 kb_parse_batch_timeout_s）：卡死的批次本來就靠
+      # SIGKILL 加心跳回收，設高只會拉長縮容窗口。數字來自單次實測，沒有逐批耗時的 P99，之後有逐批日誌再校正。
+      terminationGracePeriodSeconds: 300
       imagePullSecrets:
         - name: chepb-registry-secret
       securityContext:

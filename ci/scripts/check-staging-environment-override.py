@@ -9,8 +9,8 @@ patch that (a) is registered in apps/overlays/staging/kustomization.yaml's
 ENVIRONMENT to a non-production value.
 
 2026-07-16 incident: chepb-cleanup-sessions had no such patch. Its staging pod
-ran with ENVIRONMENT=production, which made Settings() require NEO4J_PASSWORD
-(a production-only secret key; Neo4j has since been retired) -- BackoffLimitExceeded for 7+ days before
+ran with ENVIRONMENT=production, which made Settings() require a production-only
+secret key (since retired) -- BackoffLimitExceeded for 7+ days before
 anyone noticed (fixed in MR !3876). Every sibling sync/backfill CronJob already
 had this override; cleanup-sessions was the one silent gap. This check makes
 that class of gap fail CI instead of failing quietly in staging.

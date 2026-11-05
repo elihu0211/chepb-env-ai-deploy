@@ -36,7 +36,10 @@ data:
           # level=error）；同一事件也有 chepb_degradation_recorded_total 指標，但 prod 流量小，rate 類規則等不到
           # 樣本，絕對數的 count_over_time 才撐得住。
           #
-          # severity: critical——這是「使用者已經拿到失敗」的訊號，warning 不寄信就等於沒告警。
+          # severity：prod（namespace=chepb）是 critical——這是「使用者已經拿到失敗」的訊號，warning 不寄信
+          # 就等於沒告警。其他環境（staging）降為 warning（走日誌、不寄信）：2026-11-04 staging 上游變慢約 70 分鐘，
+          # 寄出 critical 信但沒有可處置的動作；staging 的上游問題仍看得到（日誌與 LLMUpstreamUnreachable）。
+          # 用 label 樣板依 namespace 決定，單一份規則兩區共用；prod 的值與原本相同。
           - alert: LLMDegradedByTimeout
             expr: |
               sum by (namespace) (count_over_time({namespace=~"chepb|chepb-staging",app="chepb-backend"} | json | event="degradation.recorded" | mode="fail_closed" | exc_kind="timeout" | stage=~"generate_.*" [30m])) >= 2
@@ -44,7 +47,7 @@ data:
               sum by (namespace) (count_over_time({namespace=~"chepb|chepb-staging",app="chepb-backend"} | json | event="degradation.recorded" | exc_kind="timeout" | stage="classify_and_extract.classify" [30m])) >= 3
             for: 1m
             labels:
-              severity: critical
+              severity: '{{ if eq $labels.namespace "chepb" }}critical{{ else }}warning{{ end }}'
             annotations:
               summary: 上游 LLM 逾時導致諮詢降級（{{ $labels.namespace }}）
               description: >-

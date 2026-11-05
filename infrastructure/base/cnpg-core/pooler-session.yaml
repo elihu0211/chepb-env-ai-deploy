@@ -12,6 +12,19 @@
 # 兩條車道是各自獨立的 PgBouncer 行程：一條車道被慢查詢塞滿，不會擠掉另一條。池以
 # (database, user) 為單位；同一個 role 在兩條車道各自有獨立的池，role 的 connectionLimit
 # 是兩條車道加總的 Postgres 端硬上限（見 cluster-postgres.yaml managed.roles）。
+#
+# 連線預算：池是「每個 Pooler 實例各一份」，default_pool_size 是**每實例**的值，
+# 兩個實例合計 2 × 10 = 20。算式（含 pooler-rw 那一份）見 pooler-rw.yaml 檔頭：
+#   keycloak（只走本 Pooler）：2 × 10 = 20，由 connectionLimit 10 在 Postgres 端收斂
+#   app：2 × (10 + 2) + 2 × 10 = 44 ≤ connectionLimit 60
+# 滾動更新同 pooler-rw：maxSurge 0，任何時刻最多 2 個行程。
+#
+# ⚠ 兩個實例只提供行程層級冗餘，不是跨節點 HA：兩個環境都是單節點，反親和只能是
+# preferred，兩個實例會落在同一節點。
+# ⚠ session 模式的連線在 client 斷線前不會歸還，Service 又是依「新連線」輪流分配：長壽命的
+# LISTEN 連線可能暫時偏向某一個實例。prod 7 天內 app 在本車道的後端連線 p99 約 8、最大 13～17
+# （兩實例合計上限 20），偏斜到單一實例超過 10 時 client 會排隊，最久 query_wait_timeout
+# 120s 才明確失敗。
 apiVersion: postgresql.cnpg.io/v1
 kind: Pooler
 metadata:
@@ -20,19 +33,27 @@ metadata:
 spec:
   cluster:
     name: chepb-postgres
-  instances: 1
+  instances: 2
+  # 同 pooler-rw：預設 25%／25% 在 2 個副本時更新期間會有 3 個行程，maxSurge 0 避免之。
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   type: rw
   pgbouncer:
     poolMode: session
     parameters:
+      # 每實例的 client 上限（兩實例各 200，單一實例要能在另一個重啟時獨自接下全部）。
       # session 模式下一個 client 佔一條後端連線直到斷線，所以 client 數＝後端連線需求：
       # backend 每 pod 每 worker 的 LISTEN 連線（HPA maxReplicas 4 × 2 workers × 少數 channel）、
       # parse-worker 的 PgQueuer、同時執行的 CronJob 與 Keycloak（KC_DB_POOL_MAX_SIZE=8）。
       # 200 遠高於實際，client 連線在 PgBouncer 端只佔幾 KB，不需要精算。
       max_client_conn: "200"
-      # 每個 (database, user) 最多 20 條後端連線。實際上限由各 role 的 connectionLimit 在
-      # Postgres 端再收一次（keycloak 10），不會因為這個值比 role 上限大而失控。
-      default_pool_size: "20"
+      # **每實例**、每個 (database, user) 最多 10 條後端連線，兩個實例合計 20（2026-11-05
+      # 由單實例的 20 對半，總量不變）。實際上限由各 role 的 connectionLimit 在 Postgres 端
+      # 再收一次（keycloak 10），不會因為這個值比 role 上限大而失控。
+      default_pool_size: "10"
       # 池滿時 client 排隊的上限。批次工作可以等，但不該無限等：超過就明確失敗，由 CronJob 的
       # restartPolicy／下一輪排程接手，不是在池裡默默卡到 activeDeadlineSeconds。
       query_wait_timeout: "120"
@@ -47,6 +68,16 @@ spec:
       labels:
         app: chepb-postgres-pooler-session
     spec:
+      # 同 pooler-rw：單節點下只在日後多節點時生效，preferred 避免第二個實例永遠 Pending。
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: chepb-postgres-pooler-session
       containers:
         - name: pgbouncer
           resources:

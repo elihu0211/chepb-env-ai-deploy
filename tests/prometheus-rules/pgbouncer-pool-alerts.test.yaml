@@ -4,7 +4,9 @@
 # 三種情境：
 #   rw-ok     基線——有 client 連著、後端連線用得少，不得告警。
 #   rw-wait   transaction 車道排隊：cl_waiting／maxwait 持續 > 0，後端連線用滿。
-#   sess-near session 車道後端連線貼近 default_pool_size 但還沒排隊：只該觸發 NearlyFull。
+#   sess-near session 車道後端連線貼近每實例 default_pool_size(10) 但還沒排隊：只該觸發 NearlyFull。
+#   sess-idle 同一條車道的第二個實例（池是每實例各一份）：閒置，不得被 sess-near 拖下水，
+#             證明告警是 by pod 評估而不是跨實例平均。
 # 另外 pgbouncer／postgres 這兩個內部 pool 即使排隊也不得告警（被排除）。
 rule_files:
   - pgbouncer-pool-alerts.yaml
@@ -29,18 +31,27 @@ tests:
       - series: 'cnpg_pgbouncer_pools_maxwait{namespace="chepb",pod="rw-1",database="litellm",user="litellm"}'
         values: '0 0 3x28'
       - series: 'cnpg_pgbouncer_pools_sv_active{namespace="chepb",pod="rw-1",database="litellm",user="litellm"}'
-        values: '2 2 20x28'
+        values: '2 2 12x28'
       - series: 'cnpg_pgbouncer_pools_sv_used{namespace="chepb",pod="rw-1",database="litellm",user="litellm"}'
         values: '0x30'
-      # ── sess-near：貼近上限但沒排隊（active 17 ＋ used 2 = 19） ──
+      # ── sess-near：貼近每實例上限(10)但沒排隊（active 8 ＋ used 1 = 9） ──
       - series: 'cnpg_pgbouncer_pools_cl_waiting{namespace="chepb",pod="sess-1",database="app",user="app"}'
         values: '0x30'
       - series: 'cnpg_pgbouncer_pools_maxwait{namespace="chepb",pod="sess-1",database="app",user="app"}'
         values: '0x30'
       - series: 'cnpg_pgbouncer_pools_sv_active{namespace="chepb",pod="sess-1",database="app",user="app"}'
-        values: '17x30'
+        values: '8x30'
       - series: 'cnpg_pgbouncer_pools_sv_used{namespace="chepb",pod="sess-1",database="app",user="app"}'
-        values: '2x30'
+        values: '1x30'
+      # ── sess-idle：同車道第二個實例，幾乎閒置 ──
+      - series: 'cnpg_pgbouncer_pools_cl_waiting{namespace="chepb",pod="sess-2",database="app",user="app"}'
+        values: '0x30'
+      - series: 'cnpg_pgbouncer_pools_maxwait{namespace="chepb",pod="sess-2",database="app",user="app"}'
+        values: '0x30'
+      - series: 'cnpg_pgbouncer_pools_sv_active{namespace="chepb",pod="sess-2",database="app",user="app"}'
+        values: '1x30'
+      - series: 'cnpg_pgbouncer_pools_sv_used{namespace="chepb",pod="sess-2",database="app",user="app"}'
+        values: '0x30'
       # ── 內部 pool 排隊：不得告警 ──
       - series: 'cnpg_pgbouncer_pools_cl_waiting{namespace="chepb",pod="rw-1",database="postgres",user="cnpg_pooler_pgbouncer"}'
         values: '1x30'
@@ -79,7 +90,7 @@ tests:
               database: litellm
             exp_annotations:
               summary: "PgBouncer 有 client 排隊（chepb/rw-1，db=litellm）"
-              description: "cl_waiting > 0 已持續 5 分鐘。先看 cnpg_pgbouncer_pools_sv_active 是否貼近 default_pool_size(20)： 貼近 → 評估加大 pool（注意 app role connectionLimit=60 是兩條車道加總上限）； 沒貼近 → 查長交易（pg_stat_activity 的 xact_start）。query_wait_timeout 是 transaction 10s／session 120s， 超過就會對 client 回錯。"
+              description: "cl_waiting > 0 已持續 5 分鐘。先看 cnpg_pgbouncer_pools_sv_active 是否貼近每實例 default_pool_size(10)： 貼近 → 評估加大 pool（注意池是每個 Pooler 實例各一份，各 role 的 connectionLimit 是 instances × 池大小的上限， 算式見 pooler-rw.yaml 檔頭）； 沒貼近 → 查長交易（pg_stat_activity 的 xact_start）。query_wait_timeout 是 transaction 10s／session 120s， 超過就會對 client 回錯。"
       # t=20m：NearlyFull 同時涵蓋「用滿且排隊」與「貼近但沒排隊」兩個 pool；基線 app 不在內。
       - eval_time: 20m
         alertname: PgBouncerPoolNearlyFull
@@ -91,7 +102,7 @@ tests:
               database: litellm
             exp_annotations:
               summary: "PgBouncer 後端連線池接近上限（chepb/rw-1，db=litellm）"
-              description: "使用中的後端連線 ≥ 18（default_pool_size=20）已持續 10 分鐘。session 車道可能是 CronJob 或 LISTEN 連線堆積；transaction 車道則先查長交易。"
+              description: "使用中的後端連線 ≥ 9（每實例 default_pool_size=10）已持續 10 分鐘。session 車道可能是 CronJob 或 LISTEN 連線堆積（Service 依新連線輪流分配，長壽命連線可能偏向某一個實例）； transaction 車道則先查長交易。"
           - exp_labels:
               severity: warning
               namespace: chepb
@@ -99,7 +110,7 @@ tests:
               database: app
             exp_annotations:
               summary: "PgBouncer 後端連線池接近上限（chepb/sess-1，db=app）"
-              description: "使用中的後端連線 ≥ 18（default_pool_size=20）已持續 10 分鐘。session 車道可能是 CronJob 或 LISTEN 連線堆積；transaction 車道則先查長交易。"
+              description: "使用中的後端連線 ≥ 9（每實例 default_pool_size=10）已持續 10 分鐘。session 車道可能是 CronJob 或 LISTEN 連線堆積（Service 依新連線輪流分配，長壽命連線可能偏向某一個實例）； transaction 車道則先查長交易。"
       # t=20m：sess-1 的 exporter 錯誤從 t=5m 起持續 15 分鐘 → 觸發；rw-1 正常。
       - eval_time: 20m
         alertname: PgBouncerMetricsCollectionFailing

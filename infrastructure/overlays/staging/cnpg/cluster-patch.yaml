@@ -74,8 +74,9 @@ spec:
           name: cnpg-staging-keycloak-secret
       # 20→25（staging 先行，下一支 MR 同步 base）：litellm 經 chepb-postgres Service
       # 走 PgBouncer（transaction pooling），同一 (db, user) 的伺服器端連線最多可開到
-      # default_pool_size(20)＋reserve_pool_size(5)=25，角色上限 20 會讓第 21 條被
-      # Postgres 以 too many connections for role 拒絕。Pooler CRD 沒有 per-database
+      # instances(2) × (default_pool_size(10)＋reserve_pool_size(2))=24（見 base/cnpg-core/
+      # pooler-rw.yaml 檔頭），角色上限必須不小於這個值，否則超過的那條會被 Postgres 以
+      # too many connections for role 拒絕。Pooler CRD 沒有 per-database
       # pool_size，max_user_connections 又是全域值（會連 app 一起壓到 20），所以對齊點
       # 放在角色上限。keycloak 直連 -rw，不受 pooler 上限影響。
       - name: litellm

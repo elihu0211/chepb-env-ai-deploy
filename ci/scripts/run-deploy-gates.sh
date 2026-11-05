@@ -72,6 +72,9 @@ run_check "LiteLLM Invariants" python3 ci/scripts/check-litellm-invariants.py
 run_check "Trivy Ignore Policy Format" python3 ci/scripts/check-trivy-ignore-policy.py
 run_check "CronJob Lifecycle Safety" python3 ci/scripts/check-cronjob-lifecycle-safety.py
 run_check "Workload Runtime Expectations" python3 ci/scripts/check-workload-runtime-expectations.py
+# ServiceMonitor 比不到 Service 時 Prometheus 不報錯，targets 就是 0、連 up==0 告警也不會響；
+# 這支比對渲染結果的 selector／endpoint port 與 Service 的 metadata.labels／ports。
+run_check "ServiceMonitor Targets" python3 ci/scripts/check-servicemonitor-targets.py
 
 # 3.5 應用契約：清單必須滿足各 overlay 所引用映像的契約。
 run_check "App Deploy Contract" python3 ci/scripts/check-app-deploy-contract.py

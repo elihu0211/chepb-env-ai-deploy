@@ -51,10 +51,10 @@ data:
     # 只在 bucket 不存在時才建立 — weed shell 連 master（127.0.0.1:9333）不經 S3 鑑權。
     # ⚠ `s3.bucket.create` 對已存在的 bucket **不是 no-op**：它整筆覆寫 bucket 的 filer entry
     # （mtime 更新、extended 屬性被清成空）。2026-09-29 實測：pod 重啟後 langfuse／chepb-docs
-    # 的 extended 為空，而沒被重建的 chepb-pg-backups 仍保有 owner；lifecycle 規則、owner、
+    # 的 extended 為空，而沒被重建的 chepb-pg-backups（已於 2026-11-06 隨 Postgres 備份一併移除）仍保有 owner；lifecycle 規則、owner、
     # 版本控制等都存在這個 extended 裡，等於每次重啟都把 langfuse 的 lifecycle 規則清掉，
-    # 要等下一次 ArgoCD sync 的 PostSync Job 才會補回來。其餘 bucket（chepb-pg-backups /
-    # chepb-etcd-backups）由各 client 既有資料沿用，不在此預建。
+    # 要等下一次 ArgoCD sync 的 PostSync Job 才會補回來。其餘 bucket（chepb-etcd-backups）
+    # 由各 client 既有資料沿用，不在此預建。
     # master 起來時 filer 通常還沒好：2026-09-29 實測啟動 log 有
     # "error: get filer configuration ... missing address"，此時 fs.ls 與 s3.bucket.create
     # 都會失敗（失敗訊息走 stdout、exit code 仍是 0）。所以「列不出來」不能當成「不存在」，
@@ -81,7 +81,7 @@ data:
     ensure_bucket "$BUCKET"
 
     # langfuse bucket 從未被任何既有 client 資料帶出來過（Langfuse 的 S3 event/media
-    # upload 是全新整合，不像 chepb-pg-backups 那樣有歷史資料讓 bucket 早已存在）。
+    # upload 是全新整合，不像 chepb-pg-backups（已移除）那樣有歷史資料讓 bucket 早已存在）。
     # staging 那邊的 overlay-specific configmap 早就補了這步（2026-08-14 之前），但沒有
     # 同步回這份 base，導致 prod（沒有自己的 seaweedfs overlay，直接吃 base）從未真正建立
     # 這個 bucket——langfuse-web 寫入 S3 event blob 一律 AccessDenied，OTLP ingestion 全部

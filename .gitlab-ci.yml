@@ -50,6 +50,9 @@ variables:
   IMG_KUBE_LINTER: "stackrox/kube-linter:v0.8.3-alpine@sha256:b8311611c27032d4922bc67719225e373e4a0ab0c767bbdcf5f20a9306b1a3bb"
   # 與程式碼庫 container-scan 同一版：promote-prod 沿用它的工具與門檻，升版兩邊一起升。
   IMG_TRIVY: "aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f"
+  # 只拿來跑 renovate-config-validator（slim 映像）。實際執行 Renovate 的是程式碼庫的排程 job，
+  # 設定檔相容性以它的版本為準；這裡不必追最新，驗證器過舊時再跟著那邊的 IMG_RENOVATE 對齊。
+  IMG_RENOVATE: "renovate/renovate:43.272.4@sha256:6aaa848f2e0660525a1a10bd6b24b8e5de806666915015eed1556a2b8eb283fc"
 
 # 排程 pipeline 只跑 audit 階段；其餘 job（沒有自己 rules 的）用這個模板排除。
 .not-on-schedule:
@@ -137,6 +140,25 @@ promtool-rules:
   script:
     # busybox sh，沒有 bash——run.sh 刻意寫成 POSIX sh。
     - timeout 2m sh tests/prometheus-rules/run.sh --prebuilt "$CI_PROJECT_DIR/prometheus-rules"
+
+# renovate.jsonc 的語法與 schema 檢查。設定壞掉時，程式碼庫每週的 renovate job 對本庫會失敗而變紅，
+# 所以在 MR 擋下。validator 需要 re2 native module 才會真的編譯 matchStrings 的 regex，因此用映像裡的版本，不用 npx。
+renovate-config:
+  stage: lint
+  timeout: 3m
+  needs: []
+  image:
+    name: $IMG_RENOVATE
+    entrypoint: [""]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - renovate.jsonc
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+      changes:
+        - renovate.jsonc
+  script:
+    - renovate-config-validator --strict renovate.jsonc
 
 # 設定類掃描：rendered/ 對 trivy 的 K8s 設定檢查（CRITICAL/HIGH）。豁免一律走 --ignore-policy
 # （rego 鎖「規則 ID＋資源」），不走 .trivyignore 的全域 ID——全域 ID 會連日後新增的工作負載一併豁免。

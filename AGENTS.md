@@ -54,6 +54,7 @@ uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 pr
 - **機密一律封印**：Secret 以 SealedSecret 進版控；明文來源以 SOPS 加密（`.sops.yaml`），編輯後用 `scripts/ops/reseal-secrets.sh <env>` 重新封裝。不提交明文。
 - **容量**：只改 `capacity/<cluster>.yaml`，ResourceQuota 的 `hard` 由 `check-*-quota-headroom.py --write` 寫回，見 [`capacity/README.md`](capacity/README.md)。
 - 升級含 CRD 的 Helm chart 時，先更新 CRD，再升級 operator。
+- **第三方映像與 Helm chart 版本由 Renovate 追蹤**（`renovate.jsonc`，由程式碼庫的每週排程 job 執行，大版本要在 Dependency Dashboard 勾選）。專案自建映像、LiteLLM（只釘 digest）與 `bitnamilegacy` 刻意排除；CNPG `imageName`、CI 的 `IMG_*` 不在追蹤範圍。Renovate 合併進 `main` 的改動同樣要等下一次晉升才進 prod。
 
 ## Safety
 
@@ -62,5 +63,5 @@ uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 pr
 
 ## Done when
 
-- `validate-kustomize.sh` 與 `run-deploy-gates.sh` 全綠，MR pipeline（`validate`、`kubeconform`、`kube-linter`、`trivy-config`、`promtool-rules`）全綠。
+- `validate-kustomize.sh` 與 `run-deploy-gates.sh` 全綠，MR pipeline（`validate`、`kubeconform`、`kube-linter`、`trivy-config`、`promtool-rules`，動到 `renovate.jsonc` 時加 `renovate-config`）全綠。
 - 只搬動或重構、不打算改變叢集狀態時：改動前後各 build root 的 `kubectl kustomize` 輸出逐位元組相同（`RENDER_OUT=… bash ci/scripts/validate-kustomize.sh` 兩次後 `diff -r`）。

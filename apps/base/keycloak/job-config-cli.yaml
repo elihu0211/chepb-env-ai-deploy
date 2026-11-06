@@ -64,9 +64,11 @@ spec:
       - name: keycloak-config-cli
         # adorsys keycloak-config-cli tag = "{cli-version}-{keycloak-version}".
         # Previous v6.4.1-26.0.7 不存在於 quay.io（v 前綴 + 該 version 組合無 tag）。
-        # Keycloak deployment 是 26.6.1，cli 最新支援 26.5.4（adorsys 釋出 lag）。
-        # Forward-compatible：cli 6.5.0 對 keycloak 26.6.x 可正常 import。
-        image: quay.io/adorsys/keycloak-config-cli:6.5.0-26.5.4@sha256:2d2a0663cf324379d9ffab896db8d00293cd0326151968b319cf166f6eec8fca
+        # adorsys 的 tag 末段是 cli 編譯所對的 Keycloak client 版本，不是支援上限：目前最新的 6.5.1 只出到 -26.5.5，
+        # 比我們的伺服器（26.7.x）舊，沒有更新的 tag 可追。以 Forward-compatible 使用：2026-11-06 本機演練
+        # （真實 realm 匯入檔 + 專案的 kc 建置方式）6.5.0-26.5.4 與 6.5.1-26.5.5 對 KC 26.7.0／26.7.5 皆 exit 0，
+        # 6.5.1-26.5.5 對 26.8.2 也 exit 0；upstream main 另有針對 26.7/26.8 的修正尚未發版，發版後再追。
+        image: quay.io/adorsys/keycloak-config-cli:6.5.1-26.5.5@sha256:0955d98c8a341898b7aa177477edf8a1e90569ae50bbe7598141c1270b773274
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false

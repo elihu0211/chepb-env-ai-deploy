@@ -135,6 +135,8 @@ spec:
           serviceAccountName: stale-job-reaper
           automountServiceAccountToken: true
           restartPolicy: Never
+          imagePullSecrets:
+            - name: chepb-registry-secret
           securityContext:
             runAsNonRoot: true
             seccompProfile:

@@ -580,6 +580,6 @@ images:
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/base-image-pin-reconciler
     newTag: pr-87a6286b3c4fcae2
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
-    newTag: 26.7.0-events-0.57
-    digest: sha256:f70d2ac10ca48570ffbed0f10e657f3958937ce128dd88ad95a7847b7452a969
+    newTag: 26.7.5-events-0.57
+    digest: sha256:5be966dfe3782428ce4be9bc6a2b27053ff7a7661e153afc5ef289b39e057a80
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc

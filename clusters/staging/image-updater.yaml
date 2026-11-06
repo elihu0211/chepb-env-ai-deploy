@@ -92,7 +92,7 @@ spec:
         # base 映像重建而換 digest：追這個 tag 的 digest。版本升級（tag 改變）時改這裡的 imageName。
         # base 已把 `kc` 換成完整 registry 路徑，overlay 的 `images:` 以完整路徑覆寫。
         - alias: kc
-          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc:26.7.0-events-0.57
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc:26.7.5-events-0.57
           commonUpdateSettings:
             updateStrategy: digest
           manifestTargets:

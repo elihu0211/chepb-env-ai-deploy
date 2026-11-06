@@ -69,10 +69,6 @@ spec:
             # PgQueuer 的連線（LISTEN）：session pooling 車道。
             - name: DATABASE_SESSION_URL
               value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
-            - name: KNOWLEDGE_BACKEND
-              value: postgres
-            - name: KNOWLEDGE_INGEST
-              value: worker
             - name: EMBEDDING_SERVICE_URL
               value: http://chepb-embedding:80
             # 互動佇列的全艦隊上限（PgQueuer 在資料庫層強制）。回填不設上限：每個副本一般通道同時只領一份，

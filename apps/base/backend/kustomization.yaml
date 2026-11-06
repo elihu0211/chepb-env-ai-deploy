@@ -29,9 +29,9 @@ configMapGenerator:
   - name: chepb-regulations-flags
     envs:
       - regulations-flags.env
-  - name: chepb-knowledge-backend
+  - name: chepb-retrieval-config
     envs:
-      - knowledge-backend.env
+      - retrieval.env
 
 resources:
   - serviceaccount.yaml

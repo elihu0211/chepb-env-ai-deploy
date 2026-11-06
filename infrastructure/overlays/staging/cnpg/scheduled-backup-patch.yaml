@@ -8,3 +8,9 @@ metadata:
   name: chepb-postgres-backup
 spec:
   schedule: "0 15 2 * * *"
+  # 備份方式隨 Cluster 一起從內建 barman 改為 Barman Cloud plugin（目的地由 Cluster 的
+  # plugins 與 ObjectStore 決定，這裡只指名 plugin）。只動 staging，prod 仍是預設的
+  # barmanObjectStore。
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

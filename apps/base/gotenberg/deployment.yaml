@@ -28,7 +28,9 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gotenberg
-          image: gotenberg/gotenberg:8@sha256:67097317623a503ba2a6a7e9ae8db6929a1f7e1bbd88077bacf2d325fbdab923
+          # 8.40.0（= 當下的 :8）。8.40.0 是 Gotenberg 8 的最後一版，9.x 發佈說明要求升級前先釘 :8；
+          # 9 尚未評估，之後的安全修補只會出在 9。換 digest 時一併核對 tag 與版本。
+          image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
           args:
             - gotenberg
             # ponytail: restart LibreOffice every 5 converts to prevent memory leak

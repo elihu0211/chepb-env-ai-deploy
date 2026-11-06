@@ -54,7 +54,6 @@ transitional := [
 	{"id": "KSV-0014", "msg": `^Container 'litellm-proxy' of Deployment 'litellm-proxy' `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/11"},
 	{"id": "KSV-0014", "msg": `^Container 'run-prisma-migrate' of Deployment 'litellm-proxy' `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/11"},
 	{"id": "KSV-0014", "msg": `^Container 'modsecurity-crs' of Deployment 'chepb-waf' `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/11"},
-	{"id": "KSV-0014", "msg": `^Container 'reaper' of CronJob 'stale-job-reaper' `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/11"},
 
 	# KSV-0109 ConfigMap 疑似存放 secret（待審查；目前看來皆為字樣誤判）
 	{"id": "KSV-0109", "msg": `^ConfigMap 'chepb-regulations-flags(-[a-z0-9]{10})?' in '(chepb|chepb-staging)' namespace `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/13"},

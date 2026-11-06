@@ -12,10 +12,15 @@ spec:
   # 新式 tag＋digest：`18.6-system-bookworm` 的 digest 與不可變的
   # `18.6-202609210816-system-bookworm` 相同（skopeo 核對，staging 已用同一 digest
   # 跑過並驗證 WAL 歸檔正常）。
-  # 選 system 變體的原因是 backup.barmanObjectStore（CNPG 內建 barman）需要映像內的
-  # barman-cloud 執行檔。2026-11-06 起 Postgres 備份與 WAL 歸檔整個移除（DR 模型是
-  # rebuild-from-source，不備份），barman-cloud 不再被使用，system 變體（上游已標棄用）
-  # 沒有繼續留著的理由；換 standard 是另一次映像變更（會重啟單實例 pod），這次沒做。
+  # 變體：2026-11-06 起用 standard。CNPG 官方文件：system 映像已棄用、隨內建 Barman Cloud
+  # 退場（目前仍可用），官方建議 minimal／standard。原本選 system 是因為
+  # backup.barmanObjectStore（CNPG 內建 barman）需要映像內的 barman-cloud 執行檔；Postgres
+  # 備份與 WAL 歸檔已整個移除（DR 模型是 rebuild-from-source），它不再被使用。standard 的
+  # 檔案清單是 system 的子集（少 python3.11 與 barman-cloud），兩區所有資料庫 collation 皆為 C。
+  # 換映像會重啟單實例 pod：測試區追 main，合併後自動換；正式區由 prod overlay 暫時釘在舊的
+  # system 映像，等使用者排好時間窗再移除那個釘子（infrastructure/overlays/prod/kustomization.yaml），
+  # 這樣 base 的改動不會搭無關的 promote 順風車重啟 prod Postgres。
+  # https://cloudnative-pg.io/docs/devel/ 的 Container images（Operands）
   # 沒有 spec.backup 時 CNPG 仍維持 archive_mode=on、archive_command 照舊指向
   # `/controller/manager wal-archive`，該指令在沒有備份設定時直接回報成功（實測
   # langfuse-postgres：無備份設定，archive_mode=on，pg_stat_archiver failed_count 0），
@@ -29,17 +34,16 @@ spec:
   #
   # 2026-09-30 加入 PostGIS（陳情地點解析與空間比對）：映像由 postgresql 換成同組織的
   # postgis 映像。它以 postgresql:18.6-system-bookworm 為底再多裝 postgresql-18-postgis-3
-  # 3.6.4 與 pgrouting；pgvector、pgaudit、pg-failover-slots 與 barman-cloud 皆保留
-  # （映像歷史核對，PG_VERSION／EXTENSIONS 建置參數與 system 變體相同），所以上面 system
-  # 變體的選擇理由原封不動成立。PG 仍是 18.6，換映像重啟即可，不需 pg_upgrade。
-  # 浮動 tag `18.6-3.6.4-system-bookworm` 的 digest 與不可變的
-  # `18.6-3.6.4-202609281652-system-bookworm` 相同。
+  # 3.6.4 與 pgrouting；pgvector、pgaudit、pg-failover-slots 皆保留（映像歷史核對，
+  # PG_VERSION／EXTENSIONS 建置參數與 system 變體相同）。PG 仍是 18.6，換映像重啟即可，
+  # 不需 pg_upgrade。現用 standard 變體：浮動 tag `18.6-3.6.4-standard-bookworm` 的 digest
+  # 與不可變的 `18.6-3.6.4-202610261018-standard-bookworm` 相同（crane digest 核對）。
   # 換映像只讓 .so 可用，DB 內要有 PostGIS 還需要 database-app.yaml 的 extensions 宣告
   # （CNPG operator 以 superuser 執行 CREATE EXTENSION，app 角色沒有這個權限）。
   # PostGIS 升版不是換映像就完成：DB 內已安裝的 extension 版本不會自動跟上，
   # 要另跑 ALTER EXTENSION postgis UPDATE（可用 Database.spec.extensions[].version 管理）。
   # https://github.com/cloudnative-pg/postgis-containers
-  imageName: ghcr.io/cloudnative-pg/postgis:18.6-3.6.4-system-bookworm@sha256:229c3a4991ccb3ce1322a2f9f552feb2f58624df8dba2eed50a33dc0c597a3af
+  imageName: ghcr.io/cloudnative-pg/postgis:18.6-3.6.4-standard-bookworm@sha256:f82ef0c5c838794709f5dda2df41acbef1b76006cfc967645b615762251d164f
 
   affinity:
     podAntiAffinityType: preferred

@@ -327,19 +327,19 @@ replacements:
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-5b878bad97bb8603@sha256:06a3572a71ffc3713b75009c10117c2bfc310adb0e0523adc753198189ff3ec8
+    newTag: bk-014e0659bc2482b9@sha256:8f5a09593709f3465bc39fdb50f353e90f1cebbf3bbe40eb8234d81c3cc17a50
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
     newTag: fe-7510444014d29230@sha256:079161e8e3e5c446c14c29667fdb6d68dd40374653059fc342e5b61e47629a8a
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-733a1c436a841ad2@sha256:ca63d228f66dcd76dd0434aa179e85bd0a258d421cefa4b2612769e8da50c25b
+    newTag: emb-8ba3c0b04a825670@sha256:3490111a4f9e97e036cf87f3e10177c469a9407b57c0d3e3077dd651afcf8770
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
     newTag: bm-70f23f913c6bf94e@sha256:25d4e070db2ce73ef28098d168f7b448cedf2f497a7b2cd67c8dea732cdfcd60
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-634c35031e95c229@sha256:262192f8462b3dcbed7bc0ff993c4128e0ae50819cb236dc2a15eae481c0a130
+    newTag: pw-85ae55d4019c7d28@sha256:5ae03e3d368872511af2ad053b1c7a7c6c84b568ed2ce5fa69bc79f6ae4420d0
   - name: base-image-pin-reconciler
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/base-image-pin-reconciler
     newTag: pr-87a6286b3c4fcae2@sha256:638c5befe2537ff92f34d06d119cd98592c17fe486b14b612d9cb8d814ee8606

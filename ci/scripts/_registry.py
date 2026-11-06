@@ -50,12 +50,32 @@ def _credentials() -> tuple[str, str]:
     return "oauth2", proc.stdout.strip()
 
 
+class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
+    """跨 host redirect（如 GitLab Container Registry 302 導向 GCS Presigned URL）時剝除 Authorization header，避免 GCS 噴 401。"""
+
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> urllib.request.Request | None:
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        old_host = urllib.parse.urlsplit(req.full_url).netloc
+        new_host = urllib.parse.urlsplit(newurl).netloc
+        if old_host != new_host:
+            # 移除不分大小寫的 authorization header
+            auth_keys = [k for k in new_req.headers if k.lower() == "authorization"]
+            for k in auth_keys:
+                del new_req.headers[k]
+        return new_req
+
+
+_OPENER = urllib.request.build_opener(_StripAuthOnRedirect)
+
+
 def _open(url: str, headers: dict[str, str], attempts: int = 3) -> tuple[bytes, Any]:
     # gitlab.com 的 jwt/auth 連續取 token 時偶發 401（同一請求重試即成功），所以 401 也重試；
     # 次數有限，真的沒權限仍會失敗。
     for attempt in range(1, attempts + 1):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+            with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
                 return resp.read(), resp.headers
         except urllib.error.HTTPError as exc:
             # 404 是確定的答案（manifest 不存在），重試只會多等；其餘狀態碼（含偶發 401）照常重試。

@@ -106,9 +106,6 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: stale-job-reaper
-  annotations:
-    ignore-check.kube-linter.io/run-as-non-root: "沿用 containerd-image-prune 同款需求：alpine/k8s 沒內建 jq，需 runtime apk add 安裝，non-root 無寫入 /etc/apk 權限"
-    ignore-check.kube-linter.io/no-read-only-root-fs: "同上，apk add 需要可寫的 root fs"
 spec:
   schedule: "0 * * * *"
   timeZone: "Etc/UTC"
@@ -120,7 +117,7 @@ spec:
     spec:
       backoffLimit: 1
       # 180s（原 120s）：第二段多出一次跨 6 種資源的 list 與逐個候選 ConfigMap 的
-      # get，仍遠低於這個上限，留餘裕給 apk add 與 API server 偶發慢回應。
+      # get，仍遠低於這個上限，留餘裕給 API server 偶發慢回應。
       activeDeadlineSeconds: 180
       podFailurePolicy:
         rules:
@@ -139,13 +136,24 @@ spec:
           automountServiceAccountToken: true
           restartPolicy: Never
           securityContext:
+            runAsNonRoot: true
             seccompProfile:
               type: RuntimeDefault
           containers:
             - name: reaper
-              # 沿用 argocd-sync-watchdog 同一顆 image／同款 runtime apk add jq 方式
-              # （見該檔案），維持一致，不另外評估新的 securityContext 限制組合。
-              image: alpine/k8s:1.36.2@sha256:44ef4942e171939b9c665a4a84beb80e2dcdb9a24330d4651cfdfd2e9deecc47
+              image: registry.gitlab.com/thuaisse-lab/chepb-1150011621/ci-tool:ct-74ccc7a104f0efa6@sha256:f42554235603505956ccb768a449d74f00a9d679e29f81455373a7c9a62d5efc
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
               env:
                 - name: STALE_THRESHOLD_SECONDS
                   value: "172800"
@@ -159,7 +167,6 @@ spec:
                 - -c
                 - |
                   set -eu
-                  command -v jq >/dev/null 2>&1 || apk add --no-cache jq
                   NOW=$(date -u +%s)
 
                   # 從任意 K8s 物件遞迴挖出它引用到的 ConfigMap 名稱。用 `..` 而不是
@@ -282,3 +289,6 @@ spec:
                   memory: "96Mi"
                 limits:
                   memory: "192Mi"
+          volumes:
+            - name: tmp
+              emptyDir: {}

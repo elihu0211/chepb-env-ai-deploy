@@ -19,5 +19,5 @@ resources:
 images:
   - name: kc
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
-    newTag: 26.7.0-events-0.57
-    digest: sha256:7fcac94877a3b0162f5ea055bfd71404e117b3d2722a1ebf216474b0a8f7d9d9
+    newTag: 26.7.5-events-0.57
+    digest: sha256:5be966dfe3782428ce4be9bc6a2b27053ff7a7661e153afc5ef289b39e057a80

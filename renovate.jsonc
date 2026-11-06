@@ -1,0 +1,92 @@
+// Renovate 設定：追蹤本庫清單裡的第三方映像與 Argo CD Application 的 Helm chart 版本。
+// 驗證：renovate-config-validator --strict renovate.jsonc（CI job：renovate-config）。
+//
+// 執行者不是本庫：程式碼庫（thuaisse-lab/chepb-1150011621）的每週排程 renovate job 以 autodiscover 掃到本庫，
+// 令牌與排程都在那邊（security/docs/renovate-operations.md），本庫只放設定。要讓它掃到本庫，程式碼庫的
+// RENOVATE_AUTODISCOVER_FILTER 必須含 thuaisse-lab/chepb-deploy；本庫已有設定檔，所以不會出 onboarding MR。
+//
+// 合併進 main 的下場：staging 立即同步；prod 要等下一次 promote-prod，且 promote 會一次帶上自上次晉升以來
+// main 上的全部改動（含這裡合併的）。所以自動合併只開給低風險類別，其餘一律人工看過再合併。
+{
+  "extends": [
+    "config:best-practices"
+  ],
+  "timezone": "Asia/Taipei",
+  // 與程式碼庫相同：窗口落在其週排程 pipeline 觸發之前（不用 schedule:weekly，理由見該庫 renovate.jsonc）。
+  "schedule": ["before 6am on Monday"],
+  "labels": ["renovate", "dependencies"],
+  // 預設不自動合併；下面的 packageRules 只替 digest／pin／patch 開例外。
+  "automerge": false,
+  "platformAutomerge": true,
+  "minimumReleaseAge": "3 days",
+  // 只開這兩個 manager：
+  // - kubernetes：清單裡寫死 tag／digest 的 `image:`。
+  // - argocd：Application 的 Helm chart `targetRevision`。
+  // kustomize 不開：它讀的是 overlay `images:`，那裡全是專案自建映像，由 Image Updater（staging）與
+  // promote-prod（prod）寫入，Renovate 不該碰。dockerfile／gitlabci 不開：本庫沒有 Dockerfile，
+  // CI 工具映像（IMG_*）寫在變數裡、內建 gitlabci manager 讀不到，也不在這次範圍。
+  "enabledManagers": ["kubernetes", "argocd"],
+  "kubernetes": {
+    // 無預設檔案樣式，必須自己指定。clusters/ 不放 workload，不用掃。
+    "managerFilePatterns": ["/^(apps|infrastructure)/.+\\.ya?ml$/"]
+  },
+  "argocd": {
+    // 只放有 Helm chart source 的 Application。chepb-root／ApplicationSet 與各 Application 的 git source
+    // 追的是本庫自己的 main／prod/v* tag，不是依賴。
+    "managerFilePatterns": ["/^clusters/(staging|prod)/application-.+\\.ya?ml$/"]
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["security", "renovate"],
+    "minimumReleaseAge": null,
+    // 弱點修補即使需要大版本也不等 Dashboard 勾選
+    "dependencyDashboardApproval": false
+  },
+  "packageRules": [
+    {
+      "description": "大版本升級先在 Dependency Dashboard 勾選才開 MR，且永不自動合併（例：Gotenberg 9 要求升級前先釘 :8、Langfuse chart 1→2 要走遷移計畫）",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true,
+      "automerge": false
+    },
+    {
+      "description": "低風險更新於 CI 通過後自動合併：digest／pin／patch，且目前版本 >=1.0（0.x 的 minor 就可能有破壞性變更，且其 patch 不保證）。浮動 tag（如 gotenberg:8）的更新就是 digest 更新",
+      "matchUpdateTypes": ["digest", "pin", "patch"],
+      "matchCurrentVersion": "!/^0/",
+      "automerge": true
+    },
+    {
+      "description": "資料層與狀態型元件一律人工合併：SeaweedFS 是知識庫來源檔、Langfuse 事件與 etcd 快照的唯一落點（單副本，重啟會短暫中斷上傳）；Valkey 是佇列與快取；Langfuse chart 動到整個觀測資料層。升版前先讀發佈說明，在 staging 驗證",
+      "matchPackageNames": ["chrislusf/seaweedfs", "valkey/valkey", "langfuse"],
+      "automerge": false
+    },
+    {
+      "description": "專案自建映像不交給 Renovate：由程式碼庫 CI 建置，tag 由 Image Updater（staging）與 promote-prod（prod）寫入。清單裡用短名（kustomize images: 會換成完整路徑）的 image: 也一併排除，否則會被當成 Docker Hub 的同名映像去查",
+      "matchPackageNames": [
+        "registry.gitlab.com/thuaisse-lab/chepb-1150011621/**",
+        "backend",
+        "frontend",
+        "embedding",
+        "basemap",
+        "parse-worker",
+        "base-image-pin-reconciler",
+        "kc"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "LiteLLM 只釘 digest、沒有 tag（版本要靠反查 digest 才知道），Renovate 對這種釘法會追 latest。LiteLLM 的版本由人決定（官方建議釘 vX.Y.Z 或 digest），不交給 Renovate",
+      "matchPackageNames": ["ghcr.io/berriai/litellm-non_root"],
+      "enabled": false
+    },
+    {
+      "description": "bitnamilegacy 已凍結（Bitnami 公告不再有更新），Langfuse 內建資料層正在規劃遷移到上游維護的方案，期間不追蹤",
+      "matchPackageNames": ["docker.io/bitnamilegacy/**"],
+      "enabled": false
+    }
+  ],
+  "prConcurrentLimit": 2,
+  "prHourlyLimit": 2,
+  "branchConcurrentLimit": 2,
+  "rebaseWhen": "conflicted"
+}

@@ -117,20 +117,12 @@ spec:
     limits:
       cpu: "2"
       memory: 3Gi
-  # 備份與 WAL 歸檔：內建 barmanObjectStore → Barman Cloud plugin（ObjectStore 見
-  # objectstore.yaml，內容由原 barmanObjectStore 與 retentionPolicy 逐項翻過去）。
-  # 內建 barman 自 CNPG 1.26 棄用、1.32 移除，operator 升到 1.32 前必須先遷。
-  # 只動 staging；prod 追 `prod/v*` tag、仍用內建 barman，正式區切換另排時間窗
-  # （會多一個 plugin sidecar 而重建單實例 pod，約 3 分鐘中斷）。
-  # 同一個原子改動內：移除 barmanObjectStore／retentionPolicy（merge patch 的 null＝刪
-  # key；base 的 `target: prefer-standby` 保留）並加入 plugins，否則兩套歸檔並存。
-  # serverName 必須維持 chepb-postgres＝現有備份目錄，才接得上既有的備份與 WAL 時間線。
   backup:
-    barmanObjectStore: null
-    retentionPolicy: null
-  plugins:
-    - name: barman-cloud.cloudnative-pg.io
-      isWALArchiver: true
-      parameters:
-        barmanObjectName: chepb-postgres-backups
-        serverName: chepb-postgres
+    barmanObjectStore:
+      destinationPath: s3://chepb-staging-pg-backups/
+      endpointURL: http://staging-seaweedfs.chepb-staging.svc.cluster.local:8333
+      s3Credentials:
+        accessKeyId:
+          name: cnpg-staging-s3-secret
+        secretAccessKey:
+          name: cnpg-staging-s3-secret

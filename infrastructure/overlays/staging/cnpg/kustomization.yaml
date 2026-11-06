@@ -3,7 +3,6 @@ kind: Kustomization
 resources:
   - networkpolicy.yaml
   - cnpg-apiserver-cilium.yaml
-  - objectstore.yaml
   # cluster.yaml/pooler-rw.yaml/database-litellm.yaml/
   # scheduled-backup.yaml 原本各自是 base/datastores/ 對應檔案的獨立副本，靠人工
   # 保持同步（2026-07-21 refactor：改引用共用的 base/cnpg-core/ + patches 覆蓋

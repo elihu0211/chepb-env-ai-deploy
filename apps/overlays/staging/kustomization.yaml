@@ -575,7 +575,7 @@ images:
     newTag: fe-7510444014d29230
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-bf4073325c8fcdd4
+    newTag: emb-733a1c436a841ad2
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
     newTag: bm-70f23f913c6bf94e

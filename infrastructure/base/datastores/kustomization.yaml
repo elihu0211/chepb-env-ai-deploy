@@ -4,7 +4,7 @@ resources:
   - services.yaml
   - configmap-seaweedfs.yaml
   - sealedsecret-seaweedfs-s3.yaml
-  # Cluster/Pooler/Database/ScheduledBackup CNPG 資源搬到 ../cnpg-core（2026-07-21
+  # Cluster/Pooler/Database CNPG 資源搬到 ../cnpg-core（2026-07-21
   # refactor），staging overlay 現在引用同一份 base 再 patch 差異欄位，不再各自維護
   # 獨立副本手動同步。
   - ../cnpg-core

@@ -12,17 +12,16 @@ spec:
   # 新式 tag＋digest：`18.6-system-bookworm` 的 digest 與不可變的
   # `18.6-202609210816-system-bookworm` 相同（skopeo 核對，staging 已用同一 digest
   # 跑過並驗證 WAL 歸檔正常）。
-  # 選 system 變體：backup.barmanObjectStore（CNPG 內建 barman）需要映像內的
-  # barman-cloud 執行檔，standard／minimal 不含，換過去 WAL 歸檔就斷。system 已被
-  # 上游標為棄用、隨內建 barman 一起退場。
-  # 內建 barman 自 CNPG 1.26 起棄用；官方文件（devel）寫明 1.31 是最後一個還帶它的
-  # minor，1.32.0 起移除（移除時程曾由 1.30.0 延到 1.31.0 再到 1.32.0，此處舊版寫
-  # 「1.30.0 已移除」已不成立）。所以 operator 在 1.29→1.30／1.31 之間升級不需要先遷，
-  # 升到 ≥1.32 之前才必須先遷到 Barman Cloud plugin，屆時本映像一併改 standard。
-  # 2026-11-05 實查：兩區 operator 都是 1.29.1，而 1.29.x 的 EOL 約 2026-09，已過期；
-  # operator 在 cluster-deploy，升級走那邊，不受上述遷移順序阻擋。
+  # 選 system 變體的原因是 backup.barmanObjectStore（CNPG 內建 barman）需要映像內的
+  # barman-cloud 執行檔。2026-11-06 起 Postgres 備份與 WAL 歸檔整個移除（DR 模型是
+  # rebuild-from-source，不備份），barman-cloud 不再被使用，system 變體（上游已標棄用）
+  # 沒有繼續留著的理由；換 standard 是另一次映像變更（會重啟單實例 pod），這次沒做。
+  # 沒有 spec.backup 時 CNPG 仍維持 archive_mode=on、archive_command 照舊指向
+  # `/controller/manager wal-archive`，該指令在沒有備份設定時直接回報成功（實測
+  # langfuse-postgres：無備份設定，archive_mode=on，pg_stat_archiver failed_count 0），
+  # WAL 照常回收、不堆積。archive_mode 屬 operator 固定參數，不能用 YAML 關掉。
+  # 內建 barman 自 CNPG 1.32 起移除；Cluster 沒有備份設定，operator 升級不再受它阻擋。
   # https://cloudnative-pg.io/docs/devel/supported_releases
-  # https://cloudnative-pg.io/docs/devel/appendixes/backup_barmanobjectstore/
   # rc1／18.0／18.6 catversion 同為 202506291，換映像重啟即可，不需 pg_upgrade；
   # 18.1–18.6 release notes 要求的手動步驟（ltree／btree_gist reindex、pgcrypto、
   # 非內建 logical decoding plugin）本庫皆未使用（staging 已查證 GIN reltuples 正常）。
@@ -35,10 +34,6 @@ spec:
   # 變體的選擇理由原封不動成立。PG 仍是 18.6，換映像重啟即可，不需 pg_upgrade。
   # 浮動 tag `18.6-3.6.4-system-bookworm` 的 digest 與不可變的
   # `18.6-3.6.4-202609281652-system-bookworm` 相同。
-  # ⚠ 這個映像是 9/28 重建的，比 9/21 的 postgresql 映像新一批：barman-cloud 由 3.19.1
-  # 變成 3.20.0（其餘建置參數不變）。這是本次換映像唯一會動到 WAL 歸檔工具的地方，
-  # staging 上線後先確認歸檔正常（Cluster ContinuousArchiving 條件與 archive 成功計數），
-  # 再 promote 到 prod。
   # 換映像只讓 .so 可用，DB 內要有 PostGIS 還需要 database-app.yaml 的 extensions 宣告
   # （CNPG operator 以 superuser 執行 CREATE EXTENSION，app 角色沒有這個權限）。
   # PostGIS 升版不是換映像就完成：DB 內已安裝的 extension 版本不會自動跟上，
@@ -81,8 +76,6 @@ spec:
     # CNPG CRD schema 要求 array 或整個 key 不存在，null 會被 kubeconform／
     # apply --dry-run=server 拒絕。）
     parameters:
-      archive_mode: "on"
-      archive_timeout: 5min
       checkpoint_completion_target: "0.9"
       dynamic_shared_memory_type: posix
       # 2026-10-21：1536MB→8GB。資源改為動態配置（見下方 resources），不再有 2Gi
@@ -147,7 +140,7 @@ spec:
       ssl_max_protocol_version: TLSv1.3
       ssl_min_protocol_version: TLSv1.3
       wal_buffers: 16MB
-      # 2026-10-31：開啟 lz4 WAL 壓縮，大幅降低 full_page_writes 與向量寫入時的 WAL 量及 S3 備份頻寬（sighup 生效）。
+      # 2026-10-31：開啟 lz4 WAL 壓縮，大幅降低 full_page_writes 與向量寫入時的 WAL 量（sighup 生效）。
       wal_compression: lz4
       wal_keep_size: 512MB
       wal_level: logical
@@ -287,21 +280,3 @@ spec:
         key: queries
       - name: chepb-kb-queue-monitoring
         key: queries
-
-  backup:
-    barmanObjectStore:
-      destinationPath: s3://chepb-pg-backups/
-      endpointURL: http://chepb-seaweedfs.chepb.svc.cluster.local:8333
-      s3Credentials:
-        accessKeyId:
-          name: cnpg-s3-secret
-          key: ACCESS_KEY_ID
-        secretAccessKey:
-          name: cnpg-s3-secret
-          key: SECRET_ACCESS_KEY
-      wal:
-        compression: gzip
-      data:
-        compression: gzip
-    retentionPolicy: "7d"
-    target: prefer-standby

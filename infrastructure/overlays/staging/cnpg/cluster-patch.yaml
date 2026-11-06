@@ -16,7 +16,7 @@ spec:
   # imageName 不在此覆寫，繼承 base（PostGIS 映像，理由與 digest 見
   # base/cnpg-core/cluster-postgres.yaml 的註解）：staging 與 prod 是同一顆映像，
   # 「staging 先驗證」驗到的就是 prod 會跑的那個 digest。PG 18.6 換映像的舊註解
-  # （舊式 tag 停產、system 變體與 barman 的選擇）已隨 prod 同步，只留在 base。
+  # （舊式 tag 停產、system 變體的選擇）已隨 prod 同步，只留在 base。
   # 這裡原本的 `postgresql.extensions: null` 也一併移除：base 已沒有
   # postgresql.extensions（pgvector 由映像內建），沒有東西需要用 null 蓋掉。
   postgresql:
@@ -117,12 +117,3 @@ spec:
     limits:
       cpu: "2"
       memory: 3Gi
-  backup:
-    barmanObjectStore:
-      destinationPath: s3://chepb-staging-pg-backups/
-      endpointURL: http://staging-seaweedfs.chepb-staging.svc.cluster.local:8333
-      s3Credentials:
-        accessKeyId:
-          name: cnpg-staging-s3-secret
-        secretAccessKey:
-          name: cnpg-staging-s3-secret

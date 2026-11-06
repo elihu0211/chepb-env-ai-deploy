@@ -8,7 +8,6 @@ resources:
   - llm-upstream-alerts.yaml
   - golden-eval-alerts.yaml
   - pgbouncer-pool-alerts.yaml
-  - cnpg-backup-alerts.yaml
   - container-memory-alerts.yaml
   - seaweedfs-alerts.yaml
   - alertmanagerconfig.yaml

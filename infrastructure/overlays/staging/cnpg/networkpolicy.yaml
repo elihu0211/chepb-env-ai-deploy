@@ -53,12 +53,5 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    - to:
-        - podSelector:
-            matchLabels:
-              app: staging-seaweedfs
-      ports:
-        - port: 8333
-          protocol: TCP
     # kube-apiserver — handled by CiliumNetworkPolicy allow-cnpg-staging-apiserver
     # (cnpg-apiserver-cilium.yaml in this overlay)

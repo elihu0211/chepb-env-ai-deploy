@@ -18,7 +18,7 @@ check-workload-runtime-expectations.py
 4. **parse-worker 三個通道各一個 Deployment，各自明寫 `KB_PARSE_WORKER_LANE`**：一個行程只服務一條通道，鍵在程式裡
    沒有預設值；少一個通道就沒人領那個佇列，兩個 Deployment 指到同一條通道就重複領、記憶體疊加（2026-11-04 OOMKilled）。
 5. **兩區 SeaweedFS 的 startup／readiness 探針必須打 S3 gateway**：同一個行程是 master、volume、filer 與 S3，
-   客戶端（CNPG barman 備份、backend、Langfuse）只打 S3；探針若只看 master（9333），S3 listener 起不來或掛了
+   客戶端（backend、Langfuse、etcd 快照備份）只打 S3；探針若只看 master（9333），S3 listener 起不來或掛了
    pod 照樣 Ready。S3 port 從同一份渲染結果的 entrypoint.sh（`-s3.port=`）推導，不另寫一份常數；路徑限
    S3 gateway 的免簽章健康路由（根路徑 `/` 要簽章，會回 403）。
 

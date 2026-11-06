@@ -1,6 +1,6 @@
-# SeaweedFS（chepb／chepb-staging）。這個單副本 pod 是 CNPG barman（WAL 歸檔與備份）、
-# backend 原檔與 Langfuse 物件的唯一落點，但在此之前完全沒有指標與告警：2026-11-03 重啟時
-# WAL 歸檔失敗約 20 次，是從 Postgres 那側才看得到。
+# SeaweedFS（chepb／chepb-staging）。這個單副本 pod 是 backend 原檔、Langfuse 物件與 etcd 快照
+# 離站備份的唯一落點，但在此之前完全沒有指標與告警：2026-11-03 重啟時 CNPG WAL 歸檔失敗約
+# 20 次，是從 Postgres 那側才看得到（Postgres 備份已於 2026-11-06 整個移除）。
 # 指標來自 weed server -metricsPort=9327（servicemonitor-seaweedfs.yaml），名稱以同版
 # 映像（4.39）本機實測為準：SeaweedFS_s3_request_total{bucket,code,type}、
 # SeaweedFS_volumeServer_file_write_failures。
@@ -23,9 +23,9 @@ spec:
             severity: critical
           annotations:
             summary: "SeaweedFS 無法抓取（{{ $labels.namespace }}）"
-            description: "Prometheus 對 {{ $labels.job }} 的 :9327/metrics 已連續 3 分鐘抓取失敗。這個 pod 是 PG 備份與原檔、Langfuse 物件的唯一落點：先查 `kubectl -n {{ $labels.namespace }} get pod -l app={{ $labels.job }}` 是否 Ready、CrashLoopBackOff 或 OOMKilled；pod 正常仍抓不到時查 NetworkPolicy allow-prometheus-scrape 是否放行 9327。"
+            description: "Prometheus 對 {{ $labels.job }} 的 :9327/metrics 已連續 3 分鐘抓取失敗。這個 pod 是原檔、Langfuse 物件與 etcd 快照備份的唯一落點：先查 `kubectl -n {{ $labels.namespace }} get pod -l app={{ $labels.job }}` 是否 Ready、CrashLoopBackOff 或 OOMKilled；pod 正常仍抓不到時查 NetworkPolicy allow-prometheus-scrape 是否放行 9327。"
 
-        # 兩道門檻都要過：占比 >5% 且 10 分鐘內 ≥5 筆。低流量時段（夜間只剩 WAL 歸檔，
+        # 兩道門檻都要過：占比 >5% 且 10 分鐘內 ≥5 筆。低流量時段（夜間只剩零星背景請求，
         # 每幾分鐘一筆）單筆失敗就會讓占比衝高，只看占比會誤報；只看筆數則大流量下的
         # 零星失敗會誤報。
         - alert: SeaweedFSS3ServerErrors
@@ -43,7 +43,7 @@ spec:
             severity: warning
           annotations:
             summary: "SeaweedFS S3 回 5xx 比例偏高（{{ $labels.namespace }}）"
-            description: "過去 10 分鐘 S3 gateway 的 5xx 回應 ≥5 筆且占比超過 5%。CNPG WAL 歸檔、backend 原檔存取與 Langfuse 都走這條：先看 pod 日誌與記憶體、磁碟（歷史上大檔批次 PUT 曾 OOMKill）。"
+            description: "過去 10 分鐘 S3 gateway 的 5xx 回應 ≥5 筆且占比超過 5%。backend 原檔存取、Langfuse 與 etcd 快照備份都走這條：先看 pod 日誌與記憶體、磁碟（歷史上大檔批次 PUT 曾 OOMKill）。"
 
         # 寫入失敗代表上傳沒有落盤，所以不等 for。
         - alert: SeaweedFSVolumeWriteFailures

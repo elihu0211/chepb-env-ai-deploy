@@ -21,11 +21,3 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
-    # SeaweedFS S3 for WAL archiving and base backups
-    - ports:
-        - protocol: TCP
-          port: 8333
-      to:
-        - podSelector:
-            matchLabels:
-              app: chepb-seaweedfs

@@ -33,7 +33,3 @@ patches:
     target:
       kind: Pooler
       name: chepb-postgres-pooler-session
-  - path: scheduled-backup-patch.yaml
-    target:
-      kind: ScheduledBackup
-      name: chepb-postgres-backup

@@ -171,6 +171,12 @@ spec:
         #   35% → warning（日誌可查、不寄信）；30% → critical（寄信）。
         # 兩個數字與下方預測規則的 0.20 是手抄的 kubelet 門檻，改那個 conf 時要一起回來看。
         #
+        # 反向也有手抄副本：35%（用量 >65%）被 cluster-deploy 的 scripts/check-kubelet-image-gc-band.py
+        # 當作 EARLY_WARNING_FREE_PERCENT 釘住，用來守 kubelet 空間型 image GC 的門檻
+        # （imageGCHighThresholdPercent <= 100 - 35 - 5）。這裡改預警門檻，要回去改那支守門的常數，
+        # 否則映像快取的自然堆積會重新踩響本規則（2026-11-06 即是 GC 70/60 的鋸齒帶蓋住 35%）。
+        # 本規則響起時，先查 containerd 有多少未被引用的映像（節點上 `k3s crictl images`），再查各 PVC。
+        #
         # 只看 mountpoint="/data"：它是正式區 local-path PV、containerd 映像與 kubelet
         # 的共同落點（imagefs），驅逐門檻量的正是這顆。測試區共機沒有這個掛載點時這三條
         # 規則不會匹配，也就不會在那邊誤響。

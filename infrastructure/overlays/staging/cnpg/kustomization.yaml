@@ -4,7 +4,8 @@ resources:
   - networkpolicy.yaml
   - cnpg-apiserver-cilium.yaml
   # cluster.yaml/pooler-rw.yaml/database-litellm.yaml/
-  # scheduled-backup.yaml 原本各自是 base/datastores/ 對應檔案的獨立副本，靠人工
+  # scheduled-backup.yaml（已隨 Postgres 備份一併移除）原本各自是 base/datastores/ 對應檔案的
+  # 獨立副本，靠人工
   # 保持同步（2026-07-21 refactor：改引用共用的 base/cnpg-core/ + patches 覆蓋
   # staging 真正不同的欄位）。kustomize 的預設 load restrictor 不准跨 overlay 邊界
   # 直接引用單一裸檔案（只有「目錄 + 該目錄自己的 kustomization.yaml」這種巢狀

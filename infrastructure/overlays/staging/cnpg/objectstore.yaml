@@ -1,0 +1,50 @@
+# Barman Cloud plugin 的 ObjectStore：chepb-postgres 的 WAL 歸檔與備份目的地。
+# 內容是 Cluster 原本 `spec.backup.barmanObjectStore` 與 `retentionPolicy` 逐項翻過來
+# 的（destinationPath／endpointURL／憑證／wal、data 壓縮／保留 7d 都沒變），所以沿用同一個
+# bucket 與同一個備份目錄 `chepb-postgres/`，不產生新的備份系列。
+# 遷移步驟：https://cloudnative-pg.io/plugin-barman-cloud/docs/migration
+#
+# 只放在 staging overlay：base 兩區共用、prod 追 `prod/v*` tag，正式區尚未切換
+# （切換會重建單實例 Postgres pod，須另排時間窗），所以 prod 的 Cluster 仍用內建 barman。
+#
+# ⚠ `spec.configuration.serverName` 必須留空（plugin 文件明文要求）；備份目錄名稱改由
+# Cluster `spec.plugins[].parameters.serverName` 指定，見 cluster-patch.yaml。
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: chepb-postgres-backups
+  annotations:
+    # 先於 Cluster 建立：plugin 在 Cluster reconcile 時會讀這個物件，後到會造成一輪失敗重試。
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  # 恢復窗口 7d：原 Cluster `backup.retentionPolicy`，plugin 改由 ObjectStore 管。
+  retentionPolicy: "7d"
+  configuration:
+    destinationPath: s3://chepb-staging-pg-backups/
+    endpointURL: http://staging-seaweedfs.chepb-staging.svc.cluster.local:8333
+    s3Credentials:
+      accessKeyId:
+        name: cnpg-staging-s3-secret
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: cnpg-staging-s3-secret
+        key: SECRET_ACCESS_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  # plugin 以獨立 sidecar 容器跑在 Postgres pod 內（內建 barman 則是借 postgres 容器跑）。
+  # requests＝limits：Postgres pod 在 staging 是 Guaranteed QoS（見 cluster-patch.yaml 的
+  # resources 註解），多一個容器若沿用 LimitRange 預設（無 CPU limit、request≠limit）會
+  # 讓整個 pod 掉成 Burstable，OOM 分數與驅逐順序就變差。
+  # 記憶體 512Mi：WAL 歸檔每次處理一個 16MB 區段；每日備份以 gzip 串流上傳 DB 資料，
+  # 內建 barman 時由 postgres 容器的 3Gi 吸收，這裡取一個遠大於串流緩衝的值。
+  # CPU 500m：gzip 壓縮的瓶頸；給太小備份會被 CFS 節流拖長（內建 barman 時可用到 2 核）。
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi

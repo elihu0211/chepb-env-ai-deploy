@@ -16,7 +16,8 @@ check-app-deploy-contract.py
   - 指標：backend Deployment 掛了 PROMETHEUS_MULTIPROC_DIR 目錄，且是 emptyDir。
   - 本機同步：`.env` 同步腳本向叢集讀的每個 Secret key／ConfigMap key，清單裡都有宣告
     （SealedSecret 的 encryptedData、kustomize 的 configMapGenerator／ConfigMap、CNPG Cluster）。
-  - 資料庫映像：Postgres Cluster 的 imageName == 應用測試所用的映像（CI 與正式區不得分岔）。
+  - 資料庫映像：Postgres Cluster 的 imageName == 應用測試所用的映像（CI 與正式區不得分岔）；
+    只對 staging overlay 實檢，理由見 POSTGRES_IMAGE_OVERLAYS。
   - 排空預算：preStop sleep + workers-kill-timeout < terminationGracePeriodSeconds（留時間讓 granian
     自己收尾，而不是整個容器被 kubelet SIGKILL）。
   - KEDA：ScaledObject 閾值 == 每 Pod 閘門容量 × 目標使用率；查詢只指向 active backend 且含兩個飽和訊號。
@@ -57,6 +58,13 @@ POSTGRES_CLUSTER = INFRASTRUCTURE / "base" / "cnpg-core" / "cluster-postgres.yam
 # 必須帶 backend.cli_modules 的 overlay。prod 的映像仍早於該欄位，等第一次晉升帶進新映像後，
 # 把 apps/overlays/prod 加進來（見 docs/decisions.md）；清單 base 兩區共用，staging 驗的就是同一批 CLI 名稱。
 CLI_MODULES_REQUIRED_OVERLAYS = ("apps/overlays/staging",)
+# 資料庫映像一致性只對這些 overlay 實檢。Cluster 的 imageName 寫在兩區共用的 base，prod 追 tag：
+# main 上的 base 要等下一次晉升才進 prod，而晉升同時把 prod 的 backend 改成 staging 當下的那張。
+# 所以 prod 將要跑的組合是「main 的 base ＋ staging 的 backend」，與 staging 的契約比對就涵蓋了它；
+# 拿 main 的 base 去比 prod 目前（舊）backend 的契約，只在兩區穩態相同時成立。換 Postgres 映像時
+# 兩區的 backend 契約必然有一段不同（staging 已是新映像、prod 還沒晉升），若 prod 也實檢，
+# 就沒有任何順序能讓 base 同時等於兩邊：app 倉先改 → staging 紅；base 先改 → 兩邊紅；晉升也會被擋。
+POSTGRES_IMAGE_OVERLAYS = ("apps/overlays/staging",)
 _CLI_REF = re.compile(r"chepb\.cli\.([A-Za-z_][A-Za-z0-9_]*)")
 APPS = Path("apps")
 # CNPG 依 Cluster 自動產生的 `<cluster>-app` Secret，不經 SealedSecret；改驗 Cluster 有宣告。
@@ -336,7 +344,13 @@ def check_env_sync_sources(
     return problems
 
 
-def run(contract: dict[str, Any], root: Path, *, cli_modules_required: bool = True) -> list[str]:
+def requires_postgres_image_check(overlay: str) -> bool:
+    return overlay in POSTGRES_IMAGE_OVERLAYS
+
+
+def run(
+    contract: dict[str, Any], root: Path, *, cli_modules_required: bool = True, postgres_image_required: bool = True
+) -> list[str]:
     if contract.get("schema_version") != SUPPORTED_SCHEMA:
         return [f"契約 schema_version {contract.get('schema_version')} 不是本腳本支援的 {SUPPORTED_SCHEMA}"]
     errors = check_shutdown(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT)))
@@ -351,7 +365,8 @@ def run(contract: dict[str, Any], root: Path, *, cli_modules_required: bool = Tr
     llm_lines = (root / LLM_CONFIG_ENV).read_text(encoding="utf-8").splitlines()
     errors.extend(check_required_config_env(contract, llm_lines))
     errors.extend(check_metrics_mount(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT))))
-    errors.extend(check_postgres_image(contract, (root / POSTGRES_CLUSTER).read_text(encoding="utf-8")))
+    if postgres_image_required:
+        errors.extend(check_postgres_image(contract, (root / POSTGRES_CLUSTER).read_text(encoding="utf-8")))
     errors.extend(
         check_env_sync_sources(
             contract,
@@ -372,7 +387,12 @@ def main() -> int:
             info(f"ERROR: {overlay}: {exc}")
             failed = True
             continue
-        errors = run(contract, Path.cwd(), cli_modules_required=overlay in CLI_MODULES_REQUIRED_OVERLAYS)
+        errors = run(
+            contract,
+            Path.cwd(),
+            cli_modules_required=overlay in CLI_MODULES_REQUIRED_OVERLAYS,
+            postgres_image_required=requires_postgres_image_check(overlay),
+        )
         for err in errors:
             info(f"ERROR: {overlay}（契約來自 {image}）: {err}")
         if errors:
@@ -469,6 +489,8 @@ def _selftest() -> int:
     assert check_postgres_image(pg_contract, f"spec:\n  imageName: {image}\n") == []
     assert check_postgres_image(pg_contract, f"spec:\n  imageName: {image.replace('18.6', '18.7')}\n"), "映像分岔必須擋"
     assert check_postgres_image(pg_contract, "# imageName 只在註解\nspec: {}\n"), "找不到欄位必須擋（不能靜默略過）"
+    assert requires_postgres_image_check("apps/overlays/staging"), "staging 必須實檢資料庫映像"
+    assert not requires_postgres_image_check("apps/overlays/prod"), "prod 不實檢：晉升前 base 與 prod 舊 backend 的契約本來就會不同"
     sealed = {"app-secret": {"K1", "K2"}}
     cm = {"llm-cm": {"M1"}}.get
     assert check_env_sync_sources(contract, sealed, {"chepb-postgres"}, lambda n: cm(n, set())) == []

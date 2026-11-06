@@ -14,9 +14,6 @@ spec:
         - podSelector:
             matchLabels:
               seaweedfs-access: "true"
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: chepb-postgres
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: langfuse-prod

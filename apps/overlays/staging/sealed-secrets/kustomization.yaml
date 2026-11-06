@@ -6,7 +6,6 @@ resources:
   - chepb-registry-secret.yaml
   - cnpg-staging-keycloak-secret.yaml
   - cnpg-staging-litellm-secret.yaml
-  - cnpg-staging-s3-secret.yaml
   - cnpg-staging-superuser-secret.yaml
   - staging-keycloak-secret.yaml
   - staging-valkey-secret.yaml

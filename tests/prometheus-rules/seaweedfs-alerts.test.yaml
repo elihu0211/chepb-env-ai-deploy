@@ -39,7 +39,7 @@ tests:
               severity: critical
             exp_annotations:
               summary: "SeaweedFS 無法抓取（chepb）"
-              description: "Prometheus 對 chepb-seaweedfs 的 :9327/metrics 已連續 3 分鐘抓取失敗。這個 pod 是 PG 備份與原檔、Langfuse 物件的唯一落點：先查 `kubectl -n chepb get pod -l app=chepb-seaweedfs` 是否 Ready、CrashLoopBackOff 或 OOMKilled；pod 正常仍抓不到時查 NetworkPolicy allow-prometheus-scrape 是否放行 9327。"
+              description: "Prometheus 對 chepb-seaweedfs 的 :9327/metrics 已連續 3 分鐘抓取失敗。這個 pod 是原檔、Langfuse 物件與 etcd 快照備份的唯一落點：先查 `kubectl -n chepb get pod -l app=chepb-seaweedfs` 是否 Ready、CrashLoopBackOff 或 OOMKilled；pod 正常仍抓不到時查 NetworkPolicy allow-prometheus-scrape 是否放行 9327。"
 
   - interval: 1m
     input_series:
@@ -61,7 +61,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: "SeaweedFS S3 回 5xx 比例偏高（chepb）"
-              description: "過去 10 分鐘 S3 gateway 的 5xx 回應 ≥5 筆且占比超過 5%。CNPG WAL 歸檔、backend 原檔存取與 Langfuse 都走這條：先看 pod 日誌與記憶體、磁碟（歷史上大檔批次 PUT 曾 OOMKill）。"
+              description: "過去 10 分鐘 S3 gateway 的 5xx 回應 ≥5 筆且占比超過 5%。backend 原檔存取、Langfuse 與 etcd 快照備份都走這條：先看 pod 日誌與記憶體、磁碟（歷史上大檔批次 PUT 曾 OOMKill）。"
 
   - interval: 1m
     input_series:

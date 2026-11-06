@@ -4,11 +4,6 @@ namespace: chepb
 # chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）與
 # chepb-frontend-config 名稱帶內容 hash，理由見 ../../base/backend/kustomization.yaml 開頭。
 configMapGenerator:
-  # KNOWLEDGE_BACKEND／KNOWLEDGE_INGEST 的值在 base（postgres／worker），兩區不再覆寫。
-  - name: chepb-knowledge-backend
-    behavior: merge
-    literals:
-      - KB_BM25_WEIGHT=0.3
   - name: chepb-cluster-config
     envs:
       - cluster-config.env

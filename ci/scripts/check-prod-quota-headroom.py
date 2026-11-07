@@ -78,6 +78,7 @@ from _capacity_manifest_lib import (  # noqa: E402
     parse_cpu,
     PARSE_WORKERS,
     deployment_cpu_limit,
+    docling_joint_replicas,
     online_replicas,
     parse_workers_online_cpu,
     unsuspended_heavy_cron_cpu,
@@ -119,6 +120,7 @@ def steady_hpa_max(docs: list[dict], *, limits: bool = False) -> tuple[int, list
     `exceeded quota` (see check-staging-quota-headroom.py).
     """
     hpa = hpa_max_by_target(docs)
+    joint = docling_joint_replicas(docs)
     rows = []
     total = 0
     for d in docs:
@@ -131,7 +133,9 @@ def steady_hpa_max(docs: list[dict], *, limits: bool = False) -> tuple[int, list
             if replicas is None:
                 replicas = 1
             replicas = int(replicas)
-            if (kind, name) in hpa:
+            if joint and name in joint:
+                replicas = joint[name]
+            elif (kind, name) in hpa:
                 replicas = max(replicas, hpa[(kind, name)])
             pod_spec = pod_template_spec(d) or {}
             per = (

@@ -92,6 +92,16 @@ patches:
       - op: replace
         path: /spec/maxReplicaCount
         value: 3
+  # 超大檔與一般通道同一個離峰預算。有小檔時式子只開 1，沒有小檔才用到這個上限。
+  - target:
+      group: keda.sh
+      version: v1alpha1
+      kind: ScaledObject
+      name: parse-worker-oversize
+    patch: |-
+      - op: replace
+        path: /spec/maxReplicaCount
+        value: 3
   # backend 擴縮上限：staging 沒有多人流量，維持原 HPA 的 4（prod 為 6，以 50 題同時為設計目標）；
   # 6 會讓 staging 配額推導超出節點預算（check-staging-quota-headroom）。
   - target:

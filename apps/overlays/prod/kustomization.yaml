@@ -67,6 +67,16 @@ patches:
       - op: replace
         path: /spec/maxReplicaCount
         value: 3
+  # 超大檔與一般通道同一個離峰預算。有小檔時式子只開 1，沒有小檔才用到這個上限。
+  - target:
+      group: keda.sh
+      version: v1alpha1
+      kind: ScaledObject
+      name: parse-worker-oversize
+    patch: |-
+      - op: replace
+        path: /spec/maxReplicaCount
+        value: 3
   # keycloak/patch-kc-hostname.yaml 恢復（2026-08-05 commit 5953bf702 曾移除，理由
   # 是當時 external-url 指向沒有 HTTPRoute 的佔位 IP，動態解析被當成暫時的權宜
   # 之計；沒考慮到「瀏覽器走外部網域登入 vs backend 走內部 ClusterIP refresh」這個

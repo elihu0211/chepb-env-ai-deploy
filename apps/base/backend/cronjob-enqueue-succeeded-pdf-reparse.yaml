@@ -1,0 +1,110 @@
+# 把「已成功、而且 parser_version 還不是這支映像自己的版本」的 PDF 排進回填佇列。
+# 兩區各寫自己的資料庫。只寫佇列，不等解析跑完。
+#
+# 這是受管的 CronJob，不是 PostSync hook。hook 不進應用的期望狀態，自動同步只在比對出
+# 差異時才開一次同步操作，所以只加一支 hook、別的資源都沒變時，它永遠不會跑
+# （2026-11-07 測試區：main 已有 Job，chepb-apps-staging 仍停在上一筆真正套用）。
+# CronJob 會進比對；映像或這份清單一變，同步就把它更新，排程再把落後的 PDF 入列。
+# 跑完的文件印上新版本，下一輪選不到。排隊中、解析中、失敗、非 PDF 都不選。
+# 映像還是舊版（沒有 SELECTS_PDFS_BEHIND_PARSER）時直接結束。
+# namespace 由 overlay 套上。優先級由各環境的 CronJob patch 套上批次 class。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-enqueue-succeeded-pdf-reparse
+spec:
+  # 每十分鐘的第 4 分，避開整點那批重 CronJob，不抬高批次配額的尖峰。
+  schedule: "4-59/10 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      # 只寫佇列列。沒有期限時 Forbid 會讓卡住的那次把後面每一輪都跳過。
+      activeDeadlineSeconds: 600
+      podFailurePolicy:
+        rules:
+          - action: Ignore
+            onPodConditions:
+              - type: DisruptionTarget
+                status: "True"
+      template:
+        metadata:
+          labels:
+            app: chepb-enqueue-succeeded-pdf-reparse
+            postgres-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: enqueue-kb-reparse
+              image: backend
+              imagePullPolicy: IfNotPresent
+              command:
+                - python
+                - -c
+                - |
+                  import sys
+                  from chepb.cli import enqueue_kb_reparse as cli
+                  if not getattr(cli, "SELECTS_PDFS_BEHIND_PARSER", False):
+                      sys.exit(0)
+                  sys.argv = [
+                      "enqueue_kb_reparse",
+                      "--all-parsers",
+                      "--status", "succeeded",
+                      "--pdf",
+                      "--behind-current-parser",
+                      "--apply",
+                  ]
+                  cli.main()
+              env:
+                - name: _PG_PASS
+                  valueFrom:
+                    secretKeyRef:
+                      name: chepb-postgres-app
+                      key: password
+                - name: DATABASE_URL
+                  value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
+                - name: PYTHONUNBUFFERED
+                  value: "1"
+                - name: JSON_LOGS
+                  value: "true"
+                - name: TZ
+                  value: Asia/Taipei
+              envFrom:
+                - secretRef:
+                    name: chepb-app-secret
+                - secretRef:
+                    name: chepb-infra-secret
+                    optional: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "1"
+                  memory: "512Mi"
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

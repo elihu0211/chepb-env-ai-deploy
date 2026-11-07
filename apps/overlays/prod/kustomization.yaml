@@ -332,7 +332,7 @@ replacements:
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-a0f5bc44df2cfcba@sha256:073e1e73df490480cedba55fc82fc828022a4fbd2177814cbc1779c39225340a
+    newTag: bk-63fc17ef06318da1@sha256:497768a04ff2bc9684d1f8665f471a257f927b9755c8cde4c4252f80a2b3a8b8
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
     newTag: fe-b36f8106ba61abf6@sha256:41587e4266f47b49e7ba3db7a68183206f1fef49d7b016ce4978a035b65cd504

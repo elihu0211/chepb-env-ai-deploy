@@ -30,7 +30,7 @@ scan() { # scan <清單> <輸出目錄>
       trivy convert --format table --severity CRITICAL,HIGH "$report" || true
       vuln=1
     else
-      echo "掃描失敗（exit $rc）：$img"
+      echo "掃描失敗（exit ${rc}）：$img"
       broken=1
     fi
   done <"$list"

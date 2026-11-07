@@ -60,7 +60,7 @@ spec:
                   from chepb.cli import enqueue_kb_reparse as cli
                   if not getattr(cli, "SELECTS_PDFS_BEHIND_PARSER", False):
                       sys.exit(0)
-                  sys.argv = [
+                  argv = [
                       "enqueue_kb_reparse",
                       "--all-parsers",
                       "--status", "succeeded",
@@ -68,6 +68,10 @@ spec:
                       "--behind-current-parser",
                       "--apply",
                   ]
+                  # 舊映像沒有這道篩選；加上 failed 會把檔案本身的失敗也整批重跑。
+                  if getattr(cli, "RECOVERS_DEPENDENCY_FAILURES", False):
+                      argv += ["--status", "failed"]
+                  sys.argv = argv
                   cli.main()
               env:
                 - name: _PG_PASS

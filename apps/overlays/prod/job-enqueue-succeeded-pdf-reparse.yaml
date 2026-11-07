@@ -1,0 +1,103 @@
+# 正式區每次 sync 成功後，把「已成功、而且 parser_version 還不是這支映像自己的版本」的 PDF 排進回填佇列。
+# 只寫佇列，不等解析跑完：925 份整份重解析要數小時，不能掛在 chepb-apps-prod 的 sync 上（見
+# cronjob-prod-data-init.yaml 把長 hook 遷走的原因）。解析 worker 的 Deployment 在這支 Job 之前已經健康，
+# 閒置時副本是 0 也沒關係——佇列一有列，KEDA 用這次 sync 寫好的新模板拉起。
+#
+# 冪等：跑完的文件印上新版本，下一次 sync 選不到。排隊中、解析中、失敗、非 PDF 都不選。
+# 映像還是舊版（沒有 SELECTS_PDFS_BEHIND_PARSER）時直接結束：晉升若還沒帶到新 backend，不失敗、也不用舊切法重跑。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chepb-enqueue-succeeded-pdf-reparse
+  namespace: chepb
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  ttlSecondsAfterFinished: 86400
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+  template:
+    metadata:
+      labels:
+        app: chepb-enqueue-succeeded-pdf-reparse
+        postgres-access: "true"
+    spec:
+      serviceAccountName: chepb-backend
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: enqueue-kb-reparse
+          image: backend
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -c
+            - |
+              import sys
+              from chepb.cli import enqueue_kb_reparse as cli
+              if not getattr(cli, "SELECTS_PDFS_BEHIND_PARSER", False):
+                  sys.exit(0)
+              sys.argv = [
+                  "enqueue_kb_reparse",
+                  "--all-parsers",
+                  "--status", "succeeded",
+                  "--pdf",
+                  "--behind-current-parser",
+                  "--apply",
+              ]
+              cli.main()
+          env:
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres:5432/app"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: JSON_LOGS
+              value: "true"
+            - name: TZ
+              value: Asia/Taipei
+          envFrom:
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

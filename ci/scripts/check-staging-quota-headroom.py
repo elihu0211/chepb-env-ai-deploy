@@ -78,6 +78,7 @@ from _capacity_manifest_lib import (  # noqa: E402
     check_split_quotas,
     container_memory_limits,
     derive_quota,
+    docling_joint_replicas,
     fmt_gi,
     format_derivation,
     hpa_max_replicas,
@@ -115,6 +116,7 @@ def node_budget(repo_root: Path) -> tuple[float, int]:
 
 def informational_limits(docs: list[dict]) -> None:
     hpa = hpa_max_replicas(docs)
+    joint = docling_joint_replicas(docs)
     rows = []
     for doc in docs:
         kind = doc.get("kind")
@@ -122,7 +124,7 @@ def informational_limits(docs: list[dict]) -> None:
             continue
         name = (doc.get("metadata") or {}).get("name") or ""
         reps = int((doc.get("spec") or {}).get("replicas") or 1)
-        reps = max(reps, hpa.get((kind, name), reps))
+        reps = joint[name] if joint and name in joint else max(reps, hpa.get((kind, name), reps))
         per = container_memory_limits(pod_template_spec(doc) or {})
         if per:
             rows.append((reps * per, f"{kind}/{name}", reps))

@@ -1,12 +1,15 @@
-# 超大檔解析 worker：有超大檔在排或在跑才有副本，沒有就縮到 0；上限 1 對應程式的全艦隊並行上限（concurrency_limit 1）。
+# 超大檔解析 worker：副本數就是同時解析的份數（程式的 concurrency_limit 為 0，跟回填一樣，不再另設艦隊上限）。
+# 每個副本同時只領一份。一般通道不領這條佇列。
 #
-# 訊號 cnpg_kb_parse_queue_ready{entrypoint="kb_parse_oversize"}（infrastructure/base/cnpg-core/monitoring-kb-queue.yaml）
-# 算 queued 與 picked：處理中的那份也算，所以不會在跑到一半時被縮掉。副本被收掉時（節點維護等）
-# 在途的那份由 PgQueuer 心跳逾時後接手、從檢查點續跑。
+# 訊號（infrastructure/base/cnpg-core/monitoring-kb-queue.yaml）算 queued 與 picked：處理中的那份也算，
+# 所以不會在跑到一半時被縮掉。副本被收掉時（節點維護、有人回來）在途的那份由 PgQueuer 心跳逾時後接手、從檢查點續跑。
 #
-# 線上閘門（online，與一般通道同一個訊號）：近 5 分鐘有人在問答時縮到 0，把 CPU 讓給線上的精排與嵌入。
-# cpu-bound 加總守門（check-*-quota-headroom）把一般與超大檔兩個 Deployment 的 limits.cpu 一起算，
-# 有人在線時只允許一般通道的 1 個副本燒核；超大檔因此只在沒人使用時跑，被收掉的在途那份由檢查點續跑。
+# 副本數：
+#   - 近 5 分鐘有人在問答 → 0，把 CPU 讓給線上的精排與嵌入。
+#   - 沒人用、小檔還在排 → 有大檔才 1。大檔不佔一般通道的槽。
+#   - 沒人用、沒有小檔 → 等於大檔數，上限是 maxReplicaCount（各區 overlay 設成與一般通道同一個預算）。
+# cpu-bound 加總守門只算有人在線時的副本（本式第一個分支是 0）。記憶體配額記的是與一般通道的聯合尖峰，
+# 不把兩個 maxReplicaCount 相加（ci/scripts/_capacity_manifest_lib.py）。
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -30,14 +33,21 @@ spec:
     scalingModifiers:
       metricType: AverageValue
       target: "1"
-      formula: "online > 0 ? 0 : backlog"
+      formula: "online > 0 ? 0 : (small > 0 ? (large > 0 ? 1 : 0) : large)"
   triggers:
     - type: prometheus
-      name: backlog
+      name: large
       metadata:
         serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
         query: >-
           sum(cnpg_kb_parse_queue_ready{entrypoint="kb_parse_oversize"}) or vector(0)
+        threshold: "1"
+    - type: prometheus
+      name: small
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        query: >-
+          sum(cnpg_kb_parse_queue_ready{entrypoint=~"kb_parse_backfill|kb_parse_interactive"}) or vector(0)
         threshold: "1"
     - type: prometheus
       name: online

@@ -180,6 +180,58 @@ def hpa_max_replicas(docs: list[dict]) -> dict[tuple[str, str], int]:
     return out
 
 
+# 一般與超大檔共用同一批解析槽。式子見 apps/base/parse-worker/oversize/scaledobject.yaml。
+# 配額記這個式子的聯合尖峰，不把兩個 maxReplicaCount 相加：有小檔時是一般通道上限 + 1，
+# 只剩大檔時是一般通道的 min + 超大檔上限，兩邊的 pod 規格相同，尖峰 pod 數取較大的那側。
+_OVERSIZE_SHARED_BUDGET = "online > 0 ? 0 : (small > 0 ? (large > 0 ? 1 : 0) : large)"
+_ONLINE_GATE = re.compile(r"online > 0 \? (\d+) : .+")
+
+
+def _scaling_formula(spec: dict) -> str:
+    raw = str(((spec.get("advanced") or {}).get("scalingModifiers") or {}).get("formula") or "")
+    return " ".join(raw.split())
+
+
+def docling_joint_replicas(docs: list[dict]) -> dict[str, int] | None:
+    """一般與超大檔 Deployment 在配額裡各要記幾個副本。式子對不上時回 None，呼叫端照 maxReplicaCount。"""
+    by_target: dict[str, dict] = {}
+    for doc in docs:
+        if doc.get("kind") != "ScaledObject":
+            continue
+        spec = doc.get("spec") or {}
+        target = (spec.get("scaleTargetRef") or {}).get("name")
+        if target in ("chepb-parse-worker", "chepb-parse-worker-oversize"):
+            by_target[target] = spec
+    if set(by_target) != {"chepb-parse-worker", "chepb-parse-worker-oversize"}:
+        return None
+    general = by_target["chepb-parse-worker"]
+    oversize = by_target["chepb-parse-worker-oversize"]
+    gate = _ONLINE_GATE.fullmatch(_scaling_formula(general))
+    if gate is None or _scaling_formula(oversize) != _OVERSIZE_SHARED_BUDGET:
+        return None
+    general_min = int(general.get("minReplicaCount", 0))
+    general_max = int(general.get("maxReplicaCount", general_min))
+    oversize_min = int(oversize.get("minReplicaCount", 0))
+    oversize_max = int(oversize.get("maxReplicaCount", oversize_min))
+
+    def clamp(count: int, lower: int, upper: int) -> int:
+        return max(lower, min(upper, count))
+
+    online_general = int(gate.group(1))
+    cases = (
+        (clamp(online_general, general_min, general_max), clamp(0, oversize_min, oversize_max)),
+        (general_max, clamp(1, oversize_min, oversize_max)),
+        (general_max, clamp(0, oversize_min, oversize_max)),
+        (clamp(0, general_min, general_max), oversize_max),
+        (clamp(0, general_min, general_max), clamp(0, oversize_min, oversize_max)),
+    )
+    general_replicas, oversize_replicas = max(cases, key=lambda pair: pair[0] + pair[1])
+    return {
+        "chepb-parse-worker": general_replicas,
+        "chepb-parse-worker-oversize": oversize_replicas,
+    }
+
+
 def steady_workloads(docs: list[dict]) -> list[tuple[str, int, float, int]]:
     """Every long-running pod producer as (kind/name, replicas, cpu, mem bytes).
 
@@ -188,8 +240,11 @@ def steady_workloads(docs: list[dict]) -> list[tuple[str, int, float, int]]:
     do, and leaving them out is what let staging's hard drift ~2 CPU / 2Gi under its
     real steady floor until a rolling update deadlocked on `exceeded quota`.
     Replicas are taken at HPA maxReplicas, the worst case the quota must admit.
+    The two Docling parse deployments share one slot budget (docling_joint_replicas);
+    their maxReplicaCount values are not summed.
     """
     hpa = hpa_max_replicas(docs)
+    joint = docling_joint_replicas(docs)
     rows: list[tuple[str, int, float, int]] = []
     for d in docs:
         kind = d.get("kind")
@@ -198,6 +253,8 @@ def steady_workloads(docs: list[dict]) -> list[tuple[str, int, float, int]]:
         if kind in ("Deployment", "StatefulSet", "DaemonSet"):
             replicas = 1 if kind == "DaemonSet" else int(spec.get("replicas") or 1)
             replicas = max(replicas, hpa.get((kind, name), replicas))
+            if joint and name in joint:
+                replicas = joint[name]
             cpu_v, mem_v = pod_effective_requests(pod_template_spec(d) or {})
         elif kind == "Cluster" and str(d.get("apiVersion", "")).startswith("postgresql.cnpg.io/"):
             replicas = int(spec.get("instances") or 1)
@@ -753,6 +810,47 @@ def main() -> None:
         "spec": {"instances": 2, "resources": {"requests": {"cpu": "2", "memory": "2Gi"}}},
     }
     assert ("Cluster/pg", 2, 2.0, 2 * 1024**3) in steady_workloads([cnpg])
+
+    # 兩個解析 Deployment 的 max 都是 3，配額只記聯合尖峰 4（3+1），不記 6。
+    shared = [
+        {
+            "kind": "ScaledObject",
+            "metadata": {"name": "parse-worker"},
+            "spec": {
+                "scaleTargetRef": {"name": "chepb-parse-worker"},
+                "minReplicaCount": 1,
+                "maxReplicaCount": 3,
+                "advanced": {"scalingModifiers": {"formula": "online > 0 ? 1 : backlog"}},
+            },
+        },
+        {
+            "kind": "ScaledObject",
+            "metadata": {"name": "parse-worker-oversize"},
+            "spec": {
+                "scaleTargetRef": {"name": "chepb-parse-worker-oversize"},
+                "minReplicaCount": 0,
+                "maxReplicaCount": 3,
+                "advanced": {
+                    "scalingModifiers": {
+                        "formula": "online > 0 ? 0 : (small > 0 ? (large > 0 ? 1 : 0) : large)"
+                    }
+                },
+            },
+        },
+        {
+            "kind": "Deployment",
+            "metadata": {"name": "chepb-parse-worker"},
+            "spec": {"template": {"spec": {"containers": [{"resources": {"requests": {"memory": "3Gi"}}}]}}},
+        },
+        {
+            "kind": "Deployment",
+            "metadata": {"name": "chepb-parse-worker-oversize"},
+            "spec": {"template": {"spec": {"containers": [{"resources": {"requests": {"memory": "3Gi"}}}]}}},
+        },
+    ]
+    charged = {name: reps for name, reps, _cpu, _mem in steady_workloads(shared)}
+    assert charged["Deployment/chepb-parse-worker"] + charged["Deployment/chepb-parse-worker-oversize"] == 4
+    assert docling_joint_replicas(shared[:1]) is None
 
     # maxSurge percentages round up; Recreate never surges
     surge_docs = [

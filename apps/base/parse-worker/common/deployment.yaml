@@ -72,8 +72,8 @@ spec:
             - name: EMBEDDING_SERVICE_URL
               value: http://chepb-embedding:80
             # 互動佇列的全艦隊上限（PgQueuer 在資料庫層強制）。回填不設上限：每個副本一般通道同時只領一份，
-            # 副本數由 KEDA 依積壓與線上負載決定（general/scaledobject.yaml）。超大檔（KB_PARSE_OVERSIZE_*：
-            # 原檔 ≥ 30MB、全艦隊 1 份）與補圖（KB_VISION_JOB_CONCURRENCY）的全艦隊上限用程式預設。
+            # 副本數由 KEDA 依積壓與線上負載決定（general/scaledobject.yaml）。超大檔（原檔 ≥ 30MB）
+            # 不設艦隊上限，並行數是 oversize Deployment 的副本數；補圖的全艦隊上限用程式預設。
             - name: KB_PARSE_INTERACTIVE_CONCURRENCY
               value: "1"
             # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket（W3 的 Secret chepb-kb-sources-s3）。

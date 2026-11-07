@@ -65,7 +65,7 @@ resources:
   - cronjob-classify-concept-facets.yaml
   - cronjob-enqueue-kb-reparse.yaml
   - cronjob-enqueue-kb-reparse-apply.yaml
-  - job-enqueue-succeeded-pdf-reparse.yaml
+  - cronjob-enqueue-succeeded-pdf-reparse.yaml
   - service-active.yaml
 
   - servicemonitor.yaml

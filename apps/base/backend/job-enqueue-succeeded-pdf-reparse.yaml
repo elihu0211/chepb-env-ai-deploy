@@ -1,15 +1,15 @@
-# 正式區每次 sync 成功後，把「已成功、而且 parser_version 還不是這支映像自己的版本」的 PDF 排進回填佇列。
-# 只寫佇列，不等解析跑完：925 份整份重解析要數小時，不能掛在 chepb-apps-prod 的 sync 上（見
-# cronjob-prod-data-init.yaml 把長 hook 遷走的原因）。解析 worker 的 Deployment 在這支 Job 之前已經健康，
-# 閒置時副本是 0 也沒關係——佇列一有列，KEDA 用這次 sync 寫好的新模板拉起。
+# 測試區與正式區每次 sync 成功後，把「已成功、而且 parser_version 還不是這支映像自己的版本」的 PDF
+# 排進回填佇列。兩區各寫自己的資料庫。只寫佇列，不等解析跑完：整份重解析要數小時，不能掛在
+# Application 的 sync 上（見各環境 data-init CronJob 把長 hook 遷走的原因）。解析 worker 的
+# Deployment 在這支 Job 之前已經健康，閒置時副本是 0 也沒關係——佇列一有列，KEDA 用這次 sync 寫好的新模板拉起。
 #
 # 冪等：跑完的文件印上新版本，下一次 sync 選不到。排隊中、解析中、失敗、非 PDF 都不選。
-# 映像還是舊版（沒有 SELECTS_PDFS_BEHIND_PARSER）時直接結束：晉升若還沒帶到新 backend，不失敗、也不用舊切法重跑。
+# 映像還是舊版（沒有 SELECTS_PDFS_BEHIND_PARSER）時直接結束：新 backend 還沒進來就不失敗、也不用舊切法重跑。
+# namespace 由 overlay 套上，這份不寫。
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: chepb-enqueue-succeeded-pdf-reparse
-  namespace: chepb
   annotations:
     argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded

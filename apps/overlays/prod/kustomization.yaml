@@ -27,8 +27,6 @@ resources:
   # CronJob（每 10 分鐘）：空 DB 時自動跑 moj-laws + interpretations + moenv-rules 全量同步。
   # 原為 ArgoCD PostSync hook，2026-08-07 遷移為 Kubernetes-native CronJob，見該檔頭註解。
   - cronjob-prod-data-init.yaml
-  # 正式區 sync 成功後，入列解析版本落後的已成功 PDF（只寫佇列）。見該檔頭。
-  - job-enqueue-succeeded-pdf-reparse.yaml
   - sealed-secrets/
   # 2026-08-03：gateway/ 曾整個移除（HTTPRoute/Certificate 全數耦合
   # envkm.thu.edu.tw，正式區網域還沒申請下來）。2026-08-05 重建：改走固定

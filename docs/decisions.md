@@ -110,3 +110,19 @@ applies-to: staging, prod
 - 決定：超大檔 ScaledObject 在有人問答時為 0；沒人用且小檔還在排時為 1；沒人用且沒有小檔時等於大檔數，上限與該區一般通道的 `maxReplicaCount` 相同（兩區都是 3）。一般通道不領大檔。配額記兩條式子的聯合尖峰（有小檔為 3+1，只剩大檔為 1+3），不把兩個上限相加。
 - 取捨：有人在問答、又沒有小檔時，大檔暫停。那 1 個常駐的一般通道副本只做孤兒對帳。要它白天也領大檔，就得讓一個行程跨通道，通道拆分會退回 D11 要避開的形狀。
 - 被否決：在 worker 裡加「小檔佇列是空的才領大檔」（通道邊界上的補丁）；把超大檔上限直接改成 3 並讓配額把兩個上限相加（正式區服務配額已頂在節點預算，多算的 6Gi 放不進去）。
+
+## D13 前置依賴資源的 Sync Wave 扁平化（統一收斂為 -1）
+
+- 狀態：已採用（2026-11-08）
+- 背景：負向 sync-wave 原本分散在 `-5`（PriorityClasses）、`-3`（SealedSecrets）、`-2`（ServiceAccount、ConfigMap seed）。這導致 Argo CD 在進入核心工作負載（Wave 0）之前，必須層層等待三個波次各自通過 reconcile 與健康判定，人為拉長了每次 GitOps 交付的收斂時間，且若中途某一前置物件狀態稍有抖動，便引發連鎖卡死。
+- 決定：所有在工作負載 Pod 啟動前必須就緒的靜態資源，彼此之間沒有嚴格的因果依賴鏈，統一整合為單一波次 `argocd.argoproj.io/sync-wave: "-1"`（前置層）。包含 PriorityClasses、SealedSecrets、ServiceAccount 與靜態 ConfigMap seed 一併在此波次建立。正向波次亦將 Gotenberg 由 `wave 3` 調整為 `wave 2`，消除無任務的空窗等待，同時維持原滾動更新防 CPU 尖峰保護。
+- 取捨：前置資源在同一個波次並行套用，若 SealedSecret 與 PriorityClass 同時提交，Kube-apiserver 在同一個批次處理；兩者在 API 層面本來就無相依性，完全安全。
+- 被否決：維持多階層負向 wave（無實質因果依賴，純屬防禦性過度設計，增加部署時間）；將前置資源全部移除 wave 混入 wave 0（Pod 啟動時可能偶發撞上 Secret 或 PriorityClass 尚未生效的短暫競態）。
+
+## D14 Pod 探針消除 startupProbe 成功後的殘留 initialDelaySeconds
+
+- 狀態：已採用（2026-11-08）
+- 背景：Kubernetes 官方規範中，`startupProbe` 的核心目的即為取代不確定且粗暴的 `initialDelaySeconds`。但 `backend`、`frontend`、`litellm` 的清單在定義了 `startupProbe` 之後，其 `livenessProbe` 與 `readinessProbe` 仍殘留了 `initialDelaySeconds`（10~30s）。這導致應用雖然在數秒內啟動完畢且 startup 通過，kubelet 卻仍被強制扣留數十秒才開始執行 readiness 探測，嚴重拖慢 RollingUpdate 滾動更新收斂速度，並且是先前滾動更新期間 HPA 抓無 metrics 閃爍 Degraded 的底層主因。
+- 決定：凡定義 `startupProbe` 的工作負載，其 `livenessProbe` 與 `readinessProbe` 嚴格禁止設定 `initialDelaySeconds`。`startupProbe` 一旦成功，kubelet 立即無縫切換至 `liveness` 與 `readiness` 開始探測。此設計與專案內已有的 `keycloak` 與 `embedding` 現代探針標準完全對齊。
+- 取捨：應用如果極早期發生短暫抖動，readiness 探針會即時捕捉到；但此行為原本就是 readiness 的預期職責（將異常 Pod 移出流量，待就緒後自動恢復），不會觸發容器重啟。
+- 被否決：繼續保留 `initialDelaySeconds`（重複防禦、延遲上線、引起 HPA 採樣空窗）；移除 `startupProbe` 僅靠 `initialDelaySeconds`（開倒車，慢速啟動時易遭 liveness 誤殺 CrashLoop）。

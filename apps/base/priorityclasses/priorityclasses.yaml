@@ -12,7 +12,7 @@ kind: PriorityClass
 metadata:
   name: chepb-prod
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: 100
 globalDefault: false
 description: "chepb production online workloads — preferred for scheduling and eviction survival on its own cluster."
@@ -22,7 +22,7 @@ kind: PriorityClass
 metadata:
   name: chepb-staging
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: 10
 globalDefault: false
 preemptionPolicy: Never
@@ -36,7 +36,7 @@ kind: PriorityClass
 metadata:
   name: chepb-prod-bulk
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: 50
 globalDefault: false
 description: "chepb production bulk/parse workloads — yield to interactive prod (chepb-prod=100) under eviction pressure."
@@ -46,7 +46,7 @@ kind: PriorityClass
 metadata:
   name: chepb-staging-bulk
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: 1
 globalDefault: false
 preemptionPolicy: Never
@@ -62,7 +62,7 @@ kind: PriorityClass
 metadata:
   name: chepb-prod-batch
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: -10
 globalDefault: false
 preemptionPolicy: Never
@@ -73,7 +73,7 @@ kind: PriorityClass
 metadata:
   name: chepb-staging-batch
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: -10
 globalDefault: false
 preemptionPolicy: Never
@@ -84,7 +84,7 @@ kind: PriorityClass
 metadata:
   name: chepb-dev
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: 10
 globalDefault: false
 preemptionPolicy: Never
@@ -95,7 +95,7 @@ kind: PriorityClass
 metadata:
   name: chepb-dev-bulk
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: 1
 globalDefault: false
 preemptionPolicy: Never
@@ -106,7 +106,7 @@ kind: PriorityClass
 metadata:
   name: chepb-dev-batch
   annotations:
-    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-wave: "-1"
 value: -10
 globalDefault: false
 preemptionPolicy: Never

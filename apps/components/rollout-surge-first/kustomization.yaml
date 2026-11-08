@@ -55,6 +55,6 @@ patches:
       metadata:
         name: chepb-gotenberg
         annotations:
-          argocd.argoproj.io/sync-wave: "3"
+          argocd.argoproj.io/sync-wave: "2"
       spec:
         strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}

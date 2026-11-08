@@ -308,7 +308,7 @@ spec:
             httpGet:
               path: /api/v1/health/live
               port: 8000
-            initialDelaySeconds: 30
+            # startupProbe 通過後立即接管，不設 initialDelaySeconds（避免就緒延遲與 HPA 抖動）
             periodSeconds: 15
             failureThreshold: 3
             timeoutSeconds: 1
@@ -322,7 +322,7 @@ spec:
             httpGet:
               path: /api/v1/health/ready
               port: 8000
-            initialDelaySeconds: 30
+            # startupProbe 通過後立即接管開始探測，不設 initialDelaySeconds
             periodSeconds: 10
             failureThreshold: 3
             timeoutSeconds: 3

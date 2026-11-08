@@ -80,7 +80,7 @@ spec:
             httpGet:
               path: /healthz
               port: 8080
-            initialDelaySeconds: 10
+            # startupProbe 通過後立即接管
             periodSeconds: 15
             failureThreshold: 3
             timeoutSeconds: 2
@@ -88,7 +88,7 @@ spec:
             httpGet:
               path: /healthz
               port: 8080
-            initialDelaySeconds: 10
+            # startupProbe 通過後立即接管探測，解決 hpa-frontend 滾動時抓無指標問題
             periodSeconds: 10
             failureThreshold: 3
             timeoutSeconds: 2

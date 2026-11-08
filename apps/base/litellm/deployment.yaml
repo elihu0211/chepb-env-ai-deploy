@@ -296,7 +296,7 @@ spec:
             httpGet:
               path: /health/liveliness
               port: http
-            initialDelaySeconds: 30
+            # startupProbe 通過後立即接管
             periodSeconds: 15
             timeoutSeconds: 5
             failureThreshold: 3
@@ -307,7 +307,7 @@ spec:
             httpGet:
               path: /health/readiness
               port: http
-            initialDelaySeconds: 30
+            # startupProbe 通過後立即接管探測
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3

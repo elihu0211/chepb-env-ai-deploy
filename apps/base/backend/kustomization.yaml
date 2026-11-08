@@ -14,7 +14,7 @@ configMapGenerator:
   - name: chepb-regulations-seed
     options:
       annotations:
-        argocd.argoproj.io/sync-wave: "-2"
+        argocd.argoproj.io/sync-wave: "-1"
     files:
       - severity_amount_tiers.yaml=severity-amount-tiers-seed.yaml
   - name: chepb-auth-config

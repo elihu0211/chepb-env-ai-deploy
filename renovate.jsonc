@@ -11,12 +11,13 @@
   "extends": [
     "config:best-practices"
   ],
+  "dependencyDashboard": false,
   "timezone": "Asia/Taipei",
   // 與程式碼庫相同：窗口落在其週排程 pipeline 觸發之前（不用 schedule:weekly，理由見該庫 renovate.jsonc）。
   "schedule": ["before 6am on Monday"],
   "labels": ["renovate", "dependencies"],
-  // 預設不自動合併；下面的 packageRules 只替 digest／pin／patch 開例外。
-  "automerge": false,
+  // 只要 CI 測試通過即由 platformAutomerge 自動合併進 main（staging 立即同步）
+  "automerge": true,
   "platformAutomerge": true,
   "minimumReleaseAge": "3 days",
   // 只開這兩個 manager：
@@ -44,15 +45,8 @@
   },
   "packageRules": [
     {
-      "description": "大版本升級先在 Dependency Dashboard 勾選才開 MR，且永不自動合併（例：Gotenberg 9 要求升級前先釘 :8、Langfuse chart 1→2 要走遷移計畫）",
-      "matchUpdateTypes": ["major"],
-      "dependencyDashboardApproval": true,
-      "automerge": false
-    },
-    {
-      "description": "低風險更新於 CI 通過後自動合併：digest／pin／patch，且目前版本 >=1.0（0.x 的 minor 就可能有破壞性變更，且其 patch 不保證）。浮動 tag（如 gotenberg:8）的更新就是 digest 更新",
-      "matchUpdateTypes": ["digest", "pin", "patch"],
-      "matchCurrentVersion": "!/^0/",
+      "description": "一般更新於 CI 通過後自動合併；若有破壞性變更導致 CI 失敗則由門禁擋下保護 main",
+      "matchPackageNames": ["*"],
       "automerge": true
     },
     {
@@ -85,8 +79,8 @@
       "enabled": false
     }
   ],
-  "prConcurrentLimit": 2,
-  "prHourlyLimit": 2,
-  "branchConcurrentLimit": 2,
+  "prConcurrentLimit": 0,
+  "prHourlyLimit": 0,
+  "branchConcurrentLimit": 0,
   "rebaseWhen": "conflicted"
 }

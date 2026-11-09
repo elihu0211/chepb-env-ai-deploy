@@ -585,7 +585,7 @@ images:
     newTag: bm-70f23f913c6bf94e
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-b0257e664d8a85d5
+    newTag: pw-d23ae4fa631bbcba
   - name: base-image-pin-reconciler
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/base-image-pin-reconciler
     newTag: pr-87a6286b3c4fcae2

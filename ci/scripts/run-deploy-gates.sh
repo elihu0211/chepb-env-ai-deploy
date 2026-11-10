@@ -61,6 +61,9 @@ run_check "Workload Connection Labels" python3 ci/scripts/check-workload-connect
 # （CI_MERGE_REQUEST_DIFF_BASE_SHA → origin/main），非 MR pipeline 會明示 SKIP。
 run_check "NetworkPolicy Transition Safety" python3 ci/scripts/check-np-transition-safety.py
 run_check "HTTPRoute NP Ingress" python3 ci/scripts/check-httproute-np-ingress.py "$REPO_ROOT"
+# 前端 CSP 只由 Gateway 送出，兩區各寫一份：兩區必須相同，script-src 含 'wasm-unsafe-eval'（pdf.js 的
+# WebAssembly 解碼）且整份不含 'unsafe-eval'。缺了它掃描檔的預覽整片空白，只在瀏覽器 console 留一行錯誤。
+run_check "Frontend CSP" python3 ci/scripts/check-frontend-csp.py
 run_check "Workload Egress NP" python3 ci/scripts/check-workload-egress-np.py
 
 # 3. ArgoCD & Platform Guards

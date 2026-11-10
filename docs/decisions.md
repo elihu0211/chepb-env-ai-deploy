@@ -144,3 +144,15 @@ applies-to: staging, prod
 - 取捨：(c) 沒有可行的准入規則（ConfigMap 太通用），退役後手工殘留的 ConfigMap 只剩 Argo CD 的 `orphanedResources` 警告可見，由人清；慣例（ConfigMap 掛 owner）已寫進 `run-golden-eval.sh`，不依賴 reaper。
 - 被否決：把 reaper 的判準搬進別的 CronJob 或 controller（還是輪詢補丁）；現在就刪 reaper（准入未就位，會讓無 owner Job 回到無人治理）；只要求 TTL、卡住的 Job 靠人看告警（b 項沒有自動收斂，Job 卡住期間持續佔 quota）。
 - 與先前「手動 Job 不掛 `activeDeadlineSeconds`」的關係：當時的問題是例行排程的短牆鐘上限被複製到一次性重抽任務，砍到進度正常的長跑。這裡的上限是 7 天的安全網，兩者不衝突。
+
+## D16 前端 CSP 的 script-src 放行 `'wasm-unsafe-eval'`，兩區由守門釘成相同
+
+- 狀態：已採用（2026-11-10）
+- 背景：正式區有一類掃描 PDF（CCITT／JBIG2／JPX 影像）預覽整片空白，根因是前端沒給 pdf.js v6 的 `wasmUrl`；程式碼庫補上它（`pdfjs-assets-s0`）之後，JPEG2000（OpenJPEG）、JBIG2、ICC 色彩（qcms）改由 worker 內 `WebAssembly.instantiate` 載入 `.wasm` 解碼。前端 CSP 的 `script-src` 只有 `'self'` 與兩個 inline 腳本的 hash，沒有 `'wasm-unsafe-eval'`。依 CSP 規範這會擋下 WebAssembly 編譯；這是規範推論，調查報告（`_shared-outputs/runs/2026-11-10-pdf-preview-official-practice/REPORT.md` 5.3）寫明未在 staging／prod 實測，合併後在 staging 以掃描檔預覽驗證。
+- 實況（2026-11-10 全庫掃 `Content-Security-Policy`／`script-src`）：前端 CSP 只有一層，就是 Gateway 的 `apps/overlays/<env>/gateway/httproute-frontend.yaml` 的 `ResponseHeaderModifier`（`add`）。程式碼庫映像內的 `frontend/nginx.conf` 只設 `Cache-Control`／`Pragma`／`Expires`，沒有 CSP，`index.html` 也沒有 `<meta http-equiv>` CSP，所以不會有第二個 CSP 與它取交集。API、Keycloak、`/basemap` 各有自己刻意不同的 CSP，不在範圍內。
+- 決定：兩區前端 rule 的 `script-src` 加 `'wasm-unsafe-eval'`，其餘指令（`worker-src`、`connect-src`、兩個 hash……）逐字不變。它是 CSP 規範為 WebAssembly 設計的窄放寬，只放行 WebAssembly 編譯與實例化；JS 的 `eval()`、`new Function()`、字串版 `setTimeout` 仍被擋。pdf.js 官方建議的就是這個來源。
+- 不放寬什麼：不加 `'unsafe-eval'`（連 JS 的動態求值一起放行，是整個 `script-src` 的缺口）；不放寬 `script-src` 的 `'unsafe-inline'`、不加外部來源；`worker-src` 不動（`'self' blob:` 本來就涵蓋 pdf.js 的 worker）。
+- 守門：`ci/scripts/check-frontend-csp.py`（`run-deploy-gates.sh` 的 `Frontend CSP`）驗渲染結果：兩區 `script-src` 都含 `'wasm-unsafe-eval'`、整份 CSP 任何指令都不含 `'unsafe-eval'`、兩區逐指令相同、前端 rule 只送一個 CSP（多個 CSP 取交集，放寬一個不會生效）。找不到前端 rule 或 CSP 時失敗，不當成通過。
+- 為什麼不收斂成單一來源：兩區的 HTTPRoute 本來就各寫一整份（名稱、namespace、`sectionName`、staging 才有 `hostnames`），CSP 只是其中一個字串；為它另起 Component 或 replacement，會把整份 gateway 清單的組成方式一起動掉。兩區相同改由守門強制，漂移會在 MR 就紅。
+- 生效：staging 合併即生效；prod 追 `prod/v*`（D5），在下一次晉升時生效。**晉升時機**：程式碼庫的 `wasmUrl` 映像與這筆 CSP 在 prod 是兩個獨立的變更，晉升一次就同時帶上；只晉升其一沒有壞處（CSP 先到只是多放行一個來源；映像先到則上述掃描檔仍空白），但要修好預覽兩者缺一不可。
+- 被否決：`'unsafe-eval'`（見上）；`useWasm: false` 走 pdf.js 的 `*_nowasm_fallback.js`（較慢，且仍要經 `wasmUrl` 取檔，只是為了遷就 CSP 而放棄官方預設路徑）；為了 wasm 把 `script-src` 改成 `'self' 'strict-dynamic'` 之類的重寫（改動面遠超過一個來源，且需要 nonce 基礎設施）。

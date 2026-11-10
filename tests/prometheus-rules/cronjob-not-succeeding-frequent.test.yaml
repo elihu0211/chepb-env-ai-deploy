@@ -1,0 +1,141 @@
+# CronJobNotSucceeding（chepb-alerts.yaml）的單元測試——高頻排程：門檻 = 三個週期、下限 30 分鐘。
+# 慢速排程與「從未成功」見 cronjob-not-succeeding.test.yaml。
+# 執行：uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh（CI：promtool-rules job）
+#
+#   單次失敗下一輪就好的自癒、suspend、上一輪仍在跑（data-init 首次載入）、範圍外 namespace 都不報；
+#   週期短於 10 分鐘的排程套下限；每小時的排程（nginx-gateway 的 CronJob 也在範圍內）要等三個週期。
+#   規則 for 5m：越線後第一個評估點是 pending，5 分鐘後才 firing。
+rule_files:
+  - chepb-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # */10：上次排程 t=0，下次 t=600 → 週期 600s，門檻 max(1800,1800)=1800s
+      # 最後成功停在 t=0；之後一直沒成功（連續失敗）
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-ten-minutes"}'
+        values: '1x240'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-ten-minutes"}'
+        values: '0x240'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-ten-minutes"}'
+        values: '600x240'
+      # 每 5 分鐘：3 × 週期 = 15 分鐘，低於下限，仍要等 30 分鐘
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-five-minutes"}'
+        values: '1x240'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-five-minutes"}'
+        values: '0x240'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-five-minutes"}'
+        values: '300x240'
+      # 單次失敗自癒：最後成功時間每分鐘跟著時間走
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-healing"}'
+        values: '1+60x240'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-healing"}'
+        values: '0x240'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-healing"}'
+        values: '600x240'
+      # suspend
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '1x240'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '0x240'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '600x240'
+      - series: 'kube_cronjob_spec_suspend{namespace="chepb",cronjob="chepb-sync-suspended"}'
+        values: '1x240'
+      # 上一輪仍在跑（data-init 首次載入法規可跑到 activeDeadlineSeconds 4 小時）
+      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb-staging",cronjob="chepb-sync-running"}'
+        values: '1x240'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-running"}'
+        values: '0x240'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-running"}'
+        values: '600x240'
+      - series: 'kube_cronjob_status_active{namespace="chepb-staging",cronjob="chepb-sync-running"}'
+        values: '1x240'
+      # 每小時：週期 3600 → 門檻 3 小時
+      - series: 'kube_cronjob_status_last_successful_time{namespace="nginx-gateway",cronjob="ngf-hourly"}'
+        values: '1x240'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="nginx-gateway",cronjob="ngf-hourly"}'
+        values: '0x240'
+      - series: 'kube_cronjob_next_schedule_time{namespace="nginx-gateway",cronjob="ngf-hourly"}'
+        values: '3600x240'
+      # 範圍外的 namespace
+      - series: 'kube_cronjob_status_last_successful_time{namespace="other",cronjob="chepb-sync-elsewhere"}'
+        values: '1x240'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="other",cronjob="chepb-sync-elsewhere"}'
+        values: '0x240'
+      - series: 'kube_cronjob_next_schedule_time{namespace="other",cronjob="chepb-sync-elsewhere"}'
+        values: '600x240'
+    alert_rule_test:
+      # 20 分鐘：僅約兩輪沒成功，未達門檻
+      - eval_time: 20m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      # 25 分鐘：每 5 分鐘的排程若沒有下限已經亮了（3 × 300s = 900s、for 5m 已滿），有下限就不能亮
+      - eval_time: 25m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      # 34 分鐘：已超過 30 分鐘，但 for 5m 尚未滿（pending）
+      - eval_time: 34m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-five-minutes
+            exp_annotations:
+              summary: "CronJob chepb-sync-five-minutes 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-five-minutes 距上次成功執行（從未成功過則距建立）已 44m 59s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-ten-minutes
+            exp_annotations:
+              summary: "CronJob chepb-sync-ten-minutes 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-ten-minutes 距上次成功執行（從未成功過則距建立）已 44m 59s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+      # 170 分鐘：每小時的排程還沒滿 3 個週期（180 分鐘）
+      - eval_time: 170m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-five-minutes
+            exp_annotations:
+              summary: "CronJob chepb-sync-five-minutes 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-five-minutes 距上次成功執行（從未成功過則距建立）已 2h 49m 59s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-ten-minutes
+            exp_annotations:
+              summary: "CronJob chepb-sync-ten-minutes 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-ten-minutes 距上次成功執行（從未成功過則距建立）已 2h 49m 59s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+      - eval_time: 190m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-five-minutes
+            exp_annotations:
+              summary: "CronJob chepb-sync-five-minutes 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-five-minutes 距上次成功執行（從未成功過則距建立）已 3h 9m 59s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-ten-minutes
+            exp_annotations:
+              summary: "CronJob chepb-sync-ten-minutes 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-ten-minutes 距上次成功執行（從未成功過則距建立）已 3h 9m 59s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: nginx-gateway
+              cronjob: ngf-hourly
+            exp_annotations:
+              summary: "CronJob ngf-hourly 已超過三個排程週期沒有成功（nginx-gateway）"
+              description: "nginx-gateway/ngf-hourly 距上次成功執行（從未成功過則距建立）已 3h 9m 59s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"

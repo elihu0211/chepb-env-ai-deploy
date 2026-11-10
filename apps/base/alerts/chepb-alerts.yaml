@@ -89,7 +89,8 @@ spec:
         #
         # 這裡不照抄上游的 owner_kind 寫法，改用 phase：要排除的不是「Job 的 Pod」而是
         # 「已終止的 Pod」——Job Pod 卡在 Pending／ImagePullBackOff 仍然需要有人看
-        # （Job 層的 CronJobFailed 要等 activeDeadlineSeconds 到期才會亮）。以 phase 為
+        # （Job 層的 KubeJobFailed 要等 Job 本身失敗，重試用盡或 activeDeadlineSeconds 到期，
+        # 才會亮）。以 phase 為
         # 判準兩者都顧到：實測同一時刻 ImagePullBackOff 的 gate-holdtime-loadgen-hbbrm
         # 在新查詢下仍連續命中 10 個取樣點，7 條已終止的則歸零。
         - alert: KubePodNotReady
@@ -970,127 +971,15 @@ spec:
 
     - name: chepb.cronjobs
       rules:
-        - alert: CronJobFailed
-          # Covers app namespaces + gitlab-ci (pod-cleanup / node-image-prune had no
-          # failure alert before 2026-06-01). etcd-backup is intentionally excluded:
-          # it has a dedicated EtcdBackupStale staleness alert (backup-health.yaml),
-          # a stronger signal than per-pod failure count.
-          # kube_job_status_failed counts failed *pods*; with backoffLimit>0 a job that
-          # ultimately succeeds after a transient retry keeps failed≥1 until the old
-          # Job object is pruned by successfulJobsHistoryLimit/failedJobsHistoryLimit
-          # (no ttlSecondsAfterFinished on these CronJobs — see the CronJob specs under apps/base;
-          # pruning happens on the next completed run, not on a fixed time deadline).
-          # The `unless ... succeeded > 0` clause suppresses those — alert only on jobs
-          # with failed pods AND no successful pod (genuinely failing/failed). The
-          # cleaner condition metric kube_job_failed is not exposed by this cluster's
-          # kube-state-metrics, so we derive it.
-          #
-          # `max without (reason)` 不是可有可無的整理，拿掉這條規則就整條失效：
-          # kube-state-metrics 只在 kube_job_status_failed 上多帶一個 `reason` label
-          # （BackoffLimitExceeded／DeadlineExceeded…），kube_job_status_succeeded 與
-          # kube_job_status_start_time 都沒有。`unless` 與 `and` 都以「label 集合完全
-          #相同」配對，多出來的 reason 讓兩個子句同時配不到任何 series——`unless` 從不
-          # 抑制、`and` 恆為空集，於是這條規則自寫下起從未 firing 過（2026-08-29 對正式區
-          # Prometheus 實測：規則 state=inactive、alerts=0，而當下有 8 個 24h 內的失敗
-          # Job；補上 max without (reason) 後同一時刻命中 8 筆）。
-          # 這個沉默特別難察覺，因為上游 kube-prometheus-stack 內建的 KubeJobFailed
-          # 仍在大量 firing（它沒有 24h 界限，見下方 alertmanager 路由說明），畫面上
-          # 看起來「Job 失敗有在告警」。
-          # A genuinely-failed Job's status never changes, and with no ttlSecondsAfterFinished
-          # its object can sit around for days/weeks (until the next same-CronJob failure
-          # evicts it from failedJobsHistoryLimit) — repeat_interval: 12h would keep
-          # re-notifying on that one old failure the whole time, even after later runs
-          # of the same CronJob succeed. The `and (time() - start_time) < 86400` clause
-          # bounds firing to the 24h after the job started, so the alert self-clears.
-          #
-          # and on(namespace, job_name) kube_job_owner{owner_kind="CronJob"} == 1:
-          # 只告警真正由 CronJob 建立的 Job，排除手動測試／評估 Job（如 golden-eval-*、
-          # manual-sync-*、verify-*）失敗時引發的誤報。
-          #
-          # 2026-09-02 加入 monitoring／argocd：叢集自身的維運 CronJob
-          # （cilium-host-ip-sync、containerd-image-prune、argocd-sync-watchdog）原本
-          # 完全不在這條規則的涵蓋內，失敗只由上游無時間界限的 KubeJobFailed 承接，
-          # 於是 08-31 的一次 DeadlineExceeded 到 09-02 還在每 12h 重寄一封信。
-          # 這次同步把 Alertmanager 的 KubeJobFailed 靜音路由延伸到這兩個 namespace
-          # （見 argocd/application-kube-prometheus-stack.yaml），兩邊必須一起上線：
-          # 只靜音不擴涵蓋 = 這兩個 namespace 的 Job 失敗完全沒有訊號；只擴涵蓋不靜音
-          # = 同一次失敗兩條規則各寄一封。同一組「靜音上游 + 補本倉 24h 版本」的搭配
-          # 在 2026-08-29 對 chepb／chepb-staging 已經做過一次，這裡只是補上當時漏掉
-          # 的兩個 namespace。
-          expr: |
-            (
-              (
-                max without (reason) (
-                  kube_job_status_failed{namespace=~"chepb|chepb-staging|gitlab-ci|monitoring|argocd"}
-                ) > 0
-                  unless
-                kube_job_status_succeeded{namespace=~"chepb|chepb-staging|gitlab-ci|monitoring|argocd"} > 0
-              )
-                and
-              (time() - kube_job_status_start_time{namespace=~"chepb|chepb-staging|gitlab-ci|monitoring|argocd"}) < 86400
-            )
-              and on (namespace, job_name)
-            kube_job_owner{owner_kind="CronJob"} == 1
-          for: 2m
-          labels:
-            severity: warning
-          annotations:
-            summary: "CronJob Job {{ $labels.job_name }} failed"
-            description: "Job {{ $labels.namespace }}/{{ $labels.job_name }} has {{ $value }} failed pod(s)."
-
-        # 取代上游 KubeJobFailed（已在 application-kube-prometheus-stack.yaml 以
-        # defaultRules.disabled 停用）。上游版本對任何 kube_job_failed 告警，而失敗的 Job 物件
-        # 沒有 TTL，要等同一支 CronJob 下次失敗把它擠出 failedJobsHistoryLimit 才消失，所以之後
-        # 全部成功的 CronJob 也一路 firing（2026-10-14 實測 21 條，對應 20 支 CronJob 之後都已
-        # 成功）。這裡的語意：CronJob 建立的 Job 只在「它是該 CronJob 最近一次執行」時告警——下
-        # 一次執行（不論成功或仍在跑）一出現就自行消退；沒有 CronJob owner 的 Job（手動、hook）
-        # 沒有「最近一次」可比，維持上游行為。暫停中的 CronJob 失敗後不會有下一次執行，會持續
-        # firing，這是對的（沒有恢復的證據）。與上面 CronJobFailed 並存：那條有 24h 界限且在
-        # 失敗 pod 之後有成功 pod 時抑制，這條回答的是「現在最近一次是不是壞的」。
-        #
-        # 以 kube_job_status_start_time 比較「最近」：每支 CronJob 取 start_time 最大的 Job，
-        # 失敗的 Job 與它相等才告警。2026-10-14 對正式區 Prometheus 以歷史時間點（03:00Z，
-        # 上游 21 條同時 firing）驗證：新式命中 1 條（暫停中的 moenv 批次，確實未恢復）。
-        # 通知面不變：severity=warning 依 alertmanager 政策走日誌，另有 KubeJobFailed 專屬靜音路由。
-        - alert: KubeJobFailed
-          expr: |
-            (
-              kube_job_failed{condition="true"} > 0
-                and on (namespace, job_name)
-              (
-                kube_job_status_start_time
-                  * on (namespace, job_name) group_left (owner_name) (kube_job_owner{owner_kind="CronJob"} == 1)
-                ==  on (namespace, owner_name) group_left ()
-                max by (namespace, owner_name) (
-                  kube_job_status_start_time
-                    * on (namespace, job_name) group_left (owner_name) (kube_job_owner{owner_kind="CronJob"} == 1)
-                )
-              )
-            )
-            or
-            (
-              kube_job_failed{condition="true"} > 0
-                unless on (namespace, job_name) kube_job_owner{owner_kind="CronJob"}
-            )
-          for: 15m
-          labels:
-            severity: warning
-          annotations:
-            summary: "Job failed and is the latest run of its CronJob"
-            description: >
-              Job {{ $labels.namespace }}/{{ $labels.job_name }} 失敗，且是所屬 CronJob 最近一次執行
-              （或不屬於任何 CronJob）。下一次執行出現後自行消退；暫停中的 CronJob 不會。
-
-        # 上面那條 CronJobFailed 的 24h 界限對「偶發失敗、下一輪就好」的高頻 CronJob
-        # 是對的，對**週排程的稽核**剛好相反：失敗後只亮 24 小時，接下來六天完全安靜，
-        # 而下一次執行要等到下週。chepb-kg-audit 已經因為這個理由改用 staleness
-        # （見下方 KgAuditStale 與該處註解記錄的實測：連續三週紅燈看起來像三次互不
-        # 相干的偶發失敗），但同一個盲點對其他稽核 CronJob 一直沒有對應的規則。
+        # 週排程的稽核失敗後，下一次執行要等到下週；通用的 CronJobNotSucceeding 要三個週期
+        # （21 天）才亮，對稽核太慢，所以稽核用更緊的 staleness 門檻。chepb-kg-audit 已經因為這個
+        # 理由改用 staleness（見下方 KgAuditStale 與該處註解記錄的實測：連續三週紅燈看起來像三次
+        # 互不相干的偶發失敗），但同一個盲點對其他稽核 CronJob 一直沒有對應的規則。
         #
         # 2026-09-02 實測 staging：chepb-audit-moenv-rule-freshness 08-31 那次
         # BackoffLimitExceeded 之後，`kube_cronjob_status_last_successful_time` 停在
-        # 08-24T22:08（8.4 天前），整個偵測面沒有任何一條告警在追它——CronJobFailed
-        # 早在 09-01 就自行收斂了。
+        # 08-24T22:08（8.4 天前），整個偵測面沒有任何一條告警在追它——當時唯一的 Job 層
+        # 失敗告警早在 09-01 就自行收斂了。
         #
         # 用 cronjob 名稱前綴而不是逐支列舉：這個前綴本身就是本倉的稽核命名慣例
         # （如 chepb-audit-moenv-rule-freshness），
@@ -1118,82 +1007,85 @@ spec:
             summary: "稽核 CronJob {{ $labels.cronjob }} 已超過 8 天沒有成功"
             description: >-
               {{ $labels.namespace }}/{{ $labels.cronjob }} 最後一次成功執行距今超過 8 天。
-              週排程的稽核失敗後，CronJobFailed 只會亮 24 小時就收斂，這條才是持續訊號。
+              週排程的稽核失敗後，下一次執行要等到下週，這條才是持續訊號。
               查該 CronJob 最近一次 Job 的 Pod log；Pod 已被回收時重跑一次
               （唯讀稽核，可安全重跑，記得帶 ttlSecondsAfterFinished）。
 
-        # 其餘 CronJob 的 staleness（稽核與 kg-audit 由上面兩條各自負責，這條排除它們）。
-        # 失敗後 CronJobFailed 只亮 24 小時，之後只要排程還在跑、卻一直沒有成功，就沒有任何訊號
-        # （某支 CronJob 連續多個週期沒有成功時，沒有任何訊號會響）。
+        # 所有 CronJob 的陳舊度：距上次成功執行超過三個排程週期（最低 30 分鐘）就亮。
         #
-        # 一條通用規則、不逐支手填門檻：週期不寫在規則裡，而是由 kube-state-metrics 從每支 CronJob
-        # 自己的 cron 表達式即時算出（下一次排程時間減上一次排程時間），門檻 = 兩個週期，最低一天。
-        # 這是主流的自我校準做法（Prometheus 社群常見的 CronJob 規則），新增的 CronJob 自動被涵蓋，
-        # 不會再有「加了排程但忘了加告警」；每日 → 2 天、每週 → 14 天、每月 1、16 日 → 約 30 天。
-        # 下限一天：每 10 分鐘這類高頻排程一個週期很短，偶發重試不該驚動人，真的連續失敗仍會在一天內亮。
+        # 只看 CronJob 自己的狀態（最後成功時間），不依賴任何 Job 物件。失敗的 Job 物件沒有 TTL、
+        # 會被 history 擠掉，也會被手動 Job 與重試成功汙染，所以「數失敗的 Job」做出來的規則一條
+        # 比一條多補丁；staleness 對這些都免疫。單次 Job 失敗的即時訊號由平台（cluster-deploy）的
+        # KubeJobFailed 承接（全叢集，只在「失敗的是該 CronJob 最近一次執行」時亮），不在本倉重複。
+        #
+        # 不逐支手填門檻、不列名單：週期由 kube-state-metrics 從每支 CronJob 自己的 cron 表達式
+        # 即時算出（下一次排程時間減上一次排程時間），新增的 CronJob 自動被涵蓋，不會再有「加了
+        # 排程但忘了加告警」。
+        #   * 三個週期：單次失敗、下一輪就好的自癒案例（2026-11-02 offpeak 兩區同時
+        #     BackoffLimitExceeded）在那一輪成功之前，距上次成功至多兩個週期多一點，不會達標；
+        #     連續約三輪沒成功才亮。
+        #   * 下限 30 分鐘：每 5～10 分鐘這類高頻排程一個週期很短，偶發重試不該驚動人。
+        #   * 每 10 分鐘 → 30 分鐘、每小時 → 3 小時、每日 → 3 天、每週 → 21 天。
         #
         # 兩個分支：
         #   1. 有成功過、但最後一次成功距今超過門檻。`> 0` 濾掉 CronJob 剛建立、指標為 0 的表示法。
-        #   2. 排程過、卻從未成功過（沒有成功時間）：以建立至今的時間比對同一個門檻。沒有第二個分支
-        #      時，「建立後一路失敗」的 CronJob 完全沒有 last_successful_time 這條序列，永遠看不見。
+        #   2. 排程過、卻從未成功過（沒有成功時間，或為 0）：以建立至今的時間比對同一個門檻。沒有
+        #      第二個分支時，「建立後一路失敗」的 CronJob 完全沒有 last_successful_time 這條序列，
+        #      永遠看不見。
         #
-        # 刻意不涵蓋：suspend 的（排除）；從未被排程過、沒有上一次排程時間的（週期算不出來，整條
-        # 靜默不報——這是建立後第一個排程時間還沒到的正常窗口，也包含 cron 表達式永不觸發的
-        # 佔位排程）。「沒變」型的同步（例如行政區界線）也算成功，所以這條抓的是排程停擺而不是資料老了。
-        # 範圍 chepb／chepb-staging 與 CronJobFailed 一致；不排除任何應用 CronJob 的名單——某支確定
-        # 不需要時，暫停它（suspend）就會自動排除，不另設例外清單。
+        # unless 兩條：
+        #   * suspend 的不報。確定不需要某支排程時，暫停它就會自動排除，不另設例外清單。
+        #   * 上一輪還在跑（status_active > 0）的不報：data-init 首次載入法規可跑到
+        #     activeDeadlineSeconds 4 小時，期間 last_successful_time 當然不動，那不是失敗。真卡死
+        #     的會被 activeDeadline 砍成 Failed，active 歸零後這條照樣亮。
+        # 從未被排程過、沒有上一次排程時間的不報（週期算不出來，整條靜默——這是建立後第一個排程時間
+        # 還沒到的正常窗口，也包含 cron 表達式永不觸發的佔位排程）。「沒變」型的同步（例如行政區
+        # 界線）也算成功，所以這條抓的是排程停擺而不是資料老了。
+        #
+        # 範圍 chepb／chepb-staging 與 nginx-gateway（ngf-dataplane-cert-reload 原本就在守門範圍內）。
+        # 稽核類（AuditCronJobStale、KgAuditStale）用更緊的 8 天門檻先亮；21 天後這條也會亮，兩者同為
+        # warning、走日誌，不為此在規則裡排除名稱。
+        #
+        # 嚴重度 warning：依 alertmanager 政策（critical 寄信、warning 走日誌）不寄信。守門類 CronJob
+        # 先前以名單升 critical（GuardCronJobConsecutiveFailures），2026-11-10 使用者定案 CronJob 陳舊度
+        # 告警不寄信，該寄信行為隨名單一併取消。要再為特定 CronJob 分級時，讓 CronJob 自己帶標籤、由
+        # kube-state-metrics 的 metricLabelsAllowlist 輸出後依標籤分級，不要在規則裡列名稱。
         - alert: CronJobNotSucceeding
           expr: |
             (
               (
                 time() - (
-                  kube_cronjob_status_last_successful_time{
-                    namespace=~"chepb|chepb-staging",
-                    cronjob!~"chepb-audit-.*|chepb-kg-audit"
-                  } > 0
-                )
-                  >
-                on (namespace, cronjob) clamp_min(
-                  2 * (kube_cronjob_next_schedule_time - kube_cronjob_status_last_schedule_time), 86400
+                  kube_cronjob_status_last_successful_time{namespace=~"chepb|chepb-staging|nginx-gateway"} > 0
                 )
               )
-              unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
-            )
-            or
-            (
+                or
               (
-                (
-                  time() - kube_cronjob_created{
-                    namespace=~"chepb|chepb-staging",
-                    cronjob!~"chepb-audit-.*|chepb-kg-audit"
-                  }
-                )
-                  >
-                on (namespace, cronjob) clamp_min(
-                  2 * (kube_cronjob_next_schedule_time - kube_cronjob_status_last_schedule_time), 86400
-                )
+                (time() - kube_cronjob_created{namespace=~"chepb|chepb-staging|nginx-gateway"})
+                  unless on (namespace, cronjob) (kube_cronjob_status_last_successful_time > 0)
               )
-              unless on (namespace, cronjob) (kube_cronjob_status_last_successful_time > 0)
-              unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
             )
-          for: 0m
+              > on (namespace, cronjob)
+            clamp_min(3 * (kube_cronjob_next_schedule_time - kube_cronjob_status_last_schedule_time), 1800)
+              unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
+              unless on (namespace, cronjob) (kube_cronjob_status_active > 0)
+          for: 5m
           labels:
             severity: warning
           annotations:
-            summary: "CronJob {{ $labels.cronjob }} 已超過兩個排程週期沒有成功（{{ $labels.namespace }}）"
+            summary: "CronJob {{ $labels.cronjob }} 已超過三個排程週期沒有成功（{{ $labels.namespace }}）"
             description: >-
               {{ $labels.namespace }}/{{ $labels.cronjob }} 距上次成功執行（從未成功過則距建立）已
-              {{ $value | humanizeDuration }}，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗，
-              CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log
-              （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。
+              {{ $value | humanizeDuration }}，超過三個排程週期（最低 30 分鐘）。
+              單次失敗下一輪會自癒，連續失敗代表排程停擺。
+              查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。
 
-        # reconcile-base-image-pin 是 base 映像 pin 落後的唯一高頻巡檢（每 10 分鐘）。上面兩條
-        # 通用規則都是 warning，Alertmanager 對 warning 走 null receiver、不寄信；
-        # CronJobNotSucceeding 最低還要一天才亮——先前靠 GitLab 每小時兜底排程（紅燈會通知）
-        # 補這個缺口，那條排程移除後，這支 CronJob 失敗就沒有任何會推到人的訊號，所以單獨升 critical。
-        # 門檻 30 分鐘 = 連續三輪沒成功（單輪約 30 秒，偶發失敗下一輪就好）；只在 staging 有這支
-        # CronJob，prod 無對應序列，規則自然不命中。從未成功過的新建 CronJob 沒有
-        # last_successful_time 序列，交給 CronJobNotSucceeding 的第二分支。
+        # reconcile-base-image-pin 是 base 映像 pin 落後的唯一高頻巡檢（每 10 分鐘）。上面那條通用規則
+        # 是 warning，Alertmanager 對 warning 走 null receiver、不寄信；先前靠 GitLab 每小時兜底排程
+        # （紅燈會通知）補「這支 CronJob 失敗就沒有任何會推到人的訊號」的缺口，那條排程移除後，這支
+        # 單獨升 critical，是 CronJob 陳舊度告警裡唯一會寄信的。
+        # 門檻 30 分鐘 = 連續三輪沒成功（單輪約 30 秒，偶發失敗下一輪就好），與通用規則對 10 分鐘排程
+        # 的門檻相同；只在 staging 有這支 CronJob，prod 無對應序列，規則自然不命中。從未成功過的新建
+        # CronJob 沒有 last_successful_time 序列，交給 CronJobNotSucceeding 的「從未成功」分支。
         - alert: BaseImagePinReconcilerStale
           expr: |
             (
@@ -1211,61 +1103,13 @@ spec:
               唯一巡檢，停擺時 pin 不會自動補。查最近一次 Job 的 Pod log（Pod 已被回收時改查
               Loki）；常見根因是 GitLab token 失效或輪替寫回 Secret 的 RBAC／apiserver egress 壞了。
 
-        # 守門類 CronJob（housekeeping-frequent、stale-job-reaper、
-        # data-init、bootstrap-*、ngf-dataplane-cert-reload）失敗只進日誌：CronJobFailed 是
-        # warning、依政策走 null receiver，CronJobNotSucceeding 最低還要一天才亮。2026-11-02
-        # offpeak 兩區同時 BackoffLimitExceeded（之後自癒）就是這個缺口——沒有任何會推到人的訊號。
-        #
-        # 「連續失敗才通知」用 staleness 表達，不數失敗次數（Job 物件會被 history 擠掉、數不準）：
-        # 距上次成功超過 3 個排程週期 = 連續約三輪沒成功。週期由 kube-state-metrics 從該 CronJob 自己的
-        # cron 算出（next − last schedule），*/10 → 30 分鐘、每小時 → 3 小時；下限 30 分鐘。單次失敗
-        # 下一輪就好的自癒案例（上述 11-02）停在 1~2 輪，不會達標。與 BaseImagePinReconcilerStale
-        # 同一套判準，只是改成依各自排程自校準。
-        #
-        # unless 兩條：suspend 的不報；上一輪還在跑（status_active > 0）的不報——data-init 首次載入法規
-        # 可跑到 activeDeadlineSeconds 4 小時，期間 last_successful_time 當然不動，那不是失敗。真卡死
-        # 的會被 activeDeadline 砍成 Failed，active 歸零後這條照樣亮。
-        #
-        # 範圍刻意只列守門類名稱，不是所有 CronJob（其餘仍是 warning 走日誌，避免 critical 通膨）。
-        # 從未成功過的新 CronJob 沒有 last_successful_time 序列，交給 CronJobNotSucceeding 第二分支。
-        # 基礎設施層的 containerd-image-prune、cilium-host-ip-sync、etcd-backup 的 manifest 不在本倉
-        # （etcd-backup 另有 EtcdBackupStale），不在此處理。
-        - alert: GuardCronJobConsecutiveFailures
-          expr: |
-            (
-              (
-                time() - (
-                  kube_cronjob_status_last_successful_time{
-                    namespace=~"chepb|chepb-staging|nginx-gateway",
-                    cronjob=~"chepb-housekeeping-frequent|stale-job-reaper|prod-data-init|staging-data-init|chepb-bootstrap-.*|ngf-dataplane-cert-reload"
-                  } > 0
-                )
-              )
-                >
-              on (namespace, cronjob) clamp_min(
-                3 * (kube_cronjob_next_schedule_time - kube_cronjob_status_last_schedule_time), 1800
-              )
-            )
-              unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
-              unless on (namespace, cronjob) (kube_cronjob_status_active > 0)
-          for: 5m
-          labels:
-            severity: critical
-          annotations:
-            summary: "守門 CronJob {{ $labels.cronjob }} 連續約三輪沒有成功（{{ $labels.namespace }}）"
-            description: >-
-              {{ $labels.namespace }}/{{ $labels.cronjob }} 距上次成功執行已
-              {{ $value | humanizeDuration }}，超過三個排程週期（最低 30 分鐘）。單次失敗下一輪會自癒，
-              連續失敗代表守門功能停擺。查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；
-              確定不需要時暫停該 CronJob（suspend），暫停的不會告警。
-
     - name: chepb.kg_integrity
       rules:
         # chepb-kg-audit 成功 = 知識圖譜的四個硬性 invariant 全過（見
         # cli/audit_knowledge_graph.py）。它每週一 06:00 UTC 跑一次，失敗代表**資料**
         # 違反了不變式，而不是某個 job 抖了一下。
         #
-        # 為什麼不靠上面那條 CronJobFailed：它的 `(time() - start_time) < 86400` 讓告警
+        # 為什麼不靠 Job 層的失敗告警（平台的 CronJobFailed）：它的 `(time() - start_time) < 86400` 讓告警
         # 在 job 起跑後 24 小時自動收斂——那個設計對「偶發失敗、下次就好」是對的，對
         # 「持續存在的資料違規」剛好相反。實測：H2 自 2026-08-10 起連續三個週跑都紅，
         # 但每週只在紅燈後 24 小時內看得到告警，其餘六天完全安靜，看起來就像三次互不

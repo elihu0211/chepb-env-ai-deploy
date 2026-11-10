@@ -11,8 +11,9 @@
 # matchType 省略＝相等比對：kustomize 會把 `matchType: "="` 輸出成沒有引號的 `=`，YAML 1.1 把它讀成
 # value 標籤，Python 門禁（PyYAML）解析會失敗。
 # 路由依序比對（第一個命中為準）：
-#   1. KubeJobFailed：失敗的 Job 物件沒有 TTL，要等同一支 CronJob 下次失敗才被擠掉，repeat_interval
-#      一到就重寄；取代它的 CronJobFailed 有 24h 界限會自行消退（chepb-alerts.yaml）。靜音不寄信。
+#   1. KubeJobFailed（平台 cluster-deploy 的全叢集規則）：失敗的 Job 物件沒有 TTL，暫停中的 CronJob
+#      失敗後沒有下一次執行，會一直亮，repeat_interval 一到就重寄。靜音不寄信；CronJob 停擺的持續
+#      訊號由 CronJobNotSucceeding（chepb-alerts.yaml）承接。
 #   2. TargetDown 對 chepb-run-golden-eval 這個 job：target 是一次性評測 Job 的 Pod，生命週期以分鐘計，
 #      收尾窗口抓不到屬正常，不影響任何服務。範圍收到 job 這一層，其他 job 的 TargetDown 照常。
 #   3. severity warning／info／none：不寄信（具名的 1、2 刻意保留，是針對特定噪音源，與 severity 政策獨立）。

@@ -1,9 +1,11 @@
-# CronJobNotSucceeding（chepb-alerts.yaml）的單元測試：週期由 cron 表達式（next − last schedule）
-# 即時算出，門檻 = 兩個週期、最低一天。
+# CronJobNotSucceeding（chepb-alerts.yaml）的單元測試——慢速排程（日、週）與「從未成功」的各種表示法。
+# 週期由 cron 表達式（next − last schedule）即時算出，門檻 = 三個週期、最低 30 分鐘；
+# 高頻排程（下限、執行中、自癒）見 cronjob-not-succeeding-frequent.test.yaml。
 # 執行：uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh（CI：promtool-rules job）
 #
-#   每日 2 天、每週 14 天、每 10 分鐘套下限 1 天；suspend、稽核類（另有規則）、範圍外 namespace、
-#   從未被排程過的都不報；排程過卻從未成功的以「建立至今」比對同一個門檻。
+#   每日 3 天、每週 21 天；suspend、上一輪仍在跑、範圍外 namespace、從未被排程過的都不報；
+#   排程過卻從未成功的以「建立至今」比對同一個門檻。規則 for 5m，評估間隔 1h，
+#   所以越線後的第一個評估點是 pending，下一個評估點才 firing。
 rule_files:
   - chepb-alerts.yaml
 
@@ -28,14 +30,7 @@ tests:
         values: '604900x800'
       - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-weekly"}'
         values: '100x800'
-      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-sync-frequent"}'
-        values: '0x800'
-      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-frequent"}'
-        values: '100x800'
-      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-sync-frequent"}'
-        values: '700x800'
-      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-sync-frequent"}'
-        values: '100x800'
+      # suspend 的不報
       - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-sync-suspended"}'
         values: '0x800'
       - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-sync-suspended"}'
@@ -46,22 +41,7 @@ tests:
         values: '100x800'
       - series: 'kube_cronjob_spec_suspend{namespace="chepb",cronjob="chepb-sync-suspended"}'
         values: '1x800'
-      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-audit-something"}'
-        values: '0x800'
-      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-audit-something"}'
-        values: '100x800'
-      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-audit-something"}'
-        values: '86500x800'
-      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-audit-something"}'
-        values: '100x800'
-      - series: 'kube_cronjob_created{namespace="chepb",cronjob="chepb-kg-audit"}'
-        values: '0x800'
-      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb",cronjob="chepb-kg-audit"}'
-        values: '100x800'
-      - series: 'kube_cronjob_next_schedule_time{namespace="chepb",cronjob="chepb-kg-audit"}'
-        values: '86500x800'
-      - series: 'kube_cronjob_status_last_successful_time{namespace="chepb",cronjob="chepb-kg-audit"}'
-        values: '100x800'
+      # 範圍外的 namespace 不報
       - series: 'kube_cronjob_created{namespace="other",cronjob="chepb-sync-elsewhere"}'
         values: '0x800'
       - series: 'kube_cronjob_status_last_schedule_time{namespace="other",cronjob="chepb-sync-elsewhere"}'
@@ -70,12 +50,23 @@ tests:
         values: '86500x800'
       - series: 'kube_cronjob_status_last_successful_time{namespace="other",cronjob="chepb-sync-elsewhere"}'
         values: '100x800'
+      # 排程過、從未成功（沒有 last_successful_time 序列）：以建立至今比對同一個門檻
       - series: 'kube_cronjob_created{namespace="chepb-staging",cronjob="chepb-sync-never-ok"}'
         values: '0x800'
       - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-never-ok"}'
         values: '100x800'
       - series: 'kube_cronjob_next_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-never-ok"}'
         values: '86500x800'
+      # 從未成功、第一輪還在跑（data-init 首次載入可跑滿數小時）：不報
+      - series: 'kube_cronjob_created{namespace="chepb-staging",cronjob="chepb-sync-first-run"}'
+        values: '0x800'
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-first-run"}'
+        values: '100x800'
+      - series: 'kube_cronjob_next_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-first-run"}'
+        values: '86500x800'
+      - series: 'kube_cronjob_status_active{namespace="chepb-staging",cronjob="chepb-sync-first-run"}'
+        values: '1x800'
+      # 從未被排程過（沒有上一次排程時間，週期算不出來）：整條靜默，是建立後第一個排程時間還沒到的正常窗口
       - series: 'kube_cronjob_created{namespace="chepb-staging",cronjob="chepb-sync-never-scheduled"}'
         values: '0x800'
       # 從未成功的另一種表示法：last_successful_time 為 0（不是沒有序列）。不能被 `> 0` 守衛誤判成「很久沒成功」
@@ -92,113 +83,91 @@ tests:
       - eval_time: 2h
         alertname: CronJobNotSucceeding
         exp_alerts: []
-      - eval_time: 30h
-        alertname: CronJobNotSucceeding
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              namespace: chepb
-              cronjob: chepb-sync-frequent
-            exp_annotations:
-              summary: "CronJob chepb-sync-frequent 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-frequent 距上次成功執行（從未成功過則距建立）已 1d 5h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+      # 50 小時：零值表示法不能被當成「很久沒成功」而提前亮
       - eval_time: 50h
         alertname: CronJobNotSucceeding
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              namespace: chepb
-              cronjob: chepb-sync-zero-repr
-            exp_annotations:
-              summary: "CronJob chepb-sync-zero-repr 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 2d 1h 43m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
-          - exp_labels:
-              severity: warning
-              namespace: chepb
-              cronjob: chepb-sync-daily
-            exp_annotations:
-              summary: "CronJob chepb-sync-daily 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 2d 1h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
-          - exp_labels:
-              severity: warning
-              namespace: chepb
-              cronjob: chepb-sync-frequent
-            exp_annotations:
-              summary: "CronJob chepb-sync-frequent 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-frequent 距上次成功執行（從未成功過則距建立）已 2d 1h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
-          - exp_labels:
-              severity: warning
-              namespace: chepb-staging
-              cronjob: chepb-sync-never-ok
-            exp_annotations:
-              summary: "CronJob chepb-sync-never-ok 已超過兩個排程週期沒有成功（chepb-staging）"
-              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 2d 2h 0m 0s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
-      - eval_time: 10d
+        exp_alerts: []
+      # 73 小時：日排程越過 3 天門檻，但 for 5m 尚未滿（pending）
+      - eval_time: 73h
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 74h
         alertname: CronJobNotSucceeding
         exp_alerts:
           - exp_labels:
               severity: warning
               namespace: chepb
-              cronjob: chepb-sync-zero-repr
-            exp_annotations:
-              summary: "CronJob chepb-sync-zero-repr 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 9d 23h 43m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
-          - exp_labels:
-              severity: warning
-              namespace: chepb
               cronjob: chepb-sync-daily
             exp_annotations:
-              summary: "CronJob chepb-sync-daily 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 9d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+              summary: "CronJob chepb-sync-daily 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 3d 1h 58m 20s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
           - exp_labels:
               severity: warning
               namespace: chepb
-              cronjob: chepb-sync-frequent
+              cronjob: chepb-sync-zero-repr
             exp_annotations:
-              summary: "CronJob chepb-sync-frequent 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-frequent 距上次成功執行（從未成功過則距建立）已 9d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+              summary: "CronJob chepb-sync-zero-repr 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 3d 1h 43m 20s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
           - exp_labels:
               severity: warning
               namespace: chepb-staging
               cronjob: chepb-sync-never-ok
             exp_annotations:
-              summary: "CronJob chepb-sync-never-ok 已超過兩個排程週期沒有成功（chepb-staging）"
-              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 10d 0h 0m 0s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
-      - eval_time: 15d
+              summary: "CronJob chepb-sync-never-ok 已超過三個排程週期沒有成功（chepb-staging）"
+              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 3d 2h 0m 0s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+      # 506 小時：週排程越過 21 天門檻（505 小時 pending）
+      - eval_time: 505h
         alertname: CronJobNotSucceeding
         exp_alerts:
           - exp_labels:
               severity: warning
               namespace: chepb
+              cronjob: chepb-sync-daily
+            exp_annotations:
+              summary: "CronJob chepb-sync-daily 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 21d 0h 58m 20s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
               cronjob: chepb-sync-zero-repr
             exp_annotations:
-              summary: "CronJob chepb-sync-zero-repr 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 14d 23h 43m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+              summary: "CronJob chepb-sync-zero-repr 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 21d 0h 43m 20s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb-staging
+              cronjob: chepb-sync-never-ok
+            exp_annotations:
+              summary: "CronJob chepb-sync-never-ok 已超過三個排程週期沒有成功（chepb-staging）"
+              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 21d 1h 0m 0s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+      - eval_time: 506h
+        alertname: CronJobNotSucceeding
+        exp_alerts:
           - exp_labels:
               severity: warning
               namespace: chepb
               cronjob: chepb-sync-daily
             exp_annotations:
-              summary: "CronJob chepb-sync-daily 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 14d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
-          - exp_labels:
-              severity: warning
-              namespace: chepb
-              cronjob: chepb-sync-frequent
-            exp_annotations:
-              summary: "CronJob chepb-sync-frequent 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-frequent 距上次成功執行（從未成功過則距建立）已 14d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+              summary: "CronJob chepb-sync-daily 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-daily 距上次成功執行（從未成功過則距建立）已 21d 1h 58m 20s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
           - exp_labels:
               severity: warning
               namespace: chepb
               cronjob: chepb-sync-weekly
             exp_annotations:
-              summary: "CronJob chepb-sync-weekly 已超過兩個排程週期沒有成功（chepb）"
-              description: "chepb/chepb-sync-weekly 距上次成功執行（從未成功過則距建立）已 14d 23h 58m 20s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+              summary: "CronJob chepb-sync-weekly 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-weekly 距上次成功執行（從未成功過則距建立）已 21d 1h 58m 20s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+          - exp_labels:
+              severity: warning
+              namespace: chepb
+              cronjob: chepb-sync-zero-repr
+            exp_annotations:
+              summary: "CronJob chepb-sync-zero-repr 已超過三個排程週期沒有成功（chepb）"
+              description: "chepb/chepb-sync-zero-repr 距上次成功執行（從未成功過則距建立）已 21d 1h 43m 20s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
           - exp_labels:
               severity: warning
               namespace: chepb-staging
               cronjob: chepb-sync-never-ok
             exp_annotations:
-              summary: "CronJob chepb-sync-never-ok 已超過兩個排程週期沒有成功（chepb-staging）"
-              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 15d 0h 0m 0s，超過兩個排程週期（最低一天）。排程仍在跑但一直失敗， CronJobFailed 只在失敗後 24 小時內亮，這條才是持續訊號。查最近一次 Job 的 Pod log （Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"
+              summary: "CronJob chepb-sync-never-ok 已超過三個排程週期沒有成功（chepb-staging）"
+              description: "chepb-staging/chepb-sync-never-ok 距上次成功執行（從未成功過則距建立）已 21d 2h 0m 0s，超過三個排程週期（最低 30 分鐘）。 單次失敗下一輪會自癒，連續失敗代表排程停擺。 查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。"

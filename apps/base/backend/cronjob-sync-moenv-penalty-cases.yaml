@@ -26,7 +26,7 @@ spec:
       backoffLimit: 1
       # 退出碼 75（EXIT_UPSTREAM_UNAVAILABLE，見 backend/src/chepb/cli/_exit_codes.py）＝MOENV 每日呼叫額度
       # 用盡：天級的上游壞窗，重試只會再耗額度、且必然落在同一個窗內，所以 Job 立即判失敗、不重試
-      # （CronJobFailed 仍會出訊號），隔天排程接續。其他失敗（exit 1）照 backoffLimit 重試一次。
+      # （KubeJobFailed 仍會出訊號），隔天排程接續。其他失敗（exit 1）照 backoffLimit 重試一次。
       # podFailurePolicy 只支援 restartPolicy: Never（見下方 pod spec）。
       podFailurePolicy:
         rules:

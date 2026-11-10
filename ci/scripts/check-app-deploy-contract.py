@@ -55,8 +55,11 @@ STAGING_SEALED = OVERLAYS / "staging" / "sealed-secrets"
 CONFIGMAP_KUSTOMIZE_DIRS = (Path("apps") / "base" / "backend", OVERLAYS / "staging")
 INFRASTRUCTURE = Path("infrastructure")
 POSTGRES_CLUSTER = INFRASTRUCTURE / "base" / "cnpg-core" / "cluster-postgres.yaml"
-# 必須帶 backend.cli_modules 的 overlay。prod 的映像仍早於該欄位，等第一次晉升帶進新映像後，
-# 把 apps/overlays/prod 加進來（見 docs/decisions.md）；清單 base 兩區共用，staging 驗的就是同一批 CLI 名稱。
+# 清單指名的 CLI 模組只對這些 overlay 實檢（見 docs/decisions.md D8）。清單 base 兩區共用，staging 驗的就是同一批
+# CLI 名稱（掃的是 apps/ 全部 yaml，含 prod 專屬檔）。prod 不實檢，理由同 POSTGRES_IMAGE_OVERLAYS：prod 追 tag，
+# main 上新增的 CronJob 要等下一次晉升才進 prod，而晉升同時把 prod 的 backend 改成 staging 當下的那張；拿 main 的清單
+# 去比 prod 目前（舊）映像的契約，新增 CLI 時必紅，而 promote-prod 又 needs: validate——prod 要晉升才有新模組、
+# 晉升要 validate 綠，死鎖。prod 將要跑的組合是「main 的清單 ＋ staging 的 backend」，staging 的比對已涵蓋它。
 CLI_MODULES_REQUIRED_OVERLAYS = ("apps/overlays/staging",)
 # 資料庫映像一致性只對這些 overlay 實檢。Cluster 的 imageName 寫在兩區共用的 base，prod 追 tag：
 # main 上的 base 要等下一次晉升才進 prod，而晉升同時把 prod 的 backend 改成 staging 當下的那張。
@@ -204,12 +207,12 @@ def referenced_cli_modules(root: Path) -> dict[str, set[str]]:
 
 
 def check_cli_modules(contract: dict[str, Any], referenced: dict[str, set[str]], *, required: bool) -> list[str]:
+    if not required:
+        info("略過 CLI 存在檢查（本 overlay 不在 CLI_MODULES_REQUIRED_OVERLAYS：新增的 CLI 要等晉升才進這個 overlay 的映像）")
+        return []
     modules = contract.get("backend", {}).get("cli_modules")
     if modules is None:
-        if required:
-            return ["契約沒有 backend.cli_modules（映像早於該欄位，或應用側漏掉）：無法驗清單指名的 CLI 存在"]
-        info("契約尚無 backend.cli_modules，略過 CLI 存在檢查（本 overlay 不在 CLI_MODULES_REQUIRED_OVERLAYS）")
-        return []
+        return ["契約沒有 backend.cli_modules（映像早於該欄位，或應用側漏掉）：無法驗清單指名的 CLI 存在"]
     if not referenced:
         return ["清單裡找不到任何 chepb.cli.* 引用：守門空轉，掃描路徑或樣式壞了"]
     known = set(modules)
@@ -467,6 +470,9 @@ def _selftest() -> int:
     assert check_cli_modules(cli_contract, {"run_x": {"a.yaml"}, "gone": {"c.yaml"}}, required=True), "映像沒有的模組必須擋"
     assert check_cli_modules({"backend": {}}, {"run_x": {"a.yaml"}}, required=True), "必填 overlay 缺欄位必須擋"
     assert check_cli_modules({"backend": {}}, {"run_x": {"a.yaml"}}, required=False) == [], "非必填 overlay 缺欄位只略過"
+    assert check_cli_modules(cli_contract, {"gone": {"c.yaml"}}, required=False) == [], (
+        "非必填 overlay（prod）即使映像還沒有新模組也只略過：prod 要等晉升才拿到新映像，而晉升需要 validate 綠"
+    )
     assert check_cli_modules(cli_contract, {}, required=True), "掃不到任何引用時守門空轉必須擋"
 
     assert check_alert_hygiene(rules("x")) == []

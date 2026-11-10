@@ -63,12 +63,12 @@ applies-to: staging, prod
 - 生效：staging 合併即生效；prod 的 `chepb-root` 追 `prod/v*`（D5），在下一次晉升時與 KEDA 映像、清單一起生效，不會出現 Argo CD 物件與工作負載版本錯開。
 
 
-## D8 清單指名的 CLI 必須在映像的契約內，prod 等第一次晉升後再強制
+## D8 清單指名的 CLI 必須在映像的契約內，只對 staging 實檢
 
 - 背景：Job／CronJob 以 `python -m chepb.cli.<模組>` 啟動，模組名打錯或被應用刪掉，要到排程跑起來才 `ModuleNotFoundError`。應用契約新增 `backend.cli_modules`（程式碼庫 !4711，由程式推導）。
 - 決定：`check-app-deploy-contract.py` 掃 `apps/` 所有 yaml 的 `chepb.cli.*` 引用，每一個都要在契約的 `cli_modules` 內；掃不到任何引用時視為守門空轉而失敗。
-- 強制範圍：`CLI_MODULES_REQUIRED_OVERLAYS` 目前只有 staging。prod 的 backend 映像早於該欄位，欄位缺席時只略過並印出訊息；清單 base 兩區共用，staging 驗的是同一批 CLI 名稱，沒有漏洞。
-- 待辦：第一次晉升把帶 `cli_modules` 的映像送進 prod 後，把 `apps/overlays/prod` 加進 `CLI_MODULES_REQUIRED_OVERLAYS`，讓缺欄位也變成錯誤。
+- 強制範圍：`CLI_MODULES_REQUIRED_OVERLAYS` 只有 staging，其餘 overlay 一律略過並印出訊息。清單 base 兩區共用，掃的是 `apps/` 全部 yaml（含 prod 專屬檔），staging 驗的是同一批 CLI 名稱，沒有漏洞。
+- 為什麼 prod 不實檢（2026-11-10 修正）：原本只在 prod 的契約缺欄位時略過，並預告「第一次晉升後把 prod 加進來」。prod 的映像帶了 `cli_modules` 之後，每次新增 CLI 的 CronJob 都讓 prod overlay 紅：prod 追 `prod/v*` tag，main 上的新清單要等下一次晉升才進 prod，而晉升同時把 prod 的 backend 換成 staging 當下的那張；`promote-prod` 又 `needs: validate`，於是 prod 要晉升才有新模組、晉升要 validate 綠，死鎖（與 Postgres 映像一致性同型，`3cb3dc8` 已對它做過同樣的處理，見 `POSTGRES_IMAGE_OVERLAYS`）。prod 將要跑的組合是「main 的清單 ＋ staging 的 backend」，staging 的比對已涵蓋它。**不要**照舊待辦把 prod 加進來。
 
 ## D9 prod 的版本號：tag 是唯一來源，在 Argo CD 以資源標籤 `app.kubernetes.io/version` 顯示
 

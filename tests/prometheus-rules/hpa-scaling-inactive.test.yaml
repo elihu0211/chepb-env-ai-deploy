@@ -1,5 +1,6 @@
 # HPAScalingInactive（chepb-alerts.yaml）的單元測試：ScalingActive=False 持續 10 分鐘才報，
-# 吸收滾動更新時新 pod 尚無 metrics 的短暫空窗；只看 chepb／chepb-staging。
+# 吸收滾動更新時新 pod 尚無 metrics 的短暫空窗；目標縮到 0 個副本（KEDA scale-to-zero）時 HPA
+# 依設計回報 ScalingActive=False，不算失效；只看 chepb／chepb-staging。
 # 執行：uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh（CI：promtool-rules job）
 rule_files:
   - chepb-alerts.yaml
@@ -12,9 +13,18 @@ tests:
       # 持續失效 20 分鐘 → 必須觸發
       - series: 'kube_horizontalpodautoscaler_status_condition{namespace="chepb",horizontalpodautoscaler="hpa-stuck",condition="ScalingActive",status="false"}'
         values: '1x20'
+      - series: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="chepb",horizontalpodautoscaler="hpa-stuck"}'
+        values: '2x20'
       # 滾動更新的 2 分鐘空窗後恢復 → 不得觸發
       - series: 'kube_horizontalpodautoscaler_status_condition{namespace="chepb",horizontalpodautoscaler="hpa-blip",condition="ScalingActive",status="false"}'
         values: '1 1 0x20'
+      - series: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="chepb",horizontalpodautoscaler="hpa-blip"}'
+        values: '2x22'
+      # 目標縮到 0 個副本（KEDA scale-to-zero）：ScalingActive=False 是設計狀態 → 不得觸發
+      - series: 'kube_horizontalpodautoscaler_status_condition{namespace="chepb",horizontalpodautoscaler="keda-hpa-idle",condition="ScalingActive",status="false"}'
+        values: '1x20'
+      - series: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="chepb",horizontalpodautoscaler="keda-hpa-idle"}'
+        values: '0x20'
       # 範圍外的 namespace → 不得觸發
       - series: 'kube_horizontalpodautoscaler_status_condition{namespace="other",horizontalpodautoscaler="hpa-elsewhere",condition="ScalingActive",status="false"}'
         values: '1x20'

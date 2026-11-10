@@ -126,3 +126,19 @@ applies-to: staging, prod
 - 決定：凡定義 `startupProbe` 的工作負載，其 `livenessProbe` 與 `readinessProbe` 嚴格禁止設定 `initialDelaySeconds`。`startupProbe` 一旦成功，kubelet 立即無縫切換至 `liveness` 與 `readiness` 開始探測。此設計與專案內已有的 `keycloak` 與 `embedding` 現代探針標準完全對齊。
 - 取捨：應用如果極早期發生短暫抖動，readiness 探針會即時捕捉到；但此行為原本就是 readiness 的預期職責（將異常 Pod 移出流量，待就緒後自動恢復），不會觸發容器重啟。
 - 被否決：繼續保留 `initialDelaySeconds`（重複防禦、延遲上線、引起 HPA 採樣空窗）；移除 `startupProbe` 僅靠 `initialDelaySeconds`（開倒車，慢速啟動時易遭 liveness 誤殺 CrashLoop）。
+
+## D15 手動一次性 Job 自帶 TTL、ConfigMap 掛 owner，定時回收的 stale-job-reaper 待准入強制就位後退役
+
+- 狀態：已採用（2026-11-10）；`stale-job-reaper` 的移除待下列「退役條件」成立
+- 背景：`stale-job-reaper`（每小時的 CronJob，另有 ServiceAccount、Role、兩份 CiliumNetworkPolicy）存在，只因手動建立、沒有 owner 的一次性 Job 不帶 `ttlSecondsAfterFinished`，完成後 pod 物件釘住映像（2026-08-28 正式區磁碟滿載）。它守三件事：(a) 結束超過 48h 的無 owner Job；(b) active 超過 72h 且沒有 Ready pod 的無 owner Job（2026-09-23，兩支 Job 卡在 Init 8 天）；(c) 無 owner、無 Argo CD 追蹤、無 `managed-by`、沒有存活 workload 引用的 ConfigMap（Argo CD 孤兒警告）。CronJob 產生（含 `--from=cronjob`）的 Job 由 history limit 治理，不在範圍內，CronJob 不得同時帶 TTL 的規則（`check-cronjob-lifecycle-safety.py`）不變。
+- 實況（2026-11-10）：staging 59 個、prod 50 個 Job 全部有 CronJob owner，無 owner 的 Job 與孤兒 ConfigMap 兩區皆為 0。Loki 可見窗口（2026-10-25 起）內，prod 的 reaper 零次刪除；staging 只有 2026-10-26 刪過 4 個手工 ConfigMap（`q05-revert`、`wec-*`），Job 零次。
+- 決定：用官方機制，不靠輪詢補丁：
+  1. 沒有 owner 的 Job 自帶 `ttlSecondsAfterFinished`，TTL controller 連 pod 一起刪。
+  2. 配套 ConfigMap 的 `ownerReferences` 指向該 Job，Job 回收時 k8s GC 連帶刪除，Argo CD 也不算孤兒。
+  3. 強制交給准入：cluster-deploy 以 ValidatingAdmissionPolicy 拒絕「沒有任何 `ownerReferences` 又沒有 TTL」的 Job（k8s 1.30 GA，叢集 v1.36）。任何 owner 都放行，CronJob 與 operator（如 CNPG）建的 Job 不受影響。做法見 [one-off-jobs.md](one-off-jobs.md)。
+- 退役條件（全部成立才移除 `apps/base/stale-job-reaper/`，兩區 `network/` 的 `allow-stale-job-reaper-apiserver-cilium.yaml` 與其他引用一併清）：
+  1. cluster-deploy 的 VAP 與 Binding 已在兩區 live，涵蓋 `chepb`、`chepb-staging`，並實測拒絕不帶 TTL 的無 owner Job。目前兩區都沒有任何 VAP。
+  2. 已決定 (b) 怎麼處理：TTL 只在 Job 結束後才起算，管不到卡在 active 的 Job；官方對應是 `activeDeadlineSeconds`，但手動 Job 的慣例是不掛它。歷史上只發生過一次。
+  3. cluster-deploy `check-containerd-prune-retention.py` 以 reaper 的 `STALE_THRESHOLD_SECONDS`（48h）當 containerd-image-prune 保留視窗的下限常數，要隨之更新。
+- 取捨：(c) 沒有可行的准入規則（ConfigMap 太通用），退役後手工殘留的 ConfigMap 只剩 Argo CD 的 `orphanedResources` 警告可見，由人清；慣例（ConfigMap 掛 owner）已寫進 `run-golden-eval.sh`，不依賴 reaper。
+- 被否決：把 reaper 的判準搬進別的 CronJob 或 controller（還是輪詢補丁）；現在就刪 reaper（准入未就位，會讓無 owner Job 回到無人治理）。

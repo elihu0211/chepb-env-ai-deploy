@@ -286,11 +286,17 @@ spec:
     # 還沒有第一筆樣本就會閃約 15 秒，所以 argocd-cm 把 HPA 固定為 Healthy
     # （configmap-argocd-cm.yaml）。HPA 真的失去伸縮能力（metrics-server 掛掉、
     # 目標 pod 長期取不到指標）改由這裡負責：持續 10 分鐘才算，吸收滾動更新的空窗。
+    #
+    # 目標縮到 0 個副本時（KEDA scale-to-zero，如 parse-worker-oversize／vision），HPA 依設計回報
+    # ScalingActive=False（reason ScalingDisabled），那不是失效。以「目前副本數 > 0」表達「有 pod
+    # 卻不能伸縮」，不列名稱：新增 scale-to-zero 的 ScaledObject 不必回來改這條。
     - name: chepb.autoscaling
       rules:
         - alert: HPAScalingInactive
           expr: |
             kube_horizontalpodautoscaler_status_condition{namespace=~"chepb|chepb-staging",condition="ScalingActive",status="false"} == 1
+              and on (namespace, horizontalpodautoscaler)
+            kube_horizontalpodautoscaler_status_current_replicas > 0
           for: 10m
           labels:
             severity: warning

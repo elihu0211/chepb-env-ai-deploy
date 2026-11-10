@@ -1,6 +1,10 @@
 # 清理沒有 owner CronJob 的手動一次性 Job 與 ConfigMap，避免舊 pod 釘住 image、
 # 佔滿節點磁碟。
 #
+# 待退役：官方機制是 Job 自帶 ttlSecondsAfterFinished、ConfigMap 的 ownerReferences 指向
+# Job，強制交給 ValidatingAdmissionPolicy（cluster-deploy）。VAP 在兩區 live 之前不可移除，
+# 條件與移除清單見 docs/decisions.md D15。
+#
 # 查證：kubelet image GC 對「completed Pod 物件還存在」這類引用管不到（2026-08-24
 # 已加的 containerd-image-prune 也管不到，那支只清 containerd 層已無引用的
 # image，是不同層級的縫隙）。chepb namespace 當時堆了 45 個 Completed/Failed

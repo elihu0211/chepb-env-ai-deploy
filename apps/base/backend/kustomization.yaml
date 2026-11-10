@@ -47,6 +47,7 @@ resources:
   - cronjob-sync-admin-nightly.yaml
   - cronjob-bootstrap-admin-reference.yaml
   - cronjob-bootstrap-door-plates.yaml
+  - cronjob-backfill-kb-content-type.yaml
   - cronjob-backfill-penalty-case-locations.yaml
   - cronjob-sync-moenv-penalty-cases-reenrich-backfill.yaml
   - cronjob-purge-delisted-statutes.yaml

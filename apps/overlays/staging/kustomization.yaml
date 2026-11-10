@@ -315,6 +315,12 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-bootstrap-door-plates
+  - path: patches/patch-backfill-kb-content-type-cronjob.yaml
+    target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: chepb-backfill-kb-content-type
   - path: patches/patch-backfill-penalty-case-locations-cronjob.yaml
     target:
       group: batch

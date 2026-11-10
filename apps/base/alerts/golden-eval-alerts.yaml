@@ -4,8 +4,8 @@
 # 通用 CronJob 規則不同；也避免與同檔的並行改動互撞。
 #
 # 為什麼是 critical：Alertmanager 的通知政策（argocd/application-kube-prometheus-stack.yaml）是
-# critical 寄信、warning／info 只留日誌。既有的 CronJobFailed／CronJobNotSucceeding 是 warning，nightly 退步
-# 或停擺若走它們，沒有人會在當下知道。nightly 的訊號就是為了讓人在隔天早上看到——所以升到 critical。
+# critical 寄信、warning／info 只留日誌。既有的 CronJobNotSucceeding 是 warning，nightly 退步
+# 或停擺若走它，沒有人會在當下知道。nightly 的訊號就是為了讓人在隔天早上看到——所以升到 critical。
 #
 # ## 怎麼把「排程產生的 nightly」與「手動 Job」分開（不靠猜測；2026-10-02 對 staging 實測）
 #
@@ -16,7 +16,7 @@
 #     （golden-eval-full-20260831、golden-eval-gatewired-20260902-221003…）的 kube_job_owner 都是
 #     owner_kind=CronJob、owner_is_controller=true——`kubectl create job --from` 會把 ownerReference 指向
 #     CronJob。scripts/ops/run-golden-eval.sh 會摘掉它，但直接下 kubectl 的不會。
-#     （chepb-alerts.yaml 的 CronJobFailed 註解稱此條件能排除手動評估 Job，對直接 kubectl 建的並不成立。）
+#     （平台 cluster-deploy 的 CronJobFailed 註解稱此條件能排除手動建立的測試 Job，對直接 kubectl 建的並不成立。）
 #   * `kube_job_labels`／`kube_job_annotations`：**這座叢集沒有**。kube-state-metrics 沒設
 #     label／annotation allowlist，兩個指標族都不存在（對 Prometheus 查 __name__ 確認）。能分的欄位
 #     （排程 Job 帶 `batch.kubernetes.io/cronjob-scheduled-timestamp`、手動帶 `cronjob.kubernetes.io/instantiate:
@@ -58,8 +58,7 @@ spec:
     - name: chepb.golden_eval
       rules:
         - alert: GoldenEvalNightlyFailed
-          # kube_job_failed 在這座叢集有暴露（condition="true" 時為 1）；chepb-alerts.yaml 的 CronJobFailed 註解
-          # 寫它不存在，已不符現況（2026-10-02 對兩區 Prometheus 實查）。
+          # kube_job_failed 在這座叢集有暴露（condition="true" 時為 1）（2026-10-02 對兩區 Prometheus 實查）。
           expr: |
             kube_job_failed{
               namespace=~"chepb|chepb-staging",

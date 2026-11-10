@@ -23,7 +23,7 @@ spec:
   # cites-drain-loop Job 才排得掉積壓——那支用的是「零產出就指數退避到 10 分鐘上限、
   # 在同一個 process 內等過壞窗」，正是 k8s backoffLimit 給不了的等待尺度。
   #
-  # 未處理的項目由各相自己的水位在下次排程接續；失敗訊號照樣經 CronJobFailed 告警。
+  # 未處理的項目由各相自己的水位在下次排程接續；失敗訊號照樣經 KubeJobFailed 告警。
   # 退出碼語意見 backend/src/chepb/cli/_exit_codes.py。
   #
   # 2026-08-20 新增時間預算斷路（--time-budget-seconds，見

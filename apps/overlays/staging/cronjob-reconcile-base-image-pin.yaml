@@ -24,7 +24,7 @@
 # 的 plain Secret，不在 git）優先，401 才退回 SealedSecret 那份種子。輪替不能寫回 SealedSecret 產生
 # 的 Secret——sealed-secrets controller 擁有它，re-unseal 會蓋回已撤銷的舊值。距到期
 # ROTATE_WINDOW_DAYS（30）天內才真的輪替。寫回路徑（RBAC／apiserver egress）每輪用 server dry-run
-# 驗一次，輪替任何一步失敗 Job 以非零結束（CronJobFailed 告警），巡檢本身仍照跑。
+# 驗一次，輪替任何一步失敗 Job 以非零結束（KubeJobFailed 告警），巡檢本身仍照跑。
 # 已知取捨（DR）：第一次輪替後 git 裡的種子就是撤銷值；叢集整個重建時 rotated Secret 不在，
 # 需要人重新核發並重封種子。
 apiVersion: batch/v1

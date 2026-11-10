@@ -34,3 +34,4 @@ kubectl -n "$NS" create configmap "$JOB-code" --from-file=<檔案> --dry-run=cli
 - `scripts/ops/run-golden-eval.sh`：摘掉 CronJob owner 後補 `activeDeadlineSeconds: 604800`，沿用範本的 TTL；`--overlay-file` 的 ConfigMap 掛 Job 為 owner。
 - `scripts/ops/run-manual-penalty-sync.sh`：dry-run 產出後補 `ttlSecondsAfterFinished: 86400` 再 apply。
 - `scripts/ops/job-force-sync-moj.yaml`：自帶 `ttlSecondsAfterFinished` 與 `activeDeadlineSeconds`。
+- `scripts/ops/job-rename-kb-escaped-documents.yaml` 與 `run-rename-kb-escaped-documents.sh`：自帶 TTL 與上限；預設乾跑，`--apply` 要輸入 namespace 確認（[rename-kb-escaped-documents.md](rename-kb-escaped-documents.md)）。

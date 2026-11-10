@@ -8,6 +8,7 @@
 | [promote-prod.md](promote-prod.md) | 操作指南 | prod：晉升（`prod/v*` tag 與版號）、回退、dry-run |
 | [reseal-prod-secret.md](reseal-prod-secret.md) | 操作指南 | prod：更新應用機密、CI 封裝所需變數 |
 | [one-off-jobs.md](one-off-jobs.md) | 操作指南 | staging、prod：手動建立一次性 Job 與配套 ConfigMap 的生命週期（TTL、`ownerReferences`） |
+| [rename-kb-escaped-documents.md](rename-kb-escaped-documents.md) | 操作指南 | staging、prod：手動還原 `kb.documents` 的逸出檔名（`_E4_B8_83`）與重新解析，含前後 SELECT 驗證 |
 | [decisions.md](decisions.md) | 說明（決策紀錄） | staging、prod：以 CI 守門取代人工核准、Image Updater 與 prod 的隔離、digest 釘選、目錄依環境命名、prod 追 `prod/v*` tag、prod 的晉升政策、欄位擁有權交給 SSA、parse worker 依通道拆 Deployment 與滾出順序、手動一次性 Job 的生命週期與 `stale-job-reaper` 退役條件 |
 | [parse-worker-concurrency-staging-measurement.md](parse-worker-concurrency-staging-measurement.md) | 說明（實測報告） | staging 實測；prod：parse-worker 並行上限 3→4 的線上影響與是否合併 |
 | [vpa-inplace-staging.md](vpa-inplace-staging.md) | 說明（實測紀錄） | staging：VPA InPlaceOrRecreate 就地調整實測與對 prod 的結論 |

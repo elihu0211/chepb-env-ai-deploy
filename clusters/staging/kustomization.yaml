@@ -14,11 +14,17 @@ kind: Kustomization
 # 把 env 換掉即可 onboard，不需要重新推導 JSON6902 index。
 resources:
   - ../base
+  # 本庫的 git URL（整個 repo 唯一寫出它的地方，docs/decisions.md D16）。
+  - git-source.yaml
   - application-langfuse-helm.yaml
   - image-updater.yaml
   # 程式碼庫的 HTTPS 讀庫憑證。本站已改讀本庫（SSH deploy key，docs/argocd-repository.md），
   # 這份不再被使用；拿掉會讓 chepb-root prune 叢集上的 Secret，另案移除。
   - gitlab-chepb-repo-sealedsecret.yaml
+
+# 把 git-source.yaml 的值灌進 base 的 chepb-root、ApplicationSet、AppProject.sourceRepos。
+components:
+  - ../../components/git-source
 
 patches:
   # chepb-root 自我參照：指回這個 overlay，讓拆分在下一輪 sync 後持續生效
@@ -66,8 +72,8 @@ patches:
             targetRevision: main
             tagPrefix: ""
 
-# 本站專屬 Langfuse Application 的注入值：ConfigMap 來自 ../base 已套用的 component，
-# 這裡不能再宣告一次（同名 ConfigMap 會 build 失敗）。
+# 本站專屬 Langfuse Application 的注入值：cluster-domain 的 ConfigMap 來自 ../base 已套用的
+# component，git-source 的 ConfigMap 是本目錄的 git-source.yaml；兩者都不能再宣告一次。
 replacements:
   - source:
       kind: ConfigMap

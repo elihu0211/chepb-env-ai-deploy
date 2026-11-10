@@ -11,10 +11,16 @@ kind: Kustomization
 # （由 cluster-root App-of-Apps 管轄）。本 overlay 僅管理業務應用。
 resources:
   - ../base
+  # 本庫的 git URL（整個 repo 唯一寫出它的地方，docs/decisions.md D16）。
+  - git-source.yaml
   - application-langfuse-prod-helm.yaml
   # 2026-08-04：prod 叢集專屬密文，見 ../base/kustomization.yaml 移除
   # gitlab-chepb-repo-sealedsecret.yaml 那行的說明。
   - gitlab-chepb-repo-sealedsecret.yaml
+
+# 把 git-source.yaml 的值灌進 base 的 chepb-root、ApplicationSet、AppProject.sourceRepos。
+components:
+  - ../../components/git-source
 
 patches:
   # chepb-root 自我參照：指回這個 overlay，讓拆分在下一輪 sync 後持續生效
@@ -66,8 +72,8 @@ patches:
             targetRevision: v*
             tagPrefix: prod/
 
-# 本站專屬 Langfuse Application 的注入值：ConfigMap 來自 ../base 已套用的 component，
-# 這裡不能再宣告一次（同名 ConfigMap 會 build 失敗）。
+# 本站專屬 Langfuse Application 的注入值：git-source 的 ConfigMap 是本目錄的 git-source.yaml，
+# 不能再宣告一次（同名 ConfigMap 會 build 失敗）。
 
 replacements:
   - source:

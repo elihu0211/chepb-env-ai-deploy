@@ -3,19 +3,25 @@
 check-argocd-appproject-allowlist.py
 =====================================
 每個 `clusters/base/application-*.yaml` / `appset-*.yaml` 的
-source repoURL 與 destination namespace，必須已經在它自己
+destination namespace 與資源種類，必須已經在它自己
 `spec.project` 指到的那個 `appproject-*.yaml`（`clusters/base/` 底下
 每個 AppProject 各一份 YAML，2026-08-31 從單一巨型 appproject-chepb.yaml
-拆成 4 份）的 `sourceRepos`/`destinations` 白名單內，否則 Application
+拆成 4 份）的 `destinations`／資源白名單內，否則 Application
 部署後會卡在 `sync=Unknown`（`InvalidSpecError`）。
+
+repoURL 對 `sourceRepos` 的涵蓋**不在這支檢查**：本庫的 git URL 是 build 時才由各環境的
+`clusters/<env>/git-source.yaml` 灌進 base（docs/decisions.md D16），原始檔裡是空字串，
+讀原始檔驗不出東西——這正是 2026-11-10 prod 事故漏掉的地方。那一道改由
+`check-argocd-source-repos.py` 驗渲染結果。
 
 這個問題 kubeconform / kustomize build 完全測不出來——manifest 本身語法
 正確，只有 ArgoCD 實際 reconcile 才會浮現（Reloader !3513 合併後才發現
 的真實案例）。這支檢查在 MR 階段就攔下來。
 
-AppProject 有兩道平行的閘門，兩道都會讓 sync 整批失敗：
-1. `sourceRepos`/`destinations`——repoURL 與 namespace（症狀 `sync=Unknown`）。
-2. `*ResourceWhitelist`——資源**類型**（症狀 `is not permitted in project`）。
+AppProject 有三道平行的閘門，三道都會讓 sync 整批失敗：
+1. `sourceRepos`——repoURL（症狀 `sync=Unknown`）；由 `check-argocd-source-repos.py` 驗。
+2. `destinations`——namespace（症狀 `sync=Unknown`）。
+3. `*ResourceWhitelist`——資源**類型**（症狀 `is not permitted in project`）。
 
 2026-09-03 事故即為第 2 道：`RateLimitPolicy` 的 manifest 先合併、AppProject
 的白名單後補，中間的時序窗口讓 staging/prod 同時卡在 OutOfSync。這支腳本原本
@@ -28,13 +34,12 @@ rglob Application 的 source path。2026-10-10 的 `keda.sh/ScaledObject` 寫在
 
 涵蓋範圍：
 - `Application`：依 `spec.project` 找到對應的 AppProject，檢查
-  `spec.source`（單一）或 `spec.sources`（陣列）的每個 `repoURL`；
   `spec.destination.namespace`；以及 source path 底下所有 manifest 的
   `apiVersion`/`kind` 是否都在該 project 的資源白名單內。
 - `ApplicationSet`：`spec.template.spec.project` 同上找對應 AppProject，
   `spec.template.spec.source(s)` 同上；destination 若含 Go template
   （`{{...}}`）則略過 namespace 檢查（無法在不執行 generator 的情況下
-  解出實際值），僅檢查 repoURL。
+  解出實際值），略過 namespace 檢查。
 
 執行：
     python3 ci/scripts/check-argocd-appproject-allowlist.py <root>
@@ -325,14 +330,7 @@ def check_spec(
             f"appproject-{project_name}.yaml（或該 AppProject 的 metadata.name 對不上）"
         )
         return errors
-    allowed_repos, allowed_namespaces = projects[project_name]
-
-    for src in sources_of(spec):
-        repo = src.get("repoURL")
-        if repo and repo not in allowed_repos:
-            errors.append(
-                f"{label}: repoURL '{repo}' 不在 project '{project_name}' 的 sourceRepos 白名單內"
-            )
+    _repos, allowed_namespaces = projects[project_name]
 
     ns = spec.get("destination", {}).get("namespace")
     if ns and not (allow_templated_namespace and "{{" in ns):
@@ -417,9 +415,9 @@ def main() -> int:
     errors: list[str] = []
     argocd_dir = root / ARGOCD_DIR
     # 站台專屬 Application（clusters/<站>/application-*.yaml，如各站的 Langfuse）
-    # 與共用的 argocd/ 同等受檢：它們的 repoURL／namespace 一樣要先進 appproject 白名單。
-    # 這些檔案的 repoURL 必須直接寫真值，不可依賴 kustomize replacements 注入的佔位值，
-    # 否則靜態掃描會誤判。
+    # 與共用的 argocd/ 同等受檢：它們的 namespace／資源種類一樣要先進 appproject 白名單。
+    # repoURL 由 kustomize replacements 在 build 時灌入，原始檔是空字串，不在這裡驗
+    # （check-argocd-source-repos.py 驗渲染結果）。
 
     file_count = 0
     scanned = sorted(set(argocd_dir.glob("*.yaml")) | set((root / CLUSTERS_DIR).glob("*/application-*.yaml")))
@@ -463,15 +461,15 @@ def main() -> int:
         for e in errors:
             print(f"ERROR: {e}", file=sys.stderr)
         print(
-            "\n新增 Application 用到新的外部 Helm repo 或新 namespace 時，"
+            "\n新增 Application 用到新 namespace 時，"
             "須同步把它加進該 Application spec.project 對應的 appproject-*.yaml 的"
-            " sourceRepos/destinations，否則部署後 Application 會卡在 sync=Unknown。",
+            " destinations，否則部署後 Application 會卡在 sync=Unknown。",
             file=sys.stderr,
         )
         return 1
 
     print(
-        f"OK: 所有 Application/ApplicationSet 的 repoURL/namespace/資源類型都在自己 "
+        f"OK: 所有 Application/ApplicationSet 的 namespace/資源類型都在自己 "
         f"spec.project 對應的 AppProject 白名單內（{file_count} 個檔案，"
         f"{len(projects)} 個 AppProject：{', '.join(sorted(projects))}）"
     )

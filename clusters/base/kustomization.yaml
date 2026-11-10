@@ -11,32 +11,11 @@ resources:
   - appset-chepb-apps.yaml
   - appset-chepb-infrastructure.yaml
 
-# 對外網域唯一真相來源（components/cluster-domain）／ArgoCD source repo URL
-# 唯一真相來源（components/git-source）。
+# 對外網域唯一真相來源（components/cluster-domain）。
 components:
   - ../../components/cluster-domain
-  - ../../components/git-source
 
-replacements:
-  - source:
-      kind: ConfigMap
-      name: git-source
-      fieldPath: data.git-repo-url
-    targets:
-      - select:
-          group: argoproj.io
-          kind: Application
-          name: chepb-root
-        fieldPaths:
-          - spec.source.repoURL
-      - select:
-          group: argoproj.io
-          kind: ApplicationSet
-        fieldPaths:
-          - spec.template.spec.source.repoURL
-      - select:
-          group: argoproj.io
-          kind: AppProject
-          name: chepb
-        fieldPaths:
-          - spec.sourceRepos.0
+# 本庫的 git URL（Argo CD 的 source repo）不在 base：base 不知道自己是哪個環境，這裡對應的欄位
+# （chepb-root、兩個 ApplicationSet、AppProject chepb 的 sourceRepos.0）一律留空字串。
+# 每個環境 overlay 在 clusters/<env>/git-source.yaml 宣告一次，並套用 components/git-source
+# 把它灌進來（docs/decisions.md D16；ci/scripts/check-argocd-source-repos.py 驗證）。

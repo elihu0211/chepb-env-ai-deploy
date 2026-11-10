@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: git-source
+  annotations:
+    # local-config：只供 build-time replacements 取值（components/git-source），不輸出成叢集物件。
+    config.kubernetes.io/local-config: "true"
+data:
+  # prod 的 Argo CD 讀本庫的 URL：整個 repo 唯一寫出它的地方。Application／ApplicationSet／
+  # AppProject.sourceRepos／Langfuse Application 全由它灌入（docs/decisions.md D16）。
+  # 必須同時被兩處承認，缺一整套 Application 都會壞：
+  #   1. prod 叢集 argocd namespace 的 repository Secret `url`（逐字相同，docs/argocd-repository.md）；
+  #   2. 平台層 cluster-deploy 管的 AppProject `default` 的 sourceRepos（chepb-root 屬 default project）。
+  # 這兩處與 host key 都在叢集／平台層，本庫的門禁看不到。平台層之後若統一改走 altssh，改這一處即可。
+  git-repo-url: git@gitlab.com:thuaisse-lab/chepb-deploy.git

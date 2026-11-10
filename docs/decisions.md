@@ -156,3 +156,35 @@ applies-to: staging, prod
 - 為什麼不收斂成單一來源：兩區的 HTTPRoute 本來就各寫一整份（名稱、namespace、`sectionName`、staging 才有 `hostnames`），CSP 只是其中一個字串；為它另起 Component 或 replacement，會把整份 gateway 清單的組成方式一起動掉。兩區相同改由守門強制，漂移會在 MR 就紅。
 - 生效：staging 合併即生效；prod 追 `prod/v*`（D5），在下一次晉升時生效。**晉升時機**：程式碼庫的 `wasmUrl` 映像與這筆 CSP 在 prod 是兩個獨立的變更，晉升一次就同時帶上；只晉升其一沒有壞處（CSP 先到只是多放行一個來源；映像先到則上述掃描檔仍空白），但要修好預覽兩者缺一不可。
 - 被否決：`'unsafe-eval'`（見上）；`useWasm: false` 走 pdf.js 的 `*_nowasm_fallback.js`（較慢，且仍要經 `wasmUrl` 取檔，只是為了遷就 CSP 而放棄官方預設路徑）；為了 wasm 把 `script-src` 改成 `'self' 'strict-dynamic'` 之類的重寫（改動面遠超過一個來源，且需要 nonce 基礎設施）。
+
+## D16 本庫的 git URL 每個環境只宣告一處，其餘由它灌入；叢集端承認什麼是跨倉契約
+
+- 狀態：已採用（2026-11-10）
+- 背景（2026-11-10 prod 事故）：`7a7fc38` 把 staging 專用的 `ssh://git@altssh.gitlab.com:443/…`（測試區出口不放行 port 22）寫進兩個環境共用的 `components/git-source`，經 `clusters/base` 的 replacements 灌進 `chepb-root`、兩個 ApplicationSet、兩個 Langfuse Application；AppProject `chepb` 的 `sourceRepos` 又手寫了同一個 URL。下一次 `promote-prod` 建出的 `prod/v0.60.0` 因此帶進 prod（`prod/v0.59.0` 沒有）。prod 叢集認得的是 `git@gitlab.com:…`，於是三處同時壞：
+  1. repository Secret `repo-chepb-deploy` 的 `url` 是 `git@gitlab.com:…`，altssh 形式找不到憑證（`SSH agent requested but SSH_AUTH_SOCK not-specified`）；
+  2. 平台層（cluster-deploy）管的 AppProject `default` 不認 altssh，`chepb-root`（屬 `default` project）`InvalidSpecError`；
+  3. `chepb` 的 `sourceRepos` 在 v0.60.0 只剩 altssh，仍以 `git@gitlab.com:…` 運行的 `langfuse-prod-helm` 被拒。
+  `chepb-root`、`chepb-apps-prod`、`chepb-infrastructure-prod`、`langfuse-prod-helm` 全壞；staging 沒事，因為它的 repository Secret 本來就是 altssh 形式。晉升的 59 項門禁全綠。
+- 為什麼門禁沒攔到：
+  - `check-argocd-appproject-allowlist.py` 讀**原始檔**。Application 與 AppProject 的 URL 都是同一個 replacement 灌進去的，原始檔裡兩邊必然一致，這道檢查在這種來源上只會綠。
+  - 另外兩個承認 URL 的地方（repository Secret、AppProject `default`）和 host key 都不在本庫，門禁看不到叢集。
+- 根因：一個值（託管形式）描述的是**另一個系統認得什麼**，卻寫在兩個環境共用的檔案裡；兩個環境的叢集認得的東西不同，共用一個值就必然有一邊錯。再加一個手寫的第二份（`sourceRepos`）。
+- 決定：同一個事實只有一個來源，每個環境一份：
+  1. 每個環境在 `clusters/<env>/git-source.yaml`（`local-config` ConfigMap，不輸出成叢集物件）宣告 `git-repo-url`，這是整個庫唯一寫出本庫 URL 的地方。staging 是 `ssh://git@altssh.gitlab.com:443/…`；prod 是 `git@gitlab.com:…`，與 prod 的 repository Secret 和 AppProject `default` 一致。
+  2. `clusters/base` 對應欄位（`chepb-root`、兩個 ApplicationSet 的 `repoURL`，AppProject `chepb` 的 `sourceRepos.0`）一律留空字串，base 不寫任何託管形式；各環境的 Langfuse Application 同樣留空。
+  3. `components/git-source` 只剩 replacements（消費端清單只寫一次），由環境 overlay 套用，把該環境的值灌進上述欄位。AppProject 的 `sourceRepos.0` 與同環境所有 `repoURL` 因此同值，是推導出來的，不是兩份。
+  4. 新守門 `check-argocd-source-repos.py` 驗渲染結果：每個 `repoURL` 非空且被該環境渲染出的 AppProject 涵蓋；同一倉庫在一個環境內只有一種 URL 形式（含 AppProject 的列舉項）；本庫的倉庫路徑只准出現在各環境的 `git-source.yaml`。`check-argocd-appproject-allowlist.py` 不再檢查 repoURL（原始檔是空字串，檢查會變成空轉）。
+- 驗證：prod 渲染結果與 `prod/v0.59.0` 逐位元組相同；staging 渲染結果與本次變更前的 `main` 逐位元組相同。
+- 看不到的部分（跨倉契約的缺口）：下列三處決定 URL 能不能用，全在叢集或平台層，本庫的門禁讀不到，而且 prod 的 `argocd-self` 沒開 selfHeal，平台倉的 git 也不等於 live 狀態，所以就算讀得到平台倉也只是近似：
+  - 本環境 repository Secret 的 `url`（Secret 不進 git，人在叢集端建立）；
+  - AppProject `default` 的 `sourceRepos`（cluster-deploy）；
+  - `argocd-ssh-known-hosts-cm` 的 host key（cluster-deploy）。
+  本 MR 不在本庫手寫一份「平台承認哪些 URL」的常數：那份常數會與 cluster-deploy 分歧，正是這次事故的同一類缺陷。後續（各項都要動別的倉或 `ci/release/`，不在本 MR）：
+  1. 方向是「租戶宣告需求，平台供給」：cluster-deploy 的門禁讀本庫的 `clusters/<env>/git-source.yaml`（它就是宣告，不必再寫一份），斷言自己的 AppProject `default` 與 known hosts 涵蓋它；更好的是 cluster-deploy 的 `default` 對本庫的那一項直接由這個檔案推導，而不是手寫。prod 讀的 ref 是最高版本的 `prod/v*` 與候選版本，不是 `main`。
+  2. 晉升時的轉換守門：`promote-prod` 比對目前上線 tag 與候選版本的 `clusters/prod/git-source.yaml`，值不同就停下，除非人明確帶上一個記錄在案的 job 變數，表示叢集端已先認得新 URL。換 URL 本來就是兩階段變更（先讓叢集認得新的、舊的保留，再改這一個值，最後移舊，步驟見 [argocd-repository.md](argocd-repository.md)），這道守門把順序變成 CI 擋得住的事。
+  3. 平台層之後若統一改走 altssh，只改 `clusters/prod/git-source.yaml` 那一個值（並依上面的順序）。
+- 被否決：
+  - base 保留一個預設 URL、prod 再用 patch 覆寫（base 仍寫著託管形式，兩個環境不對稱；JSON patch 的值要手寫，又多一個地方）；
+  - 在本庫寫一份「各環境平台承認的來源」清單給門禁比對（手寫的第二份，與 cluster-deploy 分歧）；
+  - 讓新門禁寫死「prod 必須是 `git@gitlab.com:…`」（把一次事故的答案當成規則；下次合法換 URL 時要改守門，而且守門的值也是第二份）；
+  - 每個環境各抄一份 replacements 清單（消費端清單與環境無關，抄兩份必然分歧；環境只該提供值）。

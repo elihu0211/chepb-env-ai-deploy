@@ -10,7 +10,8 @@ metadata:
 spec:
   project: chepb
   sources:
-  - repoURL: ssh://git@altssh.gitlab.com:443/thuaisse-lab/chepb-deploy.git
+  # 本庫來源的 repoURL 由 ./kustomization.yaml 的 replacements 灌入（clusters/prod/git-source.yaml）。
+  - repoURL: ""
     # 與 chepb-apps-prod 同一個 prod/v* tag（docs/decisions.md D5）。
     targetRevision: v*
     tagPrefix: prod/

@@ -1,16 +1,45 @@
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
-# ArgoCD source repo URL 唯一真相來源。與 ../cluster-domain 同一機制。
+# 來源託管身分（本庫的 git URL）的消費端：把環境 overlay 的 ConfigMap `git-source` 的
+# `data.git-repo-url` 灌進 clusters/base 裡所有指向本庫的欄位。值不在這裡、也不在 base：
+# 每個環境在自己的 clusters/<env>/git-source.yaml 宣告一次，這是本庫唯一寫出 URL 的地方
+# （docs/decisions.md D16；ci/scripts/check-argocd-source-repos.py 驗證）。
 #
-# ⚠ 只在真正的 build root 宣告本 component 的 `components:`
-# （目前是 clusters/base；Argo CD 自身已移至 cluster-deploy）。
-# clusters/{prod,staging} 透過 `resources: - ../base` 遞迴繼承了
-# clusters/base 已經套用的這份 component 產物，若在那裡「再」宣告一次
-# `components: -../../components/git-source` 會撞 kustomize
-# 「may not add resource with an already registered id: ConfigMap.v1.[noGrp]/git-source」
-# ——local-config ConfigMap 雖然不會出現在最終渲染輸出，但在 kustomize 內部的
-# accumulation graph 裡仍然算重複註冊（已本機用 kustomize build 驗證過)。站台 overlay 需要
-# 注入這個值時，只在自己的 kustomization.yaml 加 `replacements:`（source 用
-# `kind: ConfigMap, name: git-source`，不需要也不能再加 components）。
-resources:
-  - git-source.yaml
+# 為什麼是 Component 而不是各 overlay 自己抄一份 replacements：消費端清單（哪些欄位要灌）
+# 與環境無關，只該寫一次；環境只提供值。base 對應欄位一律留空字串，這個 component 沒被套用時
+# 渲染結果的 repoURL 是 ""，Argo CD 與守門都會拒絕，不會靜默落到別的託管形式。
+#
+# 使用方式：環境 overlay 在 `resources:` 引入自己的 git-source.yaml，並宣告
+#   components:
+#     - ../../components/git-source
+# ConfigMap 帶 local-config annotation，只供 build-time 取值，不輸出成叢集物件。只屬於單一
+# 環境的 Application（各環境的 Langfuse）不在這裡：它們的檔案在該環境目錄，由該環境 overlay
+# 自己加一條取同一個 ConfigMap 的 replacement。
+#
+# ⚠ 不要在 clusters/base 宣告本 component：base 不知道自己是哪個環境，沒有值可灌；而且
+# overlay 再宣告一次會撞 kustomize 的「may not add resource with an already registered id」。
+replacements:
+  - source:
+      kind: ConfigMap
+      name: git-source
+      fieldPath: data.git-repo-url
+    targets:
+      - select:
+          group: argoproj.io
+          kind: Application
+          name: chepb-root
+        fieldPaths:
+          - spec.source.repoURL
+      - select:
+          group: argoproj.io
+          kind: ApplicationSet
+        fieldPaths:
+          - spec.template.spec.source.repoURL
+      # AppProject 的 sourceRepos 由同一個值推導，不手寫第二份：index 0 是本庫，
+      # clusters/base/appproject-chepb.yaml 在該位置留空字串。
+      - select:
+          group: argoproj.io
+          kind: AppProject
+          name: chepb
+        fieldPaths:
+          - spec.sourceRepos.0

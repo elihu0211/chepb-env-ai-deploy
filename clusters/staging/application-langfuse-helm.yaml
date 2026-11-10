@@ -14,7 +14,8 @@ spec:
   # Kustomize source 取代原獨立的 langfuse Application（sync-wave 10），兩者合一
   # 由 Kubernetes 原生 readiness（CNPG 初始化完成後 Deployment 才 ready）保證順序。
   sources:
-  - repoURL: ssh://git@altssh.gitlab.com:443/thuaisse-lab/chepb-deploy.git
+  # 本庫來源的 repoURL 由 ./kustomization.yaml 的 replacements 灌入（clusters/staging/git-source.yaml）。
+  - repoURL: ""
     targetRevision: main
     path: apps/overlays/staging/langfuse
   - repoURL: https://langfuse.github.io/langfuse-k8s

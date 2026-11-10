@@ -347,6 +347,12 @@ extra_args, eval_cli = sys.argv[1:3]
 # `--from=cronjob` 繼承 pod spec 的用途不受影響，那是 template 的事，與認養無關。
 spec.get("metadata", {}).pop("ownerReferences", None)
 
+# 摘掉 owner 之後這就是「無 owner 的一次性 Job」，准入（docs/decisions.md D15）要求它自帶
+# activeDeadlineSeconds 上限（TTL 已由 CronJob 範本繼承）。這是安全網不是調校值：評估是否卡住
+# 由容器內的 --stall-seconds 判斷，這裡只擋容器內看不到的情形（pod 卡在 Init、拉不到映像）。
+# 取 7 天，遠長於任何一次評測，不會砍到進度正常的長跑。
+spec["spec"]["activeDeadlineSeconds"] = 604800
+
 # CronJob 的 backoffLimit（>0）是給 nightly 的：它帶 --checkpoint-progress，Pod 被殺後新 Pod 從斷點續跑。
 # 沒有逐題進度的手動 Job（--no-checkpoint-progress，以及其他 CLI 模式）被殺後重試等於默默從頭再跑
 # 數小時、重複打上游，所以一律不重試——被殺就是被殺，由執行者決定要不要重跑。
@@ -671,6 +677,14 @@ import json,sys
 print(json.load(sys.stdin)['metadata'].get('ownerReferences','<absent>'))")
   if [[ "$got4" != "<absent>" ]]; then
     echo "FAIL: Job 仍掛著 CronJob ownerReferences（得到 ${got4}）" >&2; exit 1
+  fi
+
+  # 摘掉 owner 的同時必須補 activeDeadlineSeconds 上限，否則准入（D15）會拒絕這個 Job。
+  got5=$(printf '%s' "$owner_out" | python3 -c "
+import json,sys
+print(json.load(sys.stdin)['spec'].get('activeDeadlineSeconds','<absent>'))")
+  if [[ "$got5" != "604800" ]]; then
+    echo "FAIL: 無 owner 的 Job 應帶 activeDeadlineSeconds=604800（得到 ${got5}）" >&2; exit 1
   fi
 
   # metadata 不存在時不得炸——真實 kubectl 輸出一定有，但這個假設值不起 exit 1 的代價。

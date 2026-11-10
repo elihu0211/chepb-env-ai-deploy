@@ -6,6 +6,9 @@ metadata:
 spec:
   backoffLimit: 3
   ttlSecondsAfterFinished: 3600
+  # 無 owner 的一次性 Job 要自帶上限（docs/decisions.md D15）；取與排程版
+  # apps/base/backend/cronjob-sync-moj-laws.yaml 相同的 4 小時。
+  activeDeadlineSeconds: 14400
   template:
     metadata:
       labels:

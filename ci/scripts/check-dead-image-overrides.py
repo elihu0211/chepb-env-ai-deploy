@@ -15,7 +15,7 @@ staging 的**每一條** `images:` 都拿去解析 registry digest——死條�
 tag／digest 後得到映像 repo，`images:` 每一條的 `newName`（沒寫就用 `name`）都要出現在其中。
 
 只驗 staging：prod 的 `images:` 由 promote-prod 從 staging 整段鏡射寫入，prod 不渲染某些 staging 專屬的
-工作負載（例如 `base-image-pin-reconciler`），那種條目在 prod 是正常的死條目，不是缺陷。
+工作負載，那種條目在 prod 是正常的死條目，不是缺陷。
 
 Usage:
   python3 ci/scripts/check-dead-image-overrides.py

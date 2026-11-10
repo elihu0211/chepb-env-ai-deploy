@@ -97,10 +97,6 @@ spec:
       # 已被 glob 涵蓋。
       - kind: Secret
         name: nginx-gateway-ca
-      # staging reconcile-base-image-pin CronJob 自我輪替後寫回的 GitLab token；刻意不進
-      # Git（git 裡只有 SealedSecret 種子，re-unseal 會蓋回撤銷值），見該 CronJob 註解。
-      - kind: Secret
-        name: base-image-pin-reconciler-rotated
       # Jobs spawned by CronJobs or manual kubectl create job are not in git manifests
       - group: batch
         kind: Job

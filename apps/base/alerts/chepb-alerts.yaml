@@ -76,11 +76,11 @@ spec:
         # 本身活得跟它的 Job 一樣久——而本倉的 CronJob 一律不設 ttlSecondsAfterFinished
         # （見 apps/base/stale-job-reaper/cronjob.yaml 內的說明：與
         # successfulJobsHistoryLimit 併用會提前砍掉稽核要用的歷史），失敗的 Job 要等到
-        # 同一支 CronJob 再失敗 failedJobsHistoryLimit 次才被擠掉。以 reconcile-base-image-pin
-        # （fJHL=3、多數時候成功）來說那可能是好幾週。
+        # 同一支 CronJob 再失敗 failedJobsHistoryLimit 次才被擠掉，對很少失敗的 CronJob 來說
+        # 那可能是好幾週。
         #
         # 2026-09-02 實測 staging：這條規則有 7 條 firing，全部是已終止的 Job Pod
-        # （golden-eval-full、chepb-kg-audit、reconcile-base-image-pin ×5），最舊的
+        # （golden-eval-full、chepb-kg-audit、一支已移除的每 10 分鐘巡檢 CronJob ×5），最舊的
         # 從 08-31 起連續 firing 兩天。與 StagingPodNotReady 對同一批 Pod 重複告警，
         # 再加上 Alertmanager 的 group_by: [namespace]——同組成員一有進出就整組重寄
         # ——構成了一面不會自己消退的告警牆。上游 kube-prometheus-stack 內建的
@@ -1078,30 +1078,6 @@ spec:
               {{ $value | humanizeDuration }}，超過三個排程週期（最低 30 分鐘）。
               單次失敗下一輪會自癒，連續失敗代表排程停擺。
               查最近一次 Job 的 Pod log（Pod 已被回收時改查 Loki）；確定不需要這支排程就暫停它（suspend），暫停的不會告警。
-
-        # reconcile-base-image-pin 是 base 映像 pin 落後的唯一高頻巡檢（每 10 分鐘）。上面那條通用規則
-        # 是 warning，Alertmanager 對 warning 走 null receiver、不寄信；先前靠 GitLab 每小時兜底排程
-        # （紅燈會通知）補「這支 CronJob 失敗就沒有任何會推到人的訊號」的缺口，那條排程移除後，這支
-        # 單獨升 critical，是 CronJob 陳舊度告警裡唯一會寄信的。
-        # 門檻 30 分鐘 = 連續三輪沒成功（單輪約 30 秒，偶發失敗下一輪就好），與通用規則對 10 分鐘排程
-        # 的門檻相同；只在 staging 有這支 CronJob，prod 無對應序列，規則自然不命中。從未成功過的新建
-        # CronJob 沒有 last_successful_time 序列，交給 CronJobNotSucceeding 的「從未成功」分支。
-        - alert: BaseImagePinReconcilerStale
-          expr: |
-            (
-              time() - kube_cronjob_status_last_successful_time{namespace="chepb-staging", cronjob="reconcile-base-image-pin"}
-            ) > 1800
-              unless on (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="chepb-staging", cronjob="reconcile-base-image-pin"} == 1)
-          for: 5m
-          labels:
-            severity: critical
-          annotations:
-            summary: "base 映像 pin 巡檢 CronJob 已超過 30 分鐘沒成功"
-            description: >-
-              {{ $labels.namespace }}/{{ $labels.cronjob }} 距上次成功執行已
-              {{ $value | humanizeDuration }}（排程週期 10 分鐘）。這支是 base 映像 pin 落後的
-              唯一巡檢，停擺時 pin 不會自動補。查最近一次 Job 的 Pod log（Pod 已被回收時改查
-              Loki）；常見根因是 GitLab token 失效或輪替寫回 Secret 的 RBAC／apiserver egress 壞了。
 
     - name: chepb.kg_integrity
       rules:

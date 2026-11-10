@@ -12,9 +12,9 @@ applies-to: staging, prod
 | 建法 | Job | 配套 ConfigMap |
 |------|-----|----------------|
 | `kubectl create job --from=cronjob/X` 原樣使用 | 不加 `ttlSecondsAfterFinished`：owner 是該 CronJob，由它的 `successfulJobsHistoryLimit`／`failedJobsHistoryLimit` 治理（`check-cronjob-lifecycle-safety.py` 禁止兩者並存） | 無 |
-| 沒有 owner（自寫 manifest，或 `--from` 之後摘掉 `ownerReferences`） | 必帶 `spec.ttlSecondsAfterFinished`，上限 86400（隔天還能查 log） | `ownerReferences` 指向該 Job |
+| 沒有 owner（自寫 manifest，或 `--from` 之後摘掉 `ownerReferences`） | 必帶 `spec.ttlSecondsAfterFinished`（≤86400，隔天還能查 log）與 `spec.activeDeadlineSeconds`（≤604800） | `ownerReferences` 指向該 Job |
 
-有 owner 的資源，Argo CD 不算孤兒，Job 被 TTL 回收時 k8s GC 連帶刪除。不掛 `activeDeadlineSeconds`：例行排程的硬殺上限被複製到一次性重抽任務上，已經害過一次。
+有 owner 的資源，Argo CD 不算孤兒，Job 被 TTL 回收時 k8s GC 連帶刪除。`activeDeadlineSeconds` 是卡在 Init 或拉不到映像時的安全網，不是調校值：取你預期時長的數倍，沒概念就用上限 604800，別把例行排程的短牆鐘上限複製過來（砍到進度正常的長跑，已經害過一次）。
 
 ## 沒有 owner 的 Job 加配套 ConfigMap
 
@@ -31,5 +31,6 @@ kubectl -n "$NS" create configmap "$JOB-code" --from-file=<檔案> --dry-run=cli
 
 已經做好這兩件事的腳本：
 
-- `scripts/ops/run-golden-eval.sh`：`--overlay-file` 的 ConfigMap 掛 Job 為 owner；Job 沿用 CronJob 範本的 TTL。
+- `scripts/ops/run-golden-eval.sh`：摘掉 CronJob owner 後補 `activeDeadlineSeconds: 604800`，沿用範本的 TTL；`--overlay-file` 的 ConfigMap 掛 Job 為 owner。
 - `scripts/ops/run-manual-penalty-sync.sh`：dry-run 產出後補 `ttlSecondsAfterFinished: 86400` 再 apply。
+- `scripts/ops/job-force-sync-moj.yaml`：自帶 `ttlSecondsAfterFinished` 與 `activeDeadlineSeconds`。

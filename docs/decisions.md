@@ -135,10 +135,12 @@ applies-to: staging, prod
 - 決定：用官方機制，不靠輪詢補丁：
   1. 沒有 owner 的 Job 自帶 `ttlSecondsAfterFinished`，TTL controller 連 pod 一起刪。
   2. 配套 ConfigMap 的 `ownerReferences` 指向該 Job，Job 回收時 k8s GC 連帶刪除，Argo CD 也不算孤兒。
-  3. 強制交給准入：cluster-deploy 以 ValidatingAdmissionPolicy 拒絕「沒有任何 `ownerReferences` 又沒有 TTL」的 Job（k8s 1.30 GA，叢集 v1.36）。任何 owner 都放行，CronJob 與 operator（如 CNPG）建的 Job 不受影響。做法見 [one-off-jobs.md](one-off-jobs.md)。
+  3. 沒有 owner 的 Job 同時自帶 `activeDeadlineSeconds` 上限，卡在 Init 或拉不到映像的 Job 到期由 k8s 終止，TTL 再回收（2026-11-10 補）。這是安全網不是調校值：上限取 7 天，遠長於任何一次手動任務，進度是否正常仍由容器內判斷（如 golden eval 的 `--stall-seconds`）。
+  4. 強制交給准入：cluster-deploy 以 ValidatingAdmissionPolicy 拒絕「沒有任何 `ownerReferences`，且缺 `ttlSecondsAfterFinished`（≤86400）或 `activeDeadlineSeconds`（≤604800）」的 Job（k8s 1.30 GA，叢集 v1.36）。任何 owner 都放行，CronJob 與 operator（如 CNPG）建的 Job 不受影響。做法見 [one-off-jobs.md](one-off-jobs.md)。
 - 退役條件（全部成立才移除 `apps/base/stale-job-reaper/`，兩區 `network/` 的 `allow-stale-job-reaper-apiserver-cilium.yaml` 與其他引用一併清）：
   1. cluster-deploy 的 VAP 與 Binding 已在兩區 live，涵蓋 `chepb`、`chepb-staging`，並實測拒絕不帶 TTL 的無 owner Job。目前兩區都沒有任何 VAP。
-  2. 已決定 (b) 怎麼處理：TTL 只在 Job 結束後才起算，管不到卡在 active 的 Job；官方對應是 `activeDeadlineSeconds`，但手動 Job 的慣例是不掛它。歷史上只發生過一次。
+  2. 會建無 owner Job 的腳本已帶上限：`run-golden-eval.sh`（摘掉 CronJob owner 後補 604800）、`job-force-sync-moj.yaml`（14400）。TTL 只在 Job 結束後才起算，管不到卡在 active 的 Job（reaper 的 b 項，歷史上發生過一次），所以 deadline 是 b 項的官方替代。
   3. cluster-deploy `check-containerd-prune-retention.py` 以 reaper 的 `STALE_THRESHOLD_SECONDS`（48h）當 containerd-image-prune 保留視窗的下限常數，要隨之更新。
 - 取捨：(c) 沒有可行的准入規則（ConfigMap 太通用），退役後手工殘留的 ConfigMap 只剩 Argo CD 的 `orphanedResources` 警告可見，由人清；慣例（ConfigMap 掛 owner）已寫進 `run-golden-eval.sh`，不依賴 reaper。
-- 被否決：把 reaper 的判準搬進別的 CronJob 或 controller（還是輪詢補丁）；現在就刪 reaper（准入未就位，會讓無 owner Job 回到無人治理）。
+- 被否決：把 reaper 的判準搬進別的 CronJob 或 controller（還是輪詢補丁）；現在就刪 reaper（准入未就位，會讓無 owner Job 回到無人治理）；只要求 TTL、卡住的 Job 靠人看告警（b 項沒有自動收斂，Job 卡住期間持續佔 quota）。
+- 與先前「手動 Job 不掛 `activeDeadlineSeconds`」的關係：當時的問題是例行排程的短牆鐘上限被複製到一次性重抽任務，砍到進度正常的長跑。這裡的上限是 7 天的安全網，兩者不衝突。

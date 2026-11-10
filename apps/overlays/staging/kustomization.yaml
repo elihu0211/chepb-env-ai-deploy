@@ -48,12 +48,6 @@ resources:
   # 失效是一段有起訖的窗，而生成節點的重試階梯三次全部落在 27 秒內，整段還在同一個窗裡。
   # 窗長決定該把重試間隔拉長、還是把恢復移到請求之外。只掛 staging：上游端點兩區共用。
   - cronjob-probe-structured-output-window.yaml
-  # CronJob（每 10 分鐘）：取代原本每 10 分鐘的 GitLab CI Pipeline Schedule 4410790，
-  # 巡檢 base image pin 是否落後而不在 GitLab pipeline 列表留下 no-op 紀錄。見該檔頭
-  # 完整說明。
-  - cronjob-reconcile-base-image-pin.yaml
-  # 上面那支 CronJob 寫回自我輪替 token 的專屬 SA／Role（resourceNames 鎖單一 Secret）。
-  - rbac-reconcile-base-image-pin.yaml
   # Staging-only datastores and infrastructure
   - namespace.yaml
   - resourcequota.yaml
@@ -586,9 +580,6 @@ images:
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
     newTag: pw-55c1ab9eb7b2165f
-  - name: base-image-pin-reconciler
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/base-image-pin-reconciler
-    newTag: pr-87a6286b3c4fcae2
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.5-events-0.57
     digest: sha256:b8b144e956541a1d9bef79ba41dc15b207b75551790bf47cf7300dcbd9cec3f6

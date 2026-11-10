@@ -63,7 +63,6 @@
         "embedding",
         "basemap",
         "parse-worker",
-        "base-image-pin-reconciler",
         "kc"
       ],
       "enabled": false

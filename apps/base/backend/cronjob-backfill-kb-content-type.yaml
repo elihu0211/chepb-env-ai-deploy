@@ -1,0 +1,110 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-backfill-kb-content-type
+spec:
+  # 補記存量文件的 kb.documents.content_type（入庫路徑改成由存下來的位元組判定型別之前入庫的文件是 NULL）。
+  # 只補 NULL、冪等：補完後每輪只剩一個 SELECT、不碰物件儲存，所以能放在頻繁排程下當「補空窗」機制，
+  # 取代「部署後手動起 Job」（同 cronjob-bootstrap-door-plates.yaml 的慣例）。不帶旗標＝寫入；乾跑加 --dry-run。
+  # 一份文件讀不到或判不出來：記 error log、其餘繼續、最後非零退出，該列維持 NULL，下一輪再試。
+  # 兩區的 `select count(*) from kb.documents where content_type is null` 都為 0 之後，這個 CronJob 與 CLI 一併退役。
+  # 十分鐘一輪的 job 各自錯開分鐘（0/2/4/6/8），避免整點同秒啟動搶 DB 連線與 CI 共用配額。
+  schedule: "6-59/10 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。對齊 kg-extraction。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 單份失敗不會中斷整輪，下一個排程點本來就會重試；這裡只重試 pod 層級的意外。
+      backoffLimit: 1
+      # 沒有期限時 Forbid 會讓卡住的那次把後面每一輪都跳過。
+      activeDeadlineSeconds: 600
+      podFailurePolicy:
+        rules:
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
+      template:
+        metadata:
+          labels:
+            app: chepb-backfill-kb-content-type
+            postgres-access: "true"
+            seaweedfs-access: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          # Never：失敗的 pod 留著，日誌可事後查；重試由 backoffLimit 與下一個排程點負責。
+          restartPolicy: Never
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: backfill-kb-content-type
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-m", "chepb.cli.backfill_kb_content_type"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
+            # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket；與 parse-worker 同一份 Secret。
+            # optional：Secret 缺時 pod 照常啟動，建立原檔儲存時丟 RuntimeError 並留下 JSON error log（可由 Loki 查到），
+            # 而不是卡在 CreateContainerConfigError、只剩 pod 事件。
+            - name: KB_SOURCE_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-kb-sources-s3
+                  key: access_key_id
+                  optional: true
+            - name: KB_SOURCE_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-kb-sources-s3
+                  key: secret_access_key
+                  optional: true
+            - name: TZ
+              value: Asia/Taipei
+            - name: ENVIRONMENT
+              value: production
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            # 本指令不打 LLM；production 仍要 IDP／Keycloak 設定。
+            - secretRef:
+                name: chepb-app-secret
+            # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
+            - secretRef:
+                name: chepb-infra-secret
+                optional: true
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+              limits:
+                cpu: "500m"
+                memory: "512Mi"  # OOXML 整份讀進記憶體判型別，上限 64MiB
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 64Mi

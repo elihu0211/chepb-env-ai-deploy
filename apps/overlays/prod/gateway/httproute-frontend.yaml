@@ -25,8 +25,11 @@ spec:
                 value: DENY
               - name: X-Content-Type-Options
                 value: nosniff
+              # script-src 的 'wasm-unsafe-eval' 讓 pdf.js 能在 worker 內 WebAssembly.instantiate（JPEG2000／JBIG2／ICC
+              # 色彩的 .wasm 解碼）。它只放行 WebAssembly 編譯，不放行 JS 的 eval()／new Function()，與 'unsafe-eval' 不同；
+              # 不可改成 'unsafe-eval'。兩區此值必須逐字相同，ci/scripts/check-frontend-csp.py 把關（docs/decisions.md D16）。
               - name: Content-Security-Policy
-                value: "default-src 'self'; script-src 'self' 'sha256-PtjX8JnUnO6ntMkptsIjSmFv2+n3+8orfhtoseAQWlo=' 'sha256-CWtPGBA1MnF+AOW5qVsMjdtqIz1Y8NEb/NyMb4c01oc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss: blob:; worker-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
+                value: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-PtjX8JnUnO6ntMkptsIjSmFv2+n3+8orfhtoseAQWlo=' 'sha256-CWtPGBA1MnF+AOW5qVsMjdtqIz1Y8NEb/NyMb4c01oc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss: blob:; worker-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
               - name: Strict-Transport-Security
                 value: "max-age=31536000; includeSubDomains"
               - name: Referrer-Policy

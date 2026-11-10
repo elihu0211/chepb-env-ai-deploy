@@ -15,4 +15,5 @@ data:
   # git host是分開的概念）不在這個 component 涵蓋範圍——那 7 處分散在 kustomize images
   # transformer／複合字串／sealed-secret 密文裡，replacements 機制構造上到不了，需要時
   # 手動改。
-  git-repo-url: git@gitlab.com:thuaisse-lab/chepb-deploy.git
+  # 測試區出口不放行 port 22，GitLab SSH 走 altssh.gitlab.com:443。
+  git-repo-url: ssh://git@altssh.gitlab.com:443/thuaisse-lab/chepb-deploy.git

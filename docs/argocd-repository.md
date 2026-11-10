@@ -29,7 +29,7 @@ applies-to: staging, prod
    ```bash
    kubectl --context default -n argocd create secret generic repo-chepb-deploy \
      --from-literal=type=git \
-     --from-literal=url=git@gitlab.com:thuaisse-lab/chepb-deploy.git \
+     --from-literal=url=ssh://git@altssh.gitlab.com:443/thuaisse-lab/chepb-deploy.git \
      --from-file=sshPrivateKey=./chepb-deploy-key
    kubectl --context default -n argocd label secret repo-chepb-deploy argocd.argoproj.io/secret-type=repository
    ```
@@ -71,7 +71,7 @@ python3 -c 'import json,sys;print(json.dumps({"title":"argocd@chepb-prod","key":
   | glab api -X POST projects/thuaisse-lab%2Fchepb-deploy/deploy_keys -H 'Content-Type: application/json' --input -
 kubectl --context twcc-prod -n argocd create secret generic repo-chepb-deploy \
   --from-literal=type=git \
-  --from-literal=url=git@gitlab.com:thuaisse-lab/chepb-deploy.git \
+  --from-literal=url=ssh://git@altssh.gitlab.com:443/thuaisse-lab/chepb-deploy.git \
   --from-file=sshPrivateKey="$WORK/chepb-deploy-key" \
   --dry-run=client -o yaml | kubectl --context twcc-prod apply -f -
 kubectl --context twcc-prod -n argocd label secret repo-chepb-deploy argocd.argoproj.io/secret-type=repository --overwrite

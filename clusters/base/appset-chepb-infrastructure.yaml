@@ -35,7 +35,7 @@ spec:
     spec:
       project: chepb
       source:
-        repoURL: git@gitlab.com:thuaisse-lab/chepb-deploy.git
+        repoURL: ssh://git@altssh.gitlab.com:443/thuaisse-lab/chepb-deploy.git
         targetRevision: "{{.targetRevision}}"
         tagPrefix: "{{.tagPrefix}}"
         path: "{{.path}}"

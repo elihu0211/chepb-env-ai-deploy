@@ -523,11 +523,33 @@ if problems:
     sys.exit(3)
 DISK_GUARD_PY_EOF
 
+# 進度分母：題庫隨映像出貨，本機檔只用來數題數。部署倉沒有 backend/，找不到就退成「?」，不擋評測；
+# 指定 --items 時分母是指定的題數（不是整份題庫，否則 32 題的窄集合會顯示 0 / 484）。
+# 純函式化：--self-test 與正式流程共用同一份。
+_progress_item_count() {
+  local golden_set="$1" items="$2"
+  if [[ -n "$items" ]]; then
+    awk -F, '{print NF}' <<<"$items"
+  elif [[ -f "$golden_set" ]]; then
+    python3 -c "import yaml,sys; print(len(yaml.safe_load(open(sys.argv[1],encoding='utf-8'))['items']))" "$golden_set"
+  else
+    echo "?"
+  fi
+}
+
 if [[ "${1:-}" == "--self-test" ]]; then
   # 回歸測試：容器端 `cat report.json` 不補結尾換行，緊接著的
   # `echo "===...END==="` 會跟 JSON 最後一行黏在同一行——2026-08-26 冒煙測試
   # 實際撞見過（見 git log），當時的萃取邏輯砍掉整個尾行，連 JSON 收尾的 `}`
   # 一起丟掉，報告變成不合法 JSON。這裡固定用同一個病態樣本防止再犯。
+  # 進度分母：指定題目時是題數；沒有本機題庫檔時是 ?（部署倉沒有 backend/）；有檔案時是題庫題數
+  tmp_set=$(mktemp)
+  printf 'items:\n- {id: a}\n- {id: b}\n- {id: c}\n' >"$tmp_set"
+  if [[ "$(_progress_item_count "$tmp_set" "")" != "3" ]]; then echo "FAIL: 全量分母應為題庫題數 3" >&2; rm -f "$tmp_set"; exit 1; fi
+  if [[ "$(_progress_item_count "$tmp_set" "x-1,x-2")" != "2" ]]; then echo "FAIL: --items 兩題時分母應為 2" >&2; rm -f "$tmp_set"; exit 1; fi
+  rm -f "$tmp_set"
+  if [[ "$(_progress_item_count "/nonexistent/golden.yaml" "")" != "?" ]]; then echo "FAIL: 沒有題庫檔時分母應為 ?" >&2; exit 1; fi
+  echo "PASS: 進度分母（全量／指定題目／無題庫檔）"
   synthetic_log=$'irrelevant preceding line
 ===GOLDEN_EVAL_REPORT_JSON_START===
 {
@@ -908,7 +930,7 @@ CONTEXT="${KUBE_CONTEXT:-default}"
 
 # 題庫隨映像出貨，本機只需要同一棵樹裡的那份來數題數（進度分母）。實際跑的是**映像內**的版本：
 # 用 --image 釘同一個映像、或 --overlay-file 換成本機檔案時，這個題數可能與實際不同，以報告為準。
-APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+APP_ROOT="${APP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 GOLDEN_SETS_DIR="${APP_ROOT}/backend/src/chepb/cli/golden_sets"
 
 JOB=""
@@ -1199,10 +1221,9 @@ fi
 
 if [[ -n "$GOLDEN_SET" ]]; then
   if [[ ! -f "$GOLDEN_SET" ]]; then
-    echo "ERROR: 找不到題庫：${GOLDEN_SET}（本腳本應與 backend/ 在同一棵樹）" >&2
-    exit 1
+    echo "NOTE: 本機沒有題庫檔（${GOLDEN_SET}）；題庫隨映像出貨，進度分母以 ? 顯示，實際題數以報告為準。" >&2
   fi
-  ITEM_COUNT=$(python3 -c "import yaml,sys; print(len(yaml.safe_load(open(sys.argv[1],encoding='utf-8'))['items']))" "$GOLDEN_SET")
+  ITEM_COUNT=$(_progress_item_count "$GOLDEN_SET" "$ITEMS")
 else
   # --kg-ab cites：樣本由 CLI 在叢集內從 reg.articles 抽，沒有題庫。
   GOLDEN_SET="（無：樣本由 CLI 自 reg.articles 分層抽樣）"

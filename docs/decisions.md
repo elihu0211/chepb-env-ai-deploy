@@ -148,13 +148,18 @@ applies-to: staging, prod
 ## D16 前端 CSP 的 script-src 放行 `'wasm-unsafe-eval'`，兩區由守門釘成相同
 
 - 狀態：已採用（2026-11-10）
-- 背景：正式區有一類掃描 PDF（CCITT／JBIG2／JPX 影像）預覽整片空白，根因是前端沒給 pdf.js v6 的 `wasmUrl`；程式碼庫補上它（`pdfjs-assets-s0`）之後，JPEG2000（OpenJPEG）、JBIG2、ICC 色彩（qcms）改由 worker 內 `WebAssembly.instantiate` 載入 `.wasm` 解碼。前端 CSP 的 `script-src` 只有 `'self'` 與兩個 inline 腳本的 hash，沒有 `'wasm-unsafe-eval'`。依 CSP 規範這會擋下 WebAssembly 編譯；這是規範推論，調查報告（`_shared-outputs/runs/2026-11-10-pdf-preview-official-practice/REPORT.md` 5.3）寫明未在 staging／prod 實測，合併後在 staging 以掃描檔預覽驗證。
+- 背景：正式區有一類掃描 PDF（CCITT／JBIG2／JPX 影像）預覽整片空白，根因是前端沒給 pdf.js v6 的 `wasmUrl`；程式碼庫補上它之後，JPEG2000（OpenJPEG）、JBIG2、ICC 色彩（qcms）改由 worker 內 `WebAssembly.instantiate` 載入 `.wasm` 解碼，`.wasm` 由前端映像的 nginx 在同源 `/assets/pdfjs/<pdfjs-dist 版本>/` 下出貨。WebAssembly 的編譯與實例化受 CSP 的 `script-src` 管：沒有 `'wasm-unsafe-eval'`（或 `'unsafe-eval'`）就被擋。前端 CSP 原本的 `script-src` 只有 `'self'` 與兩個 inline 腳本的 hash，缺這個來源。
+- 驗證（`curl` 與瀏覽器實測，不是規範推論）：
+  1. 阻擋行為：在 Chromium 用 blob worker 呼叫 `WebAssembly.compile`（`worker-src 'self' blob:` 放行 blob worker，worker 繼承頁面的 CSP）。頁面帶與兩區線上相同的整份 CSP 時編譯成功；同一份 CSP 只拿掉 `'wasm-unsafe-eval'`，編譯丟 `CompileError`，訊息指出違反 `script-src`（`'unsafe-eval'` 不是允許來源）。所以缺這個來源時，pdf.js 的 wasm 解碼確實會被擋。
+  2. 線上標頭：staging 與 prod 前端首頁的回應都只有一個 CSP 標頭，`script-src` 含 `'wasm-unsafe-eval'`，整份與 gateway 清單逐字相同。
+  3. 資產可取：兩區 `/assets/pdfjs/<版本>/wasm/` 的 `openjpeg.wasm`、`jbig2.wasm`、`qcms_bg.wasm` 回 200 與 `application/wasm`，`iccs/` 下的描述檔回 200；不存在的路徑回真正的 404（nginx 對 `/assets/pdfjs/` 不走 SPA fallback，pdf.js 才不會把 `index.html` 當 wasm 解析）。
+  4. 尚未驗證：用真實掃描 PDF 在 staging 或 prod 的瀏覽器裡走完整預覽（CSP 放行、資產取得、wasm 解碼合起來）。目前只分段驗過：阻擋行為與線上標頭、資產可取（上列 1–3），以及資產齊備時 wasm 解碼能渲染出內容（程式碼庫的 `loadPdfDocument.assets.xbrowser.test.tsx`，跑在沒有 gateway CSP 的 dev server 上）。
 - 實況（2026-11-10 全庫掃 `Content-Security-Policy`／`script-src`）：前端 CSP 只有一層，就是 Gateway 的 `apps/overlays/<env>/gateway/httproute-frontend.yaml` 的 `ResponseHeaderModifier`（`add`）。程式碼庫映像內的 `frontend/nginx.conf` 只設 `Cache-Control`／`Pragma`／`Expires`，沒有 CSP，`index.html` 也沒有 `<meta http-equiv>` CSP，所以不會有第二個 CSP 與它取交集。API、Keycloak、`/basemap` 各有自己刻意不同的 CSP，不在範圍內。
-- 決定：兩區前端 rule 的 `script-src` 加 `'wasm-unsafe-eval'`，其餘指令（`worker-src`、`connect-src`、兩個 hash……）逐字不變。它是 CSP 規範為 WebAssembly 設計的窄放寬，只放行 WebAssembly 編譯與實例化；JS 的 `eval()`、`new Function()`、字串版 `setTimeout` 仍被擋。pdf.js 官方建議的就是這個來源。
+- 決定：兩區前端 rule 的 `script-src` 加 `'wasm-unsafe-eval'`，其餘指令（`worker-src`、`connect-src`、兩個 hash……）逐字不變。它是 CSP 規範為 WebAssembly 設計的窄放寬，只放行 WebAssembly 編譯與實例化；JS 的 `eval()`、`new Function()`、字串版 `setTimeout` 仍被擋。
 - 不放寬什麼：不加 `'unsafe-eval'`（連 JS 的動態求值一起放行，是整個 `script-src` 的缺口）；不放寬 `script-src` 的 `'unsafe-inline'`、不加外部來源；`worker-src` 不動（`'self' blob:` 本來就涵蓋 pdf.js 的 worker）。
 - 守門：`ci/scripts/check-frontend-csp.py`（`run-deploy-gates.sh` 的 `Frontend CSP`）驗渲染結果：兩區 `script-src` 都含 `'wasm-unsafe-eval'`、整份 CSP 任何指令都不含 `'unsafe-eval'`、兩區逐指令相同、前端 rule 只送一個 CSP（多個 CSP 取交集，放寬一個不會生效）。找不到前端 rule 或 CSP 時失敗，不當成通過。
 - 為什麼不收斂成單一來源：兩區的 HTTPRoute 本來就各寫一整份（名稱、namespace、`sectionName`、staging 才有 `hostnames`），CSP 只是其中一個字串；為它另起 Component 或 replacement，會把整份 gateway 清單的組成方式一起動掉。兩區相同改由守門強制，漂移會在 MR 就紅。
-- 生效：staging 合併即生效；prod 追 `prod/v*`（D5），在下一次晉升時生效。**晉升時機**：程式碼庫的 `wasmUrl` 映像與這筆 CSP 在 prod 是兩個獨立的變更，晉升一次就同時帶上；只晉升其一沒有壞處（CSP 先到只是多放行一個來源；映像先到則上述掃描檔仍空白），但要修好預覽兩者缺一不可。
+- 生效：staging 隨 `main` 生效；prod 追 `prod/v*`（D5），隨晉升生效。程式碼庫的 `wasmUrl` 映像與這筆 CSP 是兩個獨立的變更，要修好預覽兩者缺一不可：CSP 先到只是多放行一個來源，映像先到則掃描檔預覽仍空白。
 - 被否決：`'unsafe-eval'`（見上）；`useWasm: false` 走 pdf.js 的 `*_nowasm_fallback.js`（較慢，且仍要經 `wasmUrl` 取檔，只是為了遷就 CSP 而放棄官方預設路徑）；為了 wasm 把 `script-src` 改成 `'self' 'strict-dynamic'` 之類的重寫（改動面遠超過一個來源，且需要 nonce 基礎設施）。
 
 ## D16 本庫的 git URL 每個環境只宣告一處，其餘由它灌入；叢集端承認什麼是跨倉契約

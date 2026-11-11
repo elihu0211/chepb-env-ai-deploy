@@ -25,7 +25,7 @@ spec:
   description: 【業務租戶】彰化環保局法規諮詢平台（後端、前端、Keycloak、解析 worker 等工作負載）
   sourceRepos:
     # index 0 是本庫，不手寫：由環境 overlay 的 git-source.yaml 經 components/git-source 灌入，
-    # 與同環境所有 Application／ApplicationSet 的 repoURL 同值（docs/decisions.md D16）。
+    # 與同環境所有 Application／ApplicationSet 的 repoURL 同值（docs/decisions.md D17）。
     # 其餘是與環境無關的外部來源。
     - ""
     # langfuse helm chart

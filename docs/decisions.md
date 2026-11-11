@@ -162,7 +162,7 @@ applies-to: staging, prod
 - 生效：staging 隨 `main` 生效；prod 追 `prod/v*`（D5），隨晉升生效。程式碼庫的 `wasmUrl` 映像與這筆 CSP 是兩個獨立的變更，要修好預覽兩者缺一不可：CSP 先到只是多放行一個來源，映像先到則掃描檔預覽仍空白。
 - 被否決：`'unsafe-eval'`（見上）；`useWasm: false` 走 pdf.js 的 `*_nowasm_fallback.js`（較慢，且仍要經 `wasmUrl` 取檔，只是為了遷就 CSP 而放棄官方預設路徑）；為了 wasm 把 `script-src` 改成 `'self' 'strict-dynamic'` 之類的重寫（改動面遠超過一個來源，且需要 nonce 基礎設施）。
 
-## D16 本庫的 git URL 每個環境只宣告一處，其餘由它灌入；叢集端承認什麼是跨倉契約
+## D17 本庫的 git URL 每個環境只宣告一處，其餘由它灌入；叢集端承認什麼是跨倉契約
 
 - 狀態：已採用（2026-11-10）
 - 背景（2026-11-10 prod 事故）：`7a7fc38` 把 staging 專用的 `ssh://git@altssh.gitlab.com:443/…`（測試區出口不放行 port 22）寫進兩個環境共用的 `components/git-source`，經 `clusters/base` 的 replacements 灌進 `chepb-root`、兩個 ApplicationSet、兩個 Langfuse Application；AppProject `chepb` 的 `sourceRepos` 又手寫了同一個 URL。下一次 `promote-prod` 建出的 `prod/v0.60.0` 因此帶進 prod（`prod/v0.59.0` 沒有）。prod 叢集認得的是 `git@gitlab.com:…`，於是三處同時壞：

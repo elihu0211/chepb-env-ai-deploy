@@ -7,7 +7,7 @@ metadata:
     config.kubernetes.io/local-config: "true"
 data:
   # staging 的 Argo CD 讀本庫的 URL：整個 repo 唯一寫出它的地方。Application／ApplicationSet／
-  # AppProject.sourceRepos／Langfuse Application 全由它灌入（docs/decisions.md D16）。
+  # AppProject.sourceRepos／Langfuse Application 全由它灌入（docs/decisions.md D17）。
   # 與 staging 叢集 argocd namespace 的 repository Secret `url` 逐字相同（docs/argocd-repository.md）。
   # 測試區出口不放行 port 22，GitLab SSH 走 altssh.gitlab.com:443。
   git-repo-url: ssh://git@altssh.gitlab.com:443/thuaisse-lab/chepb-deploy.git

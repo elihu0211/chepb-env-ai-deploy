@@ -69,9 +69,9 @@ run_check "Workload Egress NP" python3 ci/scripts/check-workload-egress-np.py
 # 3. ArgoCD & Platform Guards
 run_check "ArgoCD Sync Hook Safety" python3 ci/scripts/check-argocd-sync-hook-jobs.py
 run_check "ArgoCD AppProject Allowlist" python3 ci/scripts/check-argocd-appproject-allowlist.py "$REPO_ROOT"
-# 本庫的 git URL 每環境只在 clusters/<env>/git-source.yaml 寫一次，其餘由 replacements 灌入（D16）。驗渲染結果：
+# 本庫的 git URL 每環境只在 clusters/<env>/git-source.yaml 寫一次，其餘由 replacements 灌入（D17）。驗渲染結果：
 # 每個 repoURL 都被該環境 AppProject 的 sourceRepos 涵蓋、同一倉庫只有一種 URL 形式。看不到叢集上的 repo 憑證與
-# 平台層 AppProject default（跨倉契約，見 docs/decisions.md D16）；2026-11-10 prod 事故的本庫那一半。
+# 平台層 AppProject default（跨倉契約，見 docs/decisions.md D17）；2026-11-10 prod 事故的本庫那一半。
 run_check "ArgoCD Source Repos" python3 ci/scripts/check-argocd-source-repos.py "$REPO_ROOT"
 run_check "SealedSecret EncryptedData" python3 ci/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
 run_check "LiteLLM Config Sync" bash ci/scripts/check-litellm-config.sh

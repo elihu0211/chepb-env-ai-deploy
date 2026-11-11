@@ -5,4 +5,4 @@ kind: Component
 # 與 prod/vX.Y.Z tag 同一次產生（docs/promote-prod.md）。
 labels:
 - pairs:
-    app.kubernetes.io/version: v0.79.0
+    app.kubernetes.io/version: v0.80.0

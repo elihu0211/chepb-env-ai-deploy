@@ -273,8 +273,6 @@ spec:
                 name: chepb-embedding-config
             - configMapRef:
                 name: chepb-regulations-flags
-            - configMapRef:
-                name: chepb-retrieval-config
             - secretRef:
                 name: chepb-app-secret
             # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。

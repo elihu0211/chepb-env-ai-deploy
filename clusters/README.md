@@ -12,7 +12,7 @@
 - 兩個 overlay 對稱且互斥；新增環境時複製其中一份，換掉 env 與 `source.path` 即可。
 - 只屬於單一環境的 Application（各環境的 Langfuse）放在該環境目錄，由 overlay 的 `resources` 引入，不放進 `base/` 再用 `$patch: delete` 剔除；`clusters/*/application-*.yaml` 與 `base/` 同受 AppProject 白名單門禁檢查。
 - 每個環境的 repo 憑證 SealedSecret（`gitlab-chepb-repo-sealedsecret.yaml`）各自一份，不共用。
-- **本庫的 git URL 每個環境只在 `<env>/git-source.yaml` 寫一次**（staging 走 `altssh.gitlab.com:443`，prod 是 `git@gitlab.com:…`，各自對應該叢集認得的形式）。`base/` 對應欄位（`chepb-root`、兩個 ApplicationSet、AppProject `chepb` 的 `sourceRepos.0`）一律留空字串，由環境 overlay 套用 [`components/git-source`](../components/git-source/kustomization.yaml) 灌入；各環境目錄裡的 Langfuse Application 同樣由該環境 overlay 的 replacement 灌入。`ci/scripts/check-argocd-source-repos.py` 驗渲染結果（[`../docs/decisions.md`](../docs/decisions.md) D16）。
+- **本庫的 git URL 每個環境只在 `<env>/git-source.yaml` 寫一次**（staging 走 `altssh.gitlab.com:443`，prod 是 `git@gitlab.com:…`，各自對應該叢集認得的形式）。`base/` 對應欄位（`chepb-root`、兩個 ApplicationSet、AppProject `chepb` 的 `sourceRepos.0`）一律留空字串，由環境 overlay 套用 [`components/git-source`](../components/git-source/kustomization.yaml) 灌入；各環境目錄裡的 Langfuse Application 同樣由該環境 overlay 的 replacement 灌入。`ci/scripts/check-argocd-source-repos.py` 驗渲染結果（[`../docs/decisions.md`](../docs/decisions.md) D17）。
 - 環境 overlay 與 `base/` 平行而非放在它底下：kustomize 不允許 overlay 位於自己 base 的子目錄（root-cycle 偵測）。
 - 平台控制面（CNI、cert-manager 等）由獨立部署庫 `cluster-deploy` 管轄，本目錄只管業務應用。
 - `repoURL` 一律是本庫（來自該環境的 `git-source.yaml`，見上）。staging 追 `main`；prod 的 `chepb-root` 與工作負載追最高版本的 `prod/v*` tag（`targetRevision: v*`、`tagPrefix: prod/`，[`../docs/decisions.md`](../docs/decisions.md) D5），`clusters/prod/` 的改動也要等晉升才生效。

@@ -14,7 +14,7 @@ kind: Kustomization
 # 把 env 換掉即可 onboard，不需要重新推導 JSON6902 index。
 resources:
   - ../base
-  # 本庫的 git URL（整個 repo 唯一寫出它的地方，docs/decisions.md D16）。
+  # 本庫的 git URL（整個 repo 唯一寫出它的地方，docs/decisions.md D17）。
   - git-source.yaml
   - application-langfuse-helm.yaml
   - image-updater.yaml

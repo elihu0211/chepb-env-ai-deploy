@@ -7,7 +7,7 @@ metadata:
     config.kubernetes.io/local-config: "true"
 data:
   # prod 的 Argo CD 讀本庫的 URL：整個 repo 唯一寫出它的地方。Application／ApplicationSet／
-  # AppProject.sourceRepos／Langfuse Application 全由它灌入（docs/decisions.md D16）。
+  # AppProject.sourceRepos／Langfuse Application 全由它灌入（docs/decisions.md D17）。
   # 必須同時被兩處承認，缺一整套 Application 都會壞：
   #   1. prod 叢集 argocd namespace 的 repository Secret `url`（逐字相同，docs/argocd-repository.md）；
   #   2. 平台層 cluster-deploy 管的 AppProject `default` 的 sourceRepos（chepb-root 屬 default project）。

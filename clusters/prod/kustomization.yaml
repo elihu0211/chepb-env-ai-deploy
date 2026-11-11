@@ -11,7 +11,7 @@ kind: Kustomization
 # （由 cluster-root App-of-Apps 管轄）。本 overlay 僅管理業務應用。
 resources:
   - ../base
-  # 本庫的 git URL（整個 repo 唯一寫出它的地方，docs/decisions.md D16）。
+  # 本庫的 git URL（整個 repo 唯一寫出它的地方，docs/decisions.md D17）。
   - git-source.yaml
   - application-langfuse-prod-helm.yaml
   # 2026-08-04：prod 叢集專屬密文，見 ../base/kustomization.yaml 移除

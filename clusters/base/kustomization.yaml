@@ -18,4 +18,4 @@ components:
 # 本庫的 git URL（Argo CD 的 source repo）不在 base：base 不知道自己是哪個環境，這裡對應的欄位
 # （chepb-root、兩個 ApplicationSet、AppProject chepb 的 sourceRepos.0）一律留空字串。
 # 每個環境 overlay 在 clusters/<env>/git-source.yaml 宣告一次，並套用 components/git-source
-# 把它灌進來（docs/decisions.md D16；ci/scripts/check-argocd-source-repos.py 驗證）。
+# 把它灌進來（docs/decisions.md D17；ci/scripts/check-argocd-source-repos.py 驗證）。

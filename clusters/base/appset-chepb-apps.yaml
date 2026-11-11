@@ -39,7 +39,7 @@ spec:
       project: chepb
       source:
         # 本庫的 git URL 不寫在 base：由環境 overlay 的 git-source.yaml 經 components/git-source 灌入
-        # （docs/decisions.md D16）。留空字串，沒被灌值時渲染結果與守門都會拒絕。
+        # （docs/decisions.md D17）。留空字串，沒被灌值時渲染結果與守門都會拒絕。
         repoURL: ""
         # staging 追 main：映像 tag 由 Argo CD Image Updater 寫回 overlay 的 `images:`
         # （clusters/staging/image-updater.yaml），清單變更走 MR。prod 追 prod/v* tag，只在晉升時前進

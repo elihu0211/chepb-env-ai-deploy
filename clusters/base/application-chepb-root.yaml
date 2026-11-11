@@ -14,7 +14,7 @@ spec:
   project: default
   source:
     # 本庫的 git URL 不寫在 base：由環境 overlay 的 git-source.yaml 經 components/git-source 灌入
-    # （docs/decisions.md D16）。留空字串，沒被灌值時渲染結果與守門都會拒絕。
+    # （docs/decisions.md D17）。留空字串，沒被灌值時渲染結果與守門都會拒絕。
     repoURL: ""
     targetRevision: main
     path: clusters/base

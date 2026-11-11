@@ -3,7 +3,7 @@ kind: Component
 # 來源託管身分（本庫的 git URL）的消費端：把環境 overlay 的 ConfigMap `git-source` 的
 # `data.git-repo-url` 灌進 clusters/base 裡所有指向本庫的欄位。值不在這裡、也不在 base：
 # 每個環境在自己的 clusters/<env>/git-source.yaml 宣告一次，這是本庫唯一寫出 URL 的地方
-# （docs/decisions.md D16；ci/scripts/check-argocd-source-repos.py 驗證）。
+# （docs/decisions.md D17；ci/scripts/check-argocd-source-repos.py 驗證）。
 #
 # 為什麼是 Component 而不是各 overlay 自己抄一份 replacements：消費端清單（哪些欄位要灌）
 # 與環境無關，只該寫一次；環境只提供值。base 對應欄位一律留空字串，這個 component 沒被套用時

@@ -7,9 +7,9 @@ applies-to: staging, prod
 
 各環境的 Argo CD 以 SSH deploy key 讀取本庫。Secret 不進 git，由人在叢集端建立；私鑰與 token 只留在叢集。
 
-**`url` 逐字等於該環境的 `clusters/<env>/git-source.yaml` 的 `git-repo-url`**（[staging](../clusters/staging/git-source.yaml)、[prod](../clusters/prod/git-source.yaml)）。兩個環境的形式可以不同——它們各自的叢集認得什麼就寫什麼——所以下面的指令一律從那個檔案讀值，不要手抄：它是本庫唯一寫出 URL 的地方，Application、ApplicationSet、AppProject 的 `sourceRepos` 全由它灌入（[decisions.md](decisions.md) D16）。
+**`url` 逐字等於該環境的 `clusters/<env>/git-source.yaml` 的 `git-repo-url`**（[staging](../clusters/staging/git-source.yaml)、[prod](../clusters/prod/git-source.yaml)）。兩個環境的形式可以不同——它們各自的叢集認得什麼就寫什麼——所以下面的指令一律從那個檔案讀值，不要手抄：它是本庫唯一寫出 URL 的地方，Application、ApplicationSet、AppProject 的 `sourceRepos` 全由它灌入（[decisions.md](decisions.md) D17）。
 
-URL 要同時被三處承認，缺一整套 Application 都會壞，而本庫的門禁看不到這三處（D16）：
+URL 要同時被三處承認，缺一整套 Application 都會壞，而本庫的門禁看不到這三處（D17）：
 
 1. 本環境 `argocd` namespace 的 repository Secret：`url` 逐字相同（Argo CD 以精確字串找憑證，`git@gitlab.com:…` 與 `ssh://git@altssh.gitlab.com:443/…` 是兩個不同的來源）。
 2. 平台層 `cluster-deploy` 管的 AppProject `default` 的 `sourceRepos`：`chepb-root` 屬 `default` project。
@@ -107,7 +107,7 @@ staging 的 deploy token：在程式碼庫建立新 token，以同樣方式改�
 
 ## 更換 URL 形式
 
-換 host 或換形式（例如 prod 改走 altssh）是**兩階段**變更，順序反了整套 Application 都壞（2026-11-10 prod 事故，D16）：
+換 host 或換形式（例如 prod 改走 altssh）是**兩階段**變更，順序反了整套 Application 都壞（2026-11-10 prod 事故，D17）：
 
 1. 先讓叢集端認得新 URL，**舊的保留**：新增一個 `url` 為新形式的 repository Secret（同一把 deploy key）、平台層在 AppProject `default` 的 `sourceRepos` 與 `argocd-ssh-known-hosts-cm` 加上新 URL／新 host key。用 `argocd --core repo list` 確認兩個都是 `Successful`。
 2. 再改 `clusters/<env>/git-source.yaml` 那一個值，走一般 MR。prod 要等下一次晉升才生效，晉升後確認 `chepb-root`、`chepb-apps-prod`、`chepb-infrastructure-prod`、`langfuse-prod-helm` 都是 Synced／Healthy。

@@ -4,7 +4,7 @@ check-argocd-source-repos.py
 
 本庫的 git URL（Argo CD 的 source repo）每個環境只在 `clusters/<env>/git-source.yaml` 寫一次，
 Application／ApplicationSet／AppProject.sourceRepos 全由 `components/git-source` 灌入
-（docs/decisions.md D16）。這支守門驗**渲染結果**（`kubectl kustomize clusters/<env>`），不讀原始
+（docs/decisions.md D17）。這支守門驗**渲染結果**（`kubectl kustomize clusters/<env>`），不讀原始
 檔：值是 build 時才灌進去的，讀原始檔看不到最終長相。四件事：
 
 1. 每個 Application／ApplicationSet 的 repoURL 都非空、是 git／Helm 來源 URL（base 對應欄位留空字串，
@@ -24,7 +24,7 @@ Application／ApplicationSet／AppProject.sourceRepos 全由 `components/git-sou
 正規化，但不能指望它：憑證要用 url 精確對得上，正規化不會把 altssh 與 gitlab.com 變成同一個來源。
 
 這支守門**看不到**叢集與平台層：repo 憑證 Secret 的 url、AppProject default 的 sourceRepos、
-`argocd-ssh-known-hosts-cm` 有沒有這個 host 的 key，都不在本庫。跨倉契約的缺口與建議見 D16。
+`argocd-ssh-known-hosts-cm` 有沒有這個 host 的 key，都不在本庫。跨倉契約的缺口與建議見 D17。
 
 環境清單由 `clusters/*/kustomization.yaml`（排除 base）自動探索，新增環境不必登記；找不到任何環境、
 或某環境渲染結果沒有 Application／AppProject 時失敗，不當成通過。
@@ -253,7 +253,7 @@ def main() -> int:
         for rel in literal_hits(files, identity, allowed_files):
             errs.append(
                 f"{rel} 寫出了本庫的倉庫路徑 `{identity}`：本庫 URL 只准出現在各環境的 clusters/<env>/{SOURCE_FILE}，"
-                f"其餘欄位由 components/git-source 灌入（docs/decisions.md D16）"
+                f"其餘欄位由 components/git-source 灌入（docs/decisions.md D17）"
             )
 
     for e in errs:

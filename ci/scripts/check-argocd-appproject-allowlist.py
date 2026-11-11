@@ -10,7 +10,7 @@ destination namespace 與資源種類，必須已經在它自己
 部署後會卡在 `sync=Unknown`（`InvalidSpecError`）。
 
 repoURL 對 `sourceRepos` 的涵蓋**不在這支檢查**：本庫的 git URL 是 build 時才由各環境的
-`clusters/<env>/git-source.yaml` 灌進 base（docs/decisions.md D16），原始檔裡是空字串，
+`clusters/<env>/git-source.yaml` 灌進 base（docs/decisions.md D17），原始檔裡是空字串，
 讀原始檔驗不出東西——這正是 2026-11-10 prod 事故漏掉的地方。那一道改由
 `check-argocd-source-repos.py` 驗渲染結果。
 

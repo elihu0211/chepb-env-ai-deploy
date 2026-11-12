@@ -3,33 +3,25 @@
 
 CI 在 pull 模式下沒有叢集存取，所以只從公網打 prod 的對外網址（components/cluster-domain 的 url-prod），做這幾件事：
   frontend   GET /                                  前端靜態站回 200
-  login      Keycloak 本地登入表單 → SSO callback    拿到 access_token cookie，/auth/me 回 200
-  version    /auth/me 回應的 X-Build-Commit          給了預期 commit 時，必須是該 backend 映像的 commit
-  retrieval  POST /api/v1/knowledge/retrieval        登入後一次檢索，要有命中片段
   qa         POST /api/v1/citizen-qa/agui            公開端點一次問答，AG-UI 串流要 RUN_FINISHED 且有答案
+只驗公開端點：沒有專用的 prod 測試帳號（docs/decisions.md D20），所以不登入、不驗檢索、不讀版本訊號。
 `/api/v1/health` 經公網一律 404（apps/overlays/prod/gateway/httproute-api.yaml：它會洩露 commit 與依賴狀態），
-所以版本訊號改走登入後的 `/api/v1/auth/me`：它的回應標頭 X-Build-Commit 是服務中映像的 GIT_COMMIT（短 SHA），
-與 backend 映像 label org.opencontainers.image.revision（完整 SHA）同一次建置寫入，比對用「前綴相符」。
-晉升前的映像若還沒有這個標頭，基準的 version 檢查就不是嚴格模式，verify-prod-promotion.sh 退回固定等待。
+新版有沒有接手因此只能靠固定等待（verify-prod-promotion.sh）。
 
-回退只在「退步」時觸發：同一項檢查在晉升前（baseline）通過、晉升後失敗。晉升前就失敗的（LLM 上游被封鎖、
-沒設登入帳號……）回退也修不好，不回退，只回報。
+回退只在「退步」時觸發：同一項檢查在晉升前（baseline）通過、晉升後失敗。晉升前就失敗的（LLM 上游被封鎖……）
+回退也修不好，不回退，只回報。
 
-用法（設定一律走環境變數，密碼不進 argv、不進輸出）：
-  smoke_prod.py run --out FILE [--attempts N] [--interval S] [--base-url URL] [--expect-commit SHA]
+用法（設定一律走環境變數）：
+  smoke_prod.py run --out FILE [--attempts N] [--interval S] [--base-url URL]
                                                          全過 exit 0，否則 1；結果都寫進 FILE
-  smoke_prod.py revision --git-ref REF                  REF 的 prod overlay 所引用 backend 映像的完整 revision
-  smoke_prod.py supports-version --baseline FILE        基準有嚴格通過 version 檢查（映像有 X-Build-Commit）→ 0，否則 1
   smoke_prod.py verdict --baseline FILE --after FILE     全過 0；有退步 10；只有晉升前就有的失敗 11
   smoke_prod.py --selftest
-環境變數：SMOKE_USER、SMOKE_PASSWORD（Keycloak 本地測試帳號）、SMOKE_DEPT_CODE（檢索的科室，可省）、
-SMOKE_RETRIEVAL_QUERY、SMOKE_QA_QUESTION、SMOKE_QA_TIMEOUT（秒）、SMOKE_BASE_URL（覆寫網址）。
+環境變數：SMOKE_QA_QUESTION、SMOKE_QA_TIMEOUT（秒）、SMOKE_BASE_URL（覆寫網址）。
 """
 
 from __future__ import annotations
 
 import argparse
-import http.cookiejar
 import json
 import os
 import sys
@@ -40,8 +32,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
-from html.parser import HTMLParser
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +40,7 @@ from typing import Any
 # 這裡用自己的名稱，prod 的日誌也找得到這些請求。
 USER_AGENT = "chepb-release-smoke/1.0"
 DOMAIN_FILE = "components/cluster-domain/cluster-domain.yaml"
-CHECKS = ("frontend", "login", "version", "retrieval", "qa")
+CHECKS = ("frontend", "qa")
 EXIT_REGRESSION = 10
 EXIT_PREEXISTING = 11
 QA_RATE_LIMIT_MAX_WAIT = 70  # 公民問答的 IP 限流是每分鐘 10 次；429 最多等這麼久再試一次
@@ -72,25 +63,14 @@ class Resp:
     headers: dict[str, str]
     body: bytes
 
-    @property
-    def text(self) -> str:
-        return self.body.decode("utf-8", "replace")
-
-    def json(self) -> Any:
-        try:
-            return json.loads(self.body)
-        except ValueError as exc:
-            raise SmokeError(f"回應不是 JSON：{self.text[:120]!r}") from exc
 
 
 class Http:
-    """帶 cookie jar 的最小 HTTP 客戶端（stdlib）。登入拿到的 cookie 留在同一個實例，給後面的檢查用。"""
+    """最小 HTTP 客戶端（stdlib）。"""
 
     def __init__(self, timeout: float = 30.0) -> None:
-        self.jar = http.cookiejar.CookieJar()
-        self._opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self._opener = urllib.request.build_opener()
         self.timeout = timeout
-        self.build_commit = ""  # check_login 讀到的 /auth/me 回應標頭 X-Build-Commit
 
     def _open(self, method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> Resp:
         req = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": USER_AGENT, **headers})
@@ -104,14 +84,6 @@ class Http:
 
     def get(self, url: str) -> Resp:
         return self._open("GET", url, None, {}, self.timeout)
-
-    def post_form(self, url: str, fields: dict[str, str]) -> Resp:
-        body = urllib.parse.urlencode(fields).encode()
-        return self._open("POST", url, body, {"Content-Type": "application/x-www-form-urlencoded"}, self.timeout)
-
-    def post_json(self, url: str, payload: dict[str, Any]) -> Resp:
-        body = json.dumps(payload).encode()
-        return self._open("POST", url, body, {"Content-Type": "application/json", "Accept": "application/json"}, self.timeout)
 
     def sse(self, url: str, payload: dict[str, Any], timeout_s: float) -> Iterator[dict[str, Any]]:
         """POST 並逐行讀 SSE，每個 `data:` 行 yield 一個事件。整體超過 timeout_s 就放棄。"""
@@ -140,20 +112,12 @@ class Http:
         except OSError as exc:
             raise SmokeError(f"串流中斷：{exc}") from exc
 
-    def has_cookie(self, name: str) -> bool:
-        return any(c.name == name for c in self.jar)
-
 
 @dataclass
 class Config:
     base_url: str
-    user: str = ""
-    password: str = field(default="", repr=False)
-    dept_code: str = ""
-    retrieval_query: str = "廢棄物清理法"
     qa_question: str = "事業廢棄物是什麼？"
     qa_timeout: float = 150.0
-    expect_commit: str = ""  # 預期服務中的 backend 映像 revision（完整 SHA）；空＝不驗版本
 
 
 def read_base_url(domain_file: str | Path = DOMAIN_FILE) -> str:
@@ -167,42 +131,6 @@ def read_base_url(domain_file: str | Path = DOMAIN_FILE) -> str:
     return str(url).rstrip("/")
 
 
-class _FormParser(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.forms: list[dict[str, Any]] = []
-        self._cur: dict[str, Any] | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        a = {k: v or "" for k, v in attrs}
-        if tag == "form":
-            self._cur = {"action": a.get("action", ""), "inputs": {}, "has_password": False}
-            self.forms.append(self._cur)
-        elif tag == "input" and self._cur is not None and a.get("name"):
-            self._cur["inputs"][a["name"]] = a.get("value", "")
-            if a.get("type") == "password":
-                self._cur["has_password"] = True
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "form":
-            self._cur = None
-
-
-def find_login_form(html: str) -> tuple[str, dict[str, str]] | None:
-    """Keycloak 本地登入頁的表單：回傳 (action, 除帳密外的隱藏欄位)；沒有帶密碼欄位的表單就是 None。"""
-    parser = _FormParser()
-    parser.feed(html)
-    for form in parser.forms:
-        if form["has_password"]:
-            hidden = {k: v for k, v in form["inputs"].items() if k not in ("username", "password")}
-            return form["action"], hidden
-    return None
-
-
-def _snippet(r: Resp) -> str:
-    return r.text[:120].replace("\n", " ")
-
-
 def check_frontend(cfg: Config, http: Any) -> str:
     r = http.get(f"{cfg.base_url}/")
     if r.status != 200:
@@ -210,55 +138,6 @@ def check_frontend(cfg: Config, http: Any) -> str:
     if "text/html" not in r.headers.get("content-type", ""):
         raise SmokeError(f"GET / 的 content-type 不是 html：{r.headers.get('content-type')}")
     return "200 html"
-
-
-def check_login(cfg: Config, http: Any) -> str:
-    if not cfg.user or not cfg.password:
-        raise SmokeError("未設定 SMOKE_USER／SMOKE_PASSWORD（CI 變數，docs/promote-prod.md）")
-    # idp_hint= 留空：略過 HRD，直接顯示 Keycloak 本地登入表單（api/v1/auth.py sso_login）。
-    r = http.get(f"{cfg.base_url}/api/v1/auth/sso/login?idp_hint=")
-    if r.status != 200:
-        raise SmokeError(f"SSO 登入頁回 HTTP {r.status}（停在 {urllib.parse.urlsplit(r.url).path}）")
-    form = find_login_form(r.text)
-    if form is None:
-        raise SmokeError(f"登入頁找不到帳密表單（停在 {urllib.parse.urlsplit(r.url).path}，可能導向 IdP 或 Keycloak 改版）")
-    action, hidden = form
-    r2 = http.post_form(urllib.parse.urljoin(r.url, action), {**hidden, "username": cfg.user, "password": cfg.password})
-    if not http.has_cookie("access_token"):
-        if find_login_form(r2.text) is not None:
-            raise SmokeError("送出後仍停在登入表單（帳密被拒、帳號被鎖，或有待完成的 required action）")
-        raise SmokeError(f"沒拿到 access_token cookie（停在 HTTP {r2.status} {urllib.parse.urlsplit(r2.url).path}）")
-    me = http.get(f"{cfg.base_url}/api/v1/auth/me")
-    if me.status != 200:
-        raise SmokeError(f"登入後 GET /auth/me 回 HTTP {me.status}")
-    http.build_commit = me.headers.get("x-build-commit", "").strip()
-    return "登入成功，/auth/me 200"
-
-
-def check_version(cfg: Config, http: Any) -> str:
-    observed = getattr(http, "build_commit", "").lower()
-    if not cfg.expect_commit:
-        return f"未驗證版本（X-Build-Commit：{observed or '無'}）"
-    if not observed:
-        raise SmokeError("/auth/me 沒有 X-Build-Commit 標頭（沒登入成功，或服務中的映像還不支援）")
-    # 標頭是 GIT_COMMIT build-arg（短 SHA），預期值是 label 的完整 SHA；太短的值不採信。
-    if len(observed) < 7 or not cfg.expect_commit.lower().startswith(observed):
-        raise SmokeError(f"服務中的版本是 {observed}，預期 {cfg.expect_commit[:8]}（新版還沒接手，或滾動更新卡住）")
-    return f"服務中的版本是 {observed}"
-
-
-def check_retrieval(cfg: Config, http: Any) -> str:
-    if not http.has_cookie("access_token"):
-        raise SmokeError("未登入（login 沒過，無法檢索）")
-    query = f"?dept_code={urllib.parse.quote(cfg.dept_code)}" if cfg.dept_code else ""
-    r = http.post_json(f"{cfg.base_url}/api/v1/knowledge/retrieval{query}", {"query": cfg.retrieval_query, "top_k": 3})
-    if r.status != 200:
-        raise SmokeError(f"POST /knowledge/retrieval 回 HTTP {r.status}：{_snippet(r)}")
-    body = r.json()
-    chunks = body.get("chunks") or []
-    if not chunks:
-        raise SmokeError("檢索回 200 但沒有任何命中片段（知識庫是空的，或召回壞了）")
-    return f"{len(chunks)} 筆命中，total_ms={body.get('total_ms')}"
 
 
 def _qa_once(cfg: Config, http: Any) -> str:
@@ -313,9 +192,6 @@ def check_qa(cfg: Config, http: Any, sleep: Callable[[float], None] = time.sleep
 def run_suite(cfg: Config, http: Any, clock: Callable[[], float] = time.monotonic) -> dict[str, dict[str, Any]]:
     fns: dict[str, Callable[[Config, Any], str]] = {
         "frontend": check_frontend,
-        "login": check_login,
-        "version": check_version,
-        "retrieval": check_retrieval,
         "qa": check_qa,
     }
     results: dict[str, dict[str, Any]] = {}
@@ -328,7 +204,6 @@ def run_suite(cfg: Config, http: Any, clock: Callable[[], float] = time.monotoni
         except Exception as exc:  # noqa: BLE001 — 任何非預期例外都是這項檢查失敗，不能讓整個判定中斷
             detail, ok = f"非預期例外 {type(exc).__name__}: {exc}", False
         results[name] = {"ok": ok, "ms": round((clock() - t0) * 1000), "detail": detail}
-    results["version"]["strict"] = bool(cfg.expect_commit)
     return results
 
 
@@ -356,37 +231,6 @@ def run(
     return 0 if all(r["ok"] for r in results.values()) else 1
 
 
-def revision_of(git_ref: str, path: str = "apps/overlays/prod/kustomization.yaml") -> str:
-    """git_ref 版本的 prod overlay 所引用 backend 映像的完整 revision（OCI label；映像以 digest 釘選，不會變）。"""
-    import subprocess
-
-    here = Path(__file__).resolve().parent
-    for d in (here, here.parent / "scripts"):  # 工具目錄（兩個檔放一起）或 repo 內（ci/scripts）
-        if str(d) not in sys.path:
-            sys.path.insert(0, str(d))
-    import _app_contract
-
-    shown = subprocess.run(["git", "show", f"{git_ref}:{path}"], capture_output=True, text=True, check=False)
-    if shown.returncode != 0:
-        raise SmokeError(f"git show {git_ref}:{path} 失敗：{shown.stderr.strip()[:120]}")
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "kustomization.yaml").write_text(shown.stdout, encoding="utf-8")
-        try:
-            ref = _app_contract.image_ref(tmp)
-            rev = _app_contract.image_labels(ref).get(_app_contract.REVISION_LABEL)
-        except _app_contract.ContractError as exc:
-            raise SmokeError(str(exc)) from exc
-    if not rev:
-        raise SmokeError(f"{ref} 沒有 label {_app_contract.REVISION_LABEL}")
-    return rev
-
-
-def supports_version(baseline: dict[str, Any]) -> bool:
-    """晉升前的映像有 X-Build-Commit 且對得上它自己的 revision：晉升後才能嚴格要求新版出現。"""
-    v = (baseline.get("checks") or {}).get("version") or {}
-    return bool(v.get("strict") and v.get("ok"))
-
-
 def verdict(baseline: dict[str, Any], after: dict[str, Any]) -> tuple[int, list[str]]:
     """晉升後失敗的檢查，晉升前也失敗 → 既有故障（回退修不好）；晉升前是過的 → 退步。"""
     lines: list[str] = []
@@ -407,47 +251,26 @@ def verdict(baseline: dict[str, Any], after: dict[str, Any]) -> tuple[int, list[
     return (EXIT_PREEXISTING if preexisting else 0), lines
 
 
-def config_from_env(base_url: str | None, expect_commit: str = "") -> Config:
+def config_from_env(base_url: str | None) -> Config:
     env = os.environ
     return Config(
         base_url=(base_url or env.get("SMOKE_BASE_URL") or read_base_url()).rstrip("/"),
-        user=env.get("SMOKE_USER", ""),
-        password=env.get("SMOKE_PASSWORD", ""),
-        dept_code=env.get("SMOKE_DEPT_CODE", ""),
-        retrieval_query=env.get("SMOKE_RETRIEVAL_QUERY") or Config.retrieval_query,
         qa_question=env.get("SMOKE_QA_QUESTION") or Config.qa_question,
         qa_timeout=float(env.get("SMOKE_QA_TIMEOUT") or Config.qa_timeout),
-        expect_commit=expect_commit,
     )
 
 
 # ── selftest：不碰網路、不真的 sleep ─────────────────────────────────────────────
 
-_KC_FORM = """<html><body><form id="kc-form-login" action="https://x/realms/r/login-actions/authenticate?session_code=a&amp;tab_id=b" method="post">
-<input id="username" name="username" type="text"/><input id="password" name="password" type="password"/>
-<input type="hidden" name="credentialId" value="cid"/></form></body></html>"""
-
 
 class _Fake:
-    """依 (method, path) 回預先寫好的回應；sse 回預先寫好的事件。"""
+    """GET 依路徑回預先寫好的回應；sse 回預先寫好的事件（巢狀 list ＝ 每次呼叫各用一批）。"""
 
-    def __init__(self, routes: dict[tuple[str, str], Resp], events: list[Any] | None = None, cookie: bool = True) -> None:
-        self.routes, self.events, self.cookie, self.calls = routes, events or [], cookie, []
-
-    def _hit(self, method: str, url: str) -> Resp:
-        key = (method, urllib.parse.urlsplit(url).path)
-        self.calls.append(key)
-        return self.routes[key]
+    def __init__(self, routes: dict[str, Resp], events: list[Any] | None = None) -> None:
+        self.routes, self.events = routes, events or []
 
     def get(self, url: str) -> Resp:
-        return self._hit("GET", url)
-
-    def post_form(self, url: str, fields: dict[str, str]) -> Resp:
-        self.last_form = fields
-        return self._hit("POST", url)
-
-    def post_json(self, url: str, payload: dict[str, Any]) -> Resp:
-        return self._hit("POST", url)
+        return self.routes[urllib.parse.urlsplit(url).path]
 
     def sse(self, url: str, payload: dict[str, Any], timeout_s: float) -> Iterator[dict[str, Any]]:
         batch = self.events.pop(0) if isinstance(self.events[0], list) else self.events
@@ -456,49 +279,22 @@ class _Fake:
                 raise ev
             yield ev
 
-    def has_cookie(self, name: str) -> bool:
-        return self.cookie
 
-
-def _r(status: int = 200, body: str = "", url: str = "https://p/x", ctype: str = "text/html") -> Resp:
-    return Resp(status, url, {"content-type": ctype}, body.encode())
+def _r(status: int = 200, ctype: str = "text/html") -> Resp:
+    return Resp(status, "https://p/x", {"content-type": ctype}, b"")
 
 
 def _selftest() -> int:
-    cfg = Config("https://p", user="u", password="s3cret-pw")
-
-    # 登入表單：action 的 &amp; 還原、隱藏欄位保留、沒有密碼欄位的頁面不算登入表單
-    assert find_login_form(_KC_FORM) == ("https://x/realms/r/login-actions/authenticate?session_code=a&tab_id=b", {"credentialId": "cid"})
-    assert find_login_form("<form action='/s'><input name='q'/></form>") is None
-
-    ok_routes = {
-        ("GET", "/"): _r(),
-        ("GET", "/api/v1/auth/sso/login"): _r(body=_KC_FORM, url="https://kc/realms/r/auth"),
-        ("POST", "/realms/r/login-actions/authenticate"): _r(body="<html>app</html>"),
-        ("GET", "/api/v1/auth/me"): _r(ctype="application/json", body="{}"),
-        ("POST", "/api/v1/knowledge/retrieval"): _r(ctype="application/json", body=json.dumps({"chunks": [{"chunk_id": "1"}], "total_ms": 12})),
-    }
-    # fake 的 sso 登入頁位址在 kc，表單 action 是絕對網址（realms 路徑）
-    ok_routes[("POST", "/realms/r/login-actions/authenticate")] = _r(body="<html>app</html>")
+    cfg = Config("https://p")
+    ok_routes = {"/": _r()}
     qa_ok = [{"type": "RUN_STARTED"}, {"type": "STATE_SNAPSHOT", "snapshot": {"answered": True, "answer": "事業廢棄物是指事業活動產生的廢棄物。"}}, {"type": "RUN_FINISHED"}]
 
     res = run_suite(cfg, _Fake(ok_routes, list(qa_ok)))
-    assert all(v["ok"] for v in res.values()), res
+    assert list(res) == ["frontend", "qa"] and all(v["ok"] for v in res.values()), res
 
-    # 帳密沒設：login 失敗、retrieval 因為沒登入跟著失敗，且訊息指向設定
-    res = run_suite(Config("https://p"), _Fake(ok_routes, list(qa_ok), cookie=False))
-    assert not res["login"]["ok"] and "SMOKE_USER" in res["login"]["detail"]
-    assert not res["retrieval"]["ok"] and "未登入" in res["retrieval"]["detail"]
-
-    # 送出後仍是登入表單 → 帳密被拒的訊息；密碼不得出現在任何結果裡
-    bad = {**ok_routes, ("POST", "/realms/r/login-actions/authenticate"): _r(body=_KC_FORM)}
-    res = run_suite(cfg, _Fake(bad, list(qa_ok), cookie=False))
-    assert not res["login"]["ok"] and "登入表單" in res["login"]["detail"]
-    assert "s3cret-pw" not in json.dumps(res)
-
-    # 檢索 200 但空 → 失敗
-    empty = {**ok_routes, ("POST", "/api/v1/knowledge/retrieval"): _r(ctype="application/json", body='{"chunks": []}')}
-    assert "沒有任何命中" in run_suite(cfg, _Fake(empty, list(qa_ok)))["retrieval"]["detail"]
+    # 前端：非 200、content-type 不是 html 都失敗
+    assert not run_suite(cfg, _Fake({"/": _r(status=503)}, list(qa_ok)))["frontend"]["ok"]
+    assert "content-type" in run_suite(cfg, _Fake({"/": _r(ctype="application/json")}, list(qa_ok)))["frontend"]["detail"]
 
     # 問答：RUN_ERROR、answered=false、沒有 RUN_FINISHED、空答案都要失敗；只有串流文字（無快照）也算有答案
     def qa(events: list[Any]) -> str | SmokeError:
@@ -523,38 +319,15 @@ def _selftest() -> int:
     else:
         raise AssertionError("連續 429 必須失敗")
 
-    # 版本：標頭是短 SHA、預期是完整 SHA，前綴相符才算；沒有標頭、不符、太短都失敗；沒給預期就只觀察不驗
-    def with_header(value: str) -> dict[tuple[str, str], Resp]:
-        me = Resp(200, "https://p/x", {"content-type": "application/json", "x-build-commit": value}, b"{}")
-        return {**ok_routes, ("GET", "/api/v1/auth/me"): me}
-
-    full = "a1b2c3d4" + "e" * 32
-    strict_cfg = Config("https://p", user="u", password="s3cret-pw", expect_commit=full)
-    res = run_suite(strict_cfg, _Fake(with_header("A1B2C3D4"), list(qa_ok)))
-    assert res["version"]["ok"] and res["version"]["strict"] is True, res["version"]
-    for header, routes in (("deadbeef", with_header("deadbeef")), ("", ok_routes), ("a1b2c3", with_header("a1b2c3"))):
-        res = run_suite(strict_cfg, _Fake(routes, list(qa_ok)))
-        assert not res["version"]["ok"], (header, res["version"])
-    assert "deadbeef" in run_suite(strict_cfg, _Fake(with_header("deadbeef"), list(qa_ok)))["version"]["detail"]
-    res = run_suite(cfg, _Fake(with_header("a1b2c3d4"), list(qa_ok)))
-    assert res["version"]["ok"] and res["version"]["strict"] is False and "a1b2c3d4" in res["version"]["detail"]
-    # 登入沒過就讀不到標頭：嚴格模式的 version 跟著失敗
-    assert not run_suite(strict_cfg, _Fake(ok_routes, list(qa_ok), cookie=False))["version"]["ok"]
-    assert supports_version({"checks": {"version": {"ok": True, "strict": True}}})
-    assert not supports_version({"checks": {"version": {"ok": True, "strict": False}}})
-    assert not supports_version({"checks": {"version": {"ok": False, "strict": True}}})
-    assert not supports_version({"checks": {}})
-
     # 重跑：第一輪失敗、第二輪過 → attempts=2，只在兩輪之間睡一次
-    flips = [_Fake({**ok_routes, ("GET", "/"): _r(status=503)}, list(qa_ok)), _Fake(ok_routes, list(qa_ok))]
+    flips = [_Fake({"/": _r(status=503)}, list(qa_ok)), _Fake(ok_routes, list(qa_ok))]
     slept: list[float] = []
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "r.json"
         assert run(cfg, out, 3, 60, make_http=lambda: flips.pop(0), sleep=slept.append, log=lambda s: None) == 0
-        saved = json.loads(out.read_text())
-        assert saved["attempts"] == 2 and slept == [60] and "s3cret-pw" not in out.read_text()
+        assert json.loads(out.read_text())["attempts"] == 2 and slept == [60]
         # 用完次數仍失敗 → exit 1，寫的是最後一輪
-        always = [_Fake({**ok_routes, ("GET", "/"): _r(status=503)}, list(qa_ok)) for _ in range(2)]
+        always = [_Fake({"/": _r(status=503)}, list(qa_ok)) for _ in range(2)]
         assert run(cfg, out, 2, 1, make_http=lambda: always.pop(0), sleep=lambda s: None, log=lambda s: None) == 1
         assert json.loads(out.read_text())["checks"]["frontend"]["ok"] is False
 
@@ -577,7 +350,7 @@ def _selftest() -> int:
     assert verdict(block(), block())[0] == 0
     assert verdict(block(), block(qa=False))[0] == EXIT_REGRESSION
     assert verdict(block(qa=False), block(qa=False))[0] == EXIT_PREEXISTING
-    assert verdict(block(qa=False), block(qa=False, login=False))[0] == EXIT_REGRESSION  # login 退步，qa 是既有的
+    assert verdict(block(qa=False), block(qa=False, frontend=False))[0] == EXIT_REGRESSION  # frontend 退步，qa 是既有的
     assert verdict({"checks": {}}, block(qa=False))[0] == EXIT_PREEXISTING
     assert verdict(block(), {"checks": {}})[0] == EXIT_REGRESSION
     print("[smoke_prod] selftest OK")
@@ -594,29 +367,14 @@ def main(argv: list[str]) -> int:
     p_run.add_argument("--attempts", type=int, default=1)
     p_run.add_argument("--interval", type=float, default=60)
     p_run.add_argument("--base-url")
-    p_run.add_argument("--expect-commit", default="")
-    p_rev = sub.add_parser("revision")
-    p_rev.add_argument("--git-ref", required=True)
-    p_sup = sub.add_parser("supports-version")
-    p_sup.add_argument("--baseline", type=Path, required=True)
     p_ver = sub.add_parser("verdict")
     p_ver.add_argument("--baseline", type=Path, required=True)
     p_ver.add_argument("--after", type=Path, required=True)
     args = ap.parse_args(argv)
     if args.cmd == "run":
-        cfg = config_from_env(args.base_url, args.expect_commit)
-        mode = f"，要求版本 {cfg.expect_commit[:8]}" if cfg.expect_commit else ""
-        print(f"smoke test：{cfg.base_url}（最多 {args.attempts} 輪，間隔 {args.interval:.0f}s{mode}）")
+        cfg = config_from_env(args.base_url)
+        print(f"smoke test：{cfg.base_url}（最多 {args.attempts} 輪，間隔 {args.interval:.0f}s）")
         return run(cfg, args.out, args.attempts, args.interval)
-    if args.cmd == "revision":
-        try:
-            print(revision_of(args.git_ref))
-        except SmokeError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
-        return 0
-    if args.cmd == "supports-version":
-        return 0 if supports_version(json.loads(args.baseline.read_text())) else 1
     code, lines = verdict(json.loads(args.baseline.read_text()), json.loads(args.after.read_text()))
     print("\n".join(lines))
     return code

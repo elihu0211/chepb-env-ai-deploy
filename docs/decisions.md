@@ -196,7 +196,7 @@ applies-to: staging, prod
 
 ## D18 晉升後 smoke test，退步自動回退；公網沒有版本訊號，所以固定等待後驗證
 
-- 狀態：已採用（2026-11-12）
+- 狀態：已採用（2026-11-12）。登入與檢索兩項檢查由 D20 取代，其餘仍有效。
 - 背景：晉升的閘門都在建 tag 之前（契約實檢、container scan、MR 守門），建 tag 之後沒有任何東西驗證 prod 真的能用。能偵測壞掉的只有人事後發現；`check-staging-ready.sh` 擋的是 staging 的滾動更新，擋不到 prod 才有的問題（Keycloak、對外網域、上游服務）。
 - 決定：`promote-prod` 在同一個 job 內，建 tag 與 Release 之後驗 prod 的對外網址：前端、登入（Keycloak 本地測試帳號）、一次檢索、一次公民問答。**回退只在「退步」時觸發**：同一項檢查在建 tag 之前通過、之後失敗；晉升前就失敗的項目標為既有故障，不回退（回退修不好 LLM 上游被封鎖或沒設帳號這類問題，只會把一次無辜的發版退掉）。回退直接呼叫既有的 `rollback-prod.sh`，行為與手動按沒有差別。放在同一個 job：`CI_JOB_TOKEN` 是按下 Run 的人（Maintainer），能建 protected tag；接在後面的自動 job 用的是 pipeline 建立者，建不了（同 `.promote-prod` 的註解）。
 - 為什麼沒有「等到新版出現」：CI 在 pull 模式下沒有叢集存取，而 `/api/v1/health` 經公網一律 404（它未經認證就回 commit 與依賴狀態，2026-09-03 刻意擋掉）。為了驗證重開它，等於為了一個 CI 檢查放寬安全決定。所以改成固定等待（預設 7 分鐘，涵蓋 Argo CD 輪詢、同步、滾動更新）再在窗口內重試。
@@ -214,7 +214,7 @@ applies-to: staging, prod
 
 ## D19 以登入後的 `X-Build-Commit` 確認新版接手；自動回退固定回到晉升前正在上線的那一版
 
-- 狀態：已採用（2026-11-12）；補充 D18
+- 狀態：已採用（2026-11-12）；補充 D18。第 1、2 點（`X-Build-Commit` 嚴格模式）由 D20 取代，第 3 點（自動回退回到晉升前的 tag）仍有效。
 - 背景：D18 的 smoke test 在公網拿不到服務中的版本，只能固定等待，滾動更新卡住（舊 pod 持續服務）時會驗到舊版而通過。程式碼庫已讓 `GET /api/v1/auth/me` 對已登入者回應標頭 `X-Build-Commit`（`settings.build_commit`＝映像的 `GIT_COMMIT` build-arg，短 SHA；backend 映像 label `org.opencontainers.image.revision` 是同一次建置寫入的完整 SHA）。公網 `/api/v1/health` 維持 404。
 - 決定：
   1. baseline 對「晉升前」的映像要求標頭等於它自己的 revision；通過才算該映像支援（嚴格模式）。嚴格模式下，晉升後 `version` 檢查要求標頭是這次 backend 映像的 revision（前綴相符），窗口內等不到就判退步並回退。映像的預期 revision 讀自 prod overlay 所引用映像的 OCI label（`ci/scripts/_app_contract.py`），不手寫、不讀程式碼庫。
@@ -225,3 +225,17 @@ applies-to: staging, prod
   - 比對用前綴相符：標頭是短 SHA（`CI_COMMIT_SHORT_SHA`），不採信短於 7 碼的值。
   - 嚴格模式的窗口較長（25 分鐘）：backend 有 migration 時滾動更新可能比固定的 15 分鐘久；等不到才判退步。
 - 被否決：在 CI 加變數讓人切換嚴格模式（會忘記切，且基準本身就能證明映像是否支援）；把標頭放進 `/auth/me` 回應本文（動 OpenAPI 與前端產生的型別）；重開公網 `/api/v1/health`。
+
+## D20 smoke test 只驗不需帳號的公開端點：不登入、不驗檢索、不讀版本訊號
+
+- 狀態：已採用（2026-11-12）；取代 D18 的 `login`、`retrieval` 檢查與 D19 的 `X-Build-Commit` 嚴格模式
+- 背景：D18 要一個 prod 專用測試帳號與 `SMOKE_USER`、`SMOKE_PASSWORD` 兩個 CI 變數。帳號與變數從未建立，也決定不會建立。結果是 `login`、`retrieval` 每次晉升前後都失敗，被判為既有故障，`promote-prod` 每次以 exit 3 結束、pipeline 標「有警告」（prod/v0.90.0 的晉升即如此）。`version` 的訊號是登入後 `/api/v1/auth/me` 的 `X-Build-Commit`，沒登入也讀不到。三項檢查永遠失敗，既驗不到東西，也因為 baseline 同樣失敗而永遠不可能判成退步。
+- 決定：移除 `login`、`retrieval`、`version` 三項檢查與只為它們存在的程式（登入表單解析、cookie、`revision` 與 `supports-version` 子命令、嚴格模式及其窗口變數 `SMOKE_STRICT_*`、`SMOKE_USER`、`SMOKE_PASSWORD`、`SMOKE_DEPT_CODE`、`SMOKE_RETRIEVAL_QUERY`）。smoke test 只驗 `frontend` 與 `qa`，兩者都是公開端點。新版接手只靠固定等待。其餘不變：退步才回退、既有故障不回退、exit 3 保留給 `qa` 這類晉升前就壞的項目。
+- 取捨：
+  - 晉升後不再驗登入流程（Keycloak、對外網域）與知識庫檢索，這兩項壞了只能靠使用者回報；`qa` 走完整的檢索與生成，能抓到後端整體不可用，抓不到只有登入壞掉的情況。
+  - 回到 D18 當初的缺口：backend 滾動更新卡住（舊 pod 持續服務）時 smoke 驗到的是舊版而通過，由晉升前的 `check-staging-ready.sh` 與 Argo CD 的 `Synced Healthy` 承擔。
+  - 程式碼庫已輸出的 `X-Build-Commit` 標頭保留不動（無害），本庫不再讀它。
+- 被否決：
+  - 沒設帳號就跳過這三項（靜默跳過與「帳號被鎖、登入真的壞了」無法區分，且留下永遠不會跑到的程式）；
+  - 檢查留著、把失敗改成不影響 exit code（pipeline 的警告變成常態，之後真的有既有故障時也沒人看）；
+  - 為取得版本訊號重開公網 `/api/v1/health`（理由同 D18）。

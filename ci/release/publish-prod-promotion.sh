@@ -56,7 +56,7 @@ if [ "$DRY_RUN" = true ]; then
   echo "dry-run：job token 可推 tag（dry-run/${IID} 已推並刪除）。"
 fi
 
-# smoke test 的晉升前基準：prod 追 tag，到建 tag 之前都還是舊版。dry-run 也跑（唯讀），順便驗帳號與流程。
+# smoke test 的晉升前基準：prod 追 tag，到建 tag 之前都還是舊版。dry-run 也跑（唯讀），順便驗流程。
 PROMOTE_LIVE="$PROMOTE_LIVE" bash "$TOOL/verify-prod-promotion.sh" baseline "$OUT"
 
 draft=""

@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
 """prod 晉升後的 smoke test 與「要不要回退」的判定（docs/promote-prod.md「晉升後 smoke test 與自動回退」）。
 
-CI 在 pull 模式下沒有叢集存取，所以只從公網打 prod 的對外網址（components/cluster-domain 的 url-prod），做四件事：
+CI 在 pull 模式下沒有叢集存取，所以只從公網打 prod 的對外網址（components/cluster-domain 的 url-prod），做這幾件事：
   frontend   GET /                                  前端靜態站回 200
   login      Keycloak 本地登入表單 → SSO callback    拿到 access_token cookie，/auth/me 回 200
+  version    /auth/me 回應的 X-Build-Commit          給了預期 commit 時，必須是該 backend 映像的 commit
   retrieval  POST /api/v1/knowledge/retrieval        登入後一次檢索，要有命中片段
   qa         POST /api/v1/citizen-qa/agui            公開端點一次問答，AG-UI 串流要 RUN_FINISHED 且有答案
 `/api/v1/health` 經公網一律 404（apps/overlays/prod/gateway/httproute-api.yaml：它會洩露 commit 與依賴狀態），
-所以拿不到「正在服務的是哪一版」，晉升後只能先等一段時間（verify-prod-promotion.sh）再驗。
+所以版本訊號改走登入後的 `/api/v1/auth/me`：它的回應標頭 X-Build-Commit 是服務中映像的 GIT_COMMIT（短 SHA），
+與 backend 映像 label org.opencontainers.image.revision（完整 SHA）同一次建置寫入，比對用「前綴相符」。
+晉升前的映像若還沒有這個標頭，基準的 version 檢查就不是嚴格模式，verify-prod-promotion.sh 退回固定等待。
 
 回退只在「退步」時觸發：同一項檢查在晉升前（baseline）通過、晉升後失敗。晉升前就失敗的（LLM 上游被封鎖、
 沒設登入帳號……）回退也修不好，不回退，只回報。
 
 用法（設定一律走環境變數，密碼不進 argv、不進輸出）：
-  smoke_prod.py run --out FILE [--attempts N] [--interval S] [--base-url URL]   全過 exit 0，否則 1；結果都寫進 FILE
+  smoke_prod.py run --out FILE [--attempts N] [--interval S] [--base-url URL] [--expect-commit SHA]
+                                                         全過 exit 0，否則 1；結果都寫進 FILE
+  smoke_prod.py revision --git-ref REF                  REF 的 prod overlay 所引用 backend 映像的完整 revision
+  smoke_prod.py supports-version --baseline FILE        基準有嚴格通過 version 檢查（映像有 X-Build-Commit）→ 0，否則 1
   smoke_prod.py verdict --baseline FILE --after FILE     全過 0；有退步 10；只有晉升前就有的失敗 11
   smoke_prod.py --selftest
 環境變數：SMOKE_USER、SMOKE_PASSWORD（Keycloak 本地測試帳號）、SMOKE_DEPT_CODE（檢索的科室，可省）、
@@ -43,7 +49,7 @@ from typing import Any
 # 這裡用自己的名稱，prod 的日誌也找得到這些請求。
 USER_AGENT = "chepb-release-smoke/1.0"
 DOMAIN_FILE = "components/cluster-domain/cluster-domain.yaml"
-CHECKS = ("frontend", "login", "retrieval", "qa")
+CHECKS = ("frontend", "login", "version", "retrieval", "qa")
 EXIT_REGRESSION = 10
 EXIT_PREEXISTING = 11
 QA_RATE_LIMIT_MAX_WAIT = 70  # 公民問答的 IP 限流是每分鐘 10 次；429 最多等這麼久再試一次
@@ -84,6 +90,7 @@ class Http:
         self.jar = http.cookiejar.CookieJar()
         self._opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
         self.timeout = timeout
+        self.build_commit = ""  # check_login 讀到的 /auth/me 回應標頭 X-Build-Commit
 
     def _open(self, method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> Resp:
         req = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": USER_AGENT, **headers})
@@ -146,6 +153,7 @@ class Config:
     retrieval_query: str = "廢棄物清理法"
     qa_question: str = "事業廢棄物是什麼？"
     qa_timeout: float = 150.0
+    expect_commit: str = ""  # 預期服務中的 backend 映像 revision（完整 SHA）；空＝不驗版本
 
 
 def read_base_url(domain_file: str | Path = DOMAIN_FILE) -> str:
@@ -223,7 +231,20 @@ def check_login(cfg: Config, http: Any) -> str:
     me = http.get(f"{cfg.base_url}/api/v1/auth/me")
     if me.status != 200:
         raise SmokeError(f"登入後 GET /auth/me 回 HTTP {me.status}")
+    http.build_commit = me.headers.get("x-build-commit", "").strip()
     return "登入成功，/auth/me 200"
+
+
+def check_version(cfg: Config, http: Any) -> str:
+    observed = getattr(http, "build_commit", "").lower()
+    if not cfg.expect_commit:
+        return f"未驗證版本（X-Build-Commit：{observed or '無'}）"
+    if not observed:
+        raise SmokeError("/auth/me 沒有 X-Build-Commit 標頭（沒登入成功，或服務中的映像還不支援）")
+    # 標頭是 GIT_COMMIT build-arg（短 SHA），預期值是 label 的完整 SHA；太短的值不採信。
+    if len(observed) < 7 or not cfg.expect_commit.lower().startswith(observed):
+        raise SmokeError(f"服務中的版本是 {observed}，預期 {cfg.expect_commit[:8]}（新版還沒接手，或滾動更新卡住）")
+    return f"服務中的版本是 {observed}"
 
 
 def check_retrieval(cfg: Config, http: Any) -> str:
@@ -293,6 +314,7 @@ def run_suite(cfg: Config, http: Any, clock: Callable[[], float] = time.monotoni
     fns: dict[str, Callable[[Config, Any], str]] = {
         "frontend": check_frontend,
         "login": check_login,
+        "version": check_version,
         "retrieval": check_retrieval,
         "qa": check_qa,
     }
@@ -306,6 +328,7 @@ def run_suite(cfg: Config, http: Any, clock: Callable[[], float] = time.monotoni
         except Exception as exc:  # noqa: BLE001 — 任何非預期例外都是這項檢查失敗，不能讓整個判定中斷
             detail, ok = f"非預期例外 {type(exc).__name__}: {exc}", False
         results[name] = {"ok": ok, "ms": round((clock() - t0) * 1000), "detail": detail}
+    results["version"]["strict"] = bool(cfg.expect_commit)
     return results
 
 
@@ -333,6 +356,37 @@ def run(
     return 0 if all(r["ok"] for r in results.values()) else 1
 
 
+def revision_of(git_ref: str, path: str = "apps/overlays/prod/kustomization.yaml") -> str:
+    """git_ref 版本的 prod overlay 所引用 backend 映像的完整 revision（OCI label；映像以 digest 釘選，不會變）。"""
+    import subprocess
+
+    here = Path(__file__).resolve().parent
+    for d in (here, here.parent / "scripts"):  # 工具目錄（兩個檔放一起）或 repo 內（ci/scripts）
+        if str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+    import _app_contract
+
+    shown = subprocess.run(["git", "show", f"{git_ref}:{path}"], capture_output=True, text=True, check=False)
+    if shown.returncode != 0:
+        raise SmokeError(f"git show {git_ref}:{path} 失敗：{shown.stderr.strip()[:120]}")
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "kustomization.yaml").write_text(shown.stdout, encoding="utf-8")
+        try:
+            ref = _app_contract.image_ref(tmp)
+            rev = _app_contract.image_labels(ref).get(_app_contract.REVISION_LABEL)
+        except _app_contract.ContractError as exc:
+            raise SmokeError(str(exc)) from exc
+    if not rev:
+        raise SmokeError(f"{ref} 沒有 label {_app_contract.REVISION_LABEL}")
+    return rev
+
+
+def supports_version(baseline: dict[str, Any]) -> bool:
+    """晉升前的映像有 X-Build-Commit 且對得上它自己的 revision：晉升後才能嚴格要求新版出現。"""
+    v = (baseline.get("checks") or {}).get("version") or {}
+    return bool(v.get("strict") and v.get("ok"))
+
+
 def verdict(baseline: dict[str, Any], after: dict[str, Any]) -> tuple[int, list[str]]:
     """晉升後失敗的檢查，晉升前也失敗 → 既有故障（回退修不好）；晉升前是過的 → 退步。"""
     lines: list[str] = []
@@ -353,7 +407,7 @@ def verdict(baseline: dict[str, Any], after: dict[str, Any]) -> tuple[int, list[
     return (EXIT_PREEXISTING if preexisting else 0), lines
 
 
-def config_from_env(base_url: str | None) -> Config:
+def config_from_env(base_url: str | None, expect_commit: str = "") -> Config:
     env = os.environ
     return Config(
         base_url=(base_url or env.get("SMOKE_BASE_URL") or read_base_url()).rstrip("/"),
@@ -363,6 +417,7 @@ def config_from_env(base_url: str | None) -> Config:
         retrieval_query=env.get("SMOKE_RETRIEVAL_QUERY") or Config.retrieval_query,
         qa_question=env.get("SMOKE_QA_QUESTION") or Config.qa_question,
         qa_timeout=float(env.get("SMOKE_QA_TIMEOUT") or Config.qa_timeout),
+        expect_commit=expect_commit,
     )
 
 
@@ -468,6 +523,28 @@ def _selftest() -> int:
     else:
         raise AssertionError("連續 429 必須失敗")
 
+    # 版本：標頭是短 SHA、預期是完整 SHA，前綴相符才算；沒有標頭、不符、太短都失敗；沒給預期就只觀察不驗
+    def with_header(value: str) -> dict[tuple[str, str], Resp]:
+        me = Resp(200, "https://p/x", {"content-type": "application/json", "x-build-commit": value}, b"{}")
+        return {**ok_routes, ("GET", "/api/v1/auth/me"): me}
+
+    full = "a1b2c3d4" + "e" * 32
+    strict_cfg = Config("https://p", user="u", password="s3cret-pw", expect_commit=full)
+    res = run_suite(strict_cfg, _Fake(with_header("A1B2C3D4"), list(qa_ok)))
+    assert res["version"]["ok"] and res["version"]["strict"] is True, res["version"]
+    for header, routes in (("deadbeef", with_header("deadbeef")), ("", ok_routes), ("a1b2c3", with_header("a1b2c3"))):
+        res = run_suite(strict_cfg, _Fake(routes, list(qa_ok)))
+        assert not res["version"]["ok"], (header, res["version"])
+    assert "deadbeef" in run_suite(strict_cfg, _Fake(with_header("deadbeef"), list(qa_ok)))["version"]["detail"]
+    res = run_suite(cfg, _Fake(with_header("a1b2c3d4"), list(qa_ok)))
+    assert res["version"]["ok"] and res["version"]["strict"] is False and "a1b2c3d4" in res["version"]["detail"]
+    # 登入沒過就讀不到標頭：嚴格模式的 version 跟著失敗
+    assert not run_suite(strict_cfg, _Fake(ok_routes, list(qa_ok), cookie=False))["version"]["ok"]
+    assert supports_version({"checks": {"version": {"ok": True, "strict": True}}})
+    assert not supports_version({"checks": {"version": {"ok": True, "strict": False}}})
+    assert not supports_version({"checks": {"version": {"ok": False, "strict": True}}})
+    assert not supports_version({"checks": {}})
+
     # 重跑：第一輪失敗、第二輪過 → attempts=2，只在兩輪之間睡一次
     flips = [_Fake({**ok_routes, ("GET", "/"): _r(status=503)}, list(qa_ok)), _Fake(ok_routes, list(qa_ok))]
     slept: list[float] = []
@@ -517,14 +594,29 @@ def main(argv: list[str]) -> int:
     p_run.add_argument("--attempts", type=int, default=1)
     p_run.add_argument("--interval", type=float, default=60)
     p_run.add_argument("--base-url")
+    p_run.add_argument("--expect-commit", default="")
+    p_rev = sub.add_parser("revision")
+    p_rev.add_argument("--git-ref", required=True)
+    p_sup = sub.add_parser("supports-version")
+    p_sup.add_argument("--baseline", type=Path, required=True)
     p_ver = sub.add_parser("verdict")
     p_ver.add_argument("--baseline", type=Path, required=True)
     p_ver.add_argument("--after", type=Path, required=True)
     args = ap.parse_args(argv)
     if args.cmd == "run":
-        cfg = config_from_env(args.base_url)
-        print(f"smoke test：{cfg.base_url}（最多 {args.attempts} 輪，間隔 {args.interval:.0f}s）")
+        cfg = config_from_env(args.base_url, args.expect_commit)
+        mode = f"，要求版本 {cfg.expect_commit[:8]}" if cfg.expect_commit else ""
+        print(f"smoke test：{cfg.base_url}（最多 {args.attempts} 輪，間隔 {args.interval:.0f}s{mode}）")
         return run(cfg, args.out, args.attempts, args.interval)
+    if args.cmd == "revision":
+        try:
+            print(revision_of(args.git_ref))
+        except SmokeError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if args.cmd == "supports-version":
+        return 0 if supports_version(json.loads(args.baseline.read_text())) else 1
     code, lines = verdict(json.loads(args.baseline.read_text()), json.loads(args.after.read_text()))
     print("\n".join(lines))
     return code

@@ -41,7 +41,7 @@ POLL_SECONDS="${PROMOTE_POLL_SECONDS:-30}"
 DRY_RUN="${PROMOTE_DRY_RUN:-false}"
 TOOL="$(mktemp -d)"
 # 之後會 checkout main，工作樹裡的腳本會跟著換；先複製出來。
-cp "$(dirname "${BASH_SOURCE[0]}")"/{promote-images.py,prod_tags.py,gitlab-release.sh,field-type-changes.py,rollback-prod.sh,smoke_prod.py,verify-prod-promotion.sh} ci/scripts/_registry.py "$TOOL/"
+cp "$(dirname "${BASH_SOURCE[0]}")"/{promote-images.py,prod_tags.py,gitlab-release.sh,field-type-changes.py,rollback-prod.sh,smoke_prod.py,verify-prod-promotion.sh} ci/scripts/_registry.py ci/scripts/_app_contract.py "$TOOL/"
 cp "$OUT/images.yaml" "$TOOL/images.yaml"
 TAGS="$(awk '/newTag:/{t=$2; sub(/@.*/, "", t); printf "%s%s", sep, t; sep=" / "}' "$TOOL/images.yaml")"
 # 版號的唯一產生點：tag 名、MR 標題與 app.kubernetes.io/version 都由它而來。
@@ -154,4 +154,4 @@ git push -q origin "refs/tags/${TAG}"
 PROMOTE_DRY_RUN=false bash "$TOOL/gitlab-release.sh" "$TAG" "$NOTES"
 echo "已晉升 ${TAG} @ $(git rev-parse --short "$release_commit")（上一版 ${PROMOTE_LIVE}）；Argo CD 會改追這個 tag。"
 # 晉升後 smoke test；有退步就自動回退，job 的 exit code 取自它（docs/promote-prod.md）。
-PROMOTE_TAG="$TAG" bash "$TOOL/verify-prod-promotion.sh" verify "$OUT"
+PROMOTE_LIVE="$PROMOTE_LIVE" PROMOTE_TAG="$TAG" bash "$TOOL/verify-prod-promotion.sh" verify "$OUT"

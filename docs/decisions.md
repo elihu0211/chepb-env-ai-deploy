@@ -210,3 +210,18 @@ applies-to: staging, prod
   - 任何失敗都回退（晉升前就壞的東西會讓每次發版都被退掉，且回退修不好）；
   - 為取得版本訊號放寬 `/api/v1/health` 的公網路由，或讓 CI 取得叢集存取（違反 pull 模式與最小暴露）；
   - 用 `deploy_etag` 這類登入後端點的 ETag 變化當版本訊號（耦合無關功能的實作細節，資料變動也會讓它變）。
+- 後續：版本訊號的缺口由 D19 補上；自動回退的目標在 D19 一併更正。
+
+## D19 以登入後的 `X-Build-Commit` 確認新版接手；自動回退固定回到晉升前正在上線的那一版
+
+- 狀態：已採用（2026-11-12）；補充 D18
+- 背景：D18 的 smoke test 在公網拿不到服務中的版本，只能固定等待，滾動更新卡住（舊 pod 持續服務）時會驗到舊版而通過。程式碼庫已讓 `GET /api/v1/auth/me` 對已登入者回應標頭 `X-Build-Commit`（`settings.build_commit`＝映像的 `GIT_COMMIT` build-arg，短 SHA；backend 映像 label `org.opencontainers.image.revision` 是同一次建置寫入的完整 SHA）。公網 `/api/v1/health` 維持 404。
+- 決定：
+  1. baseline 對「晉升前」的映像要求標頭等於它自己的 revision；通過才算該映像支援（嚴格模式）。嚴格模式下，晉升後 `version` 檢查要求標頭是這次 backend 映像的 revision（前綴相符），窗口內等不到就判退步並回退。映像的預期 revision 讀自 prod overlay 所引用映像的 OCI label（`ci/scripts/_app_contract.py`），不手寫、不讀程式碼庫。
+  2. 基準不支援（第一次含此標頭的晉升）、讀不到映像 revision、或 backend 映像沒換：退回 D18 的固定等待。不需要 CI 變數或人工切換，第二次晉升起自動嚴格。
+  3. 自動回退改用 `rollback-prod.sh <晉升前的 tag>`。`prod_tags.py rollback` 預設選的是「目前內容所屬晉升」的前一次晉升；手動回退過再晉升時（v0.4.0 壞、手動回退成 v0.4.1＝v0.3.0 的內容、再晉升 v0.5.0），它是 v0.4.0，也就是當初被退掉的壞版本。D18 的自動回退沒有考慮這個情況，是缺陷，本次更正。手動按 `rollback-prod` 的預設行為不變（`--to` 是新增的可選參數）。
+- 取捨：
+  - 標頭只有 backend 映像有；其他元件的滾動更新仍靠固定等待。
+  - 比對用前綴相符：標頭是短 SHA（`CI_COMMIT_SHORT_SHA`），不採信短於 7 碼的值。
+  - 嚴格模式的窗口較長（25 分鐘）：backend 有 migration 時滾動更新可能比固定的 15 分鐘久；等不到才判退步。
+- 被否決：在 CI 加變數讓人切換嚴格模式（會忘記切，且基準本身就能證明映像是否支援）；把標頭放進 `/auth/me` 回應本文（動 OpenAPI 與前端產生的型別）；重開公網 `/api/v1/health`。

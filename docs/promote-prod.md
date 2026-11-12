@@ -48,6 +48,7 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
    4. 開晉升 MR（分支 `promote-prod/<pipeline iid>`，squash auto-merge）：有新映像時改 `images:`，並一定把 `apps/overlays/prod/version` 的版本標籤寫成新版號（只發清單變更也一樣）；開 MR 時 GitLab 自動建 MR pipeline（`validate`、`kubeconform`、`kube-linter`、`promtool-rules`），綠燈後 GitLab 以 merge commit 合併；專案的合併方式是 merge commit，Image Updater 推 `main` 不會中斷 auto-merge。40 分鐘內沒合併就失敗。
    5. 在 merge commit 建 annotated tag `prod/vX.Y.Z`，訊息列出上一版、映像、來源與 pipeline。
    6. 為這個 tag 建 GitLab Release（Deploy → Releases）：description 列出上一版、來源 staging commit、每張映像的 tag@digest；asset link 連到 environment `production` 與這次的 job。Releases API 沒有 environment 欄位，以連結關聯。
+   7. 晉升後 smoke test（登入、一次檢索、一次問答）：有退步就在同一個 job 自動回退，見[下一節](#晉升後-smoke-test-與自動回退)。前 6 步任何一關失敗 prod 不變；從第 4 步建 tag 起 prod 已在換版，第 7 步失敗代表新版有問題或已被回退。
 3. 驗證：Deploy → Releases 有 `prod/vX.Y.Z`；Operate → Environments → `production` 有這次的部署紀錄；叢集上：
 
    ```bash
@@ -57,9 +58,53 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 
    `REV` 是新 tag 指向的 commit，皆 `Synced Healthy`。
 
+## 晉升後 smoke test 與自動回退
+
+建 tag 之後，`promote-prod` 在同一個 job 內驗 prod 的對外網址（`components/cluster-domain` 的 `url-prod`）；實作在 [`ci/release/smoke_prod.py`](../ci/release/smoke_prod.py)（檢查與判定）與 [`verify-prod-promotion.sh`](../ci/release/verify-prod-promotion.sh)（時序與回退）。理由見 [decisions.md](decisions.md) D18。
+
+| 檢查 | 做什麼 | 通過條件 |
+|------|--------|----------|
+| `frontend` | `GET /` | 200、`text/html` |
+| `login` | Keycloak 本地登入表單（`/api/v1/auth/sso/login?idp_hint=`）送出測試帳號 → SSO callback | 拿到 `access_token` cookie，`GET /api/v1/auth/me` 為 200 |
+| `retrieval` | 登入後 `POST /api/v1/knowledge/retrieval`（`top_k: 3`） | 200 且有命中片段 |
+| `qa` | 公開端點 `POST /api/v1/citizen-qa/agui` 問一題 | AG-UI 串流有 `RUN_FINISHED`、沒有 `RUN_ERROR`、`answered` 不是 `false`、答案不是空的 |
+
+**回退只在「退步」時觸發**：同一項檢查在建 tag 之前（prod 還是舊版，`baseline`）通過、晉升後失敗。晉升前就失敗的項目（LLM 上游被封鎖、沒設測試帳號……）回退修不好，不回退，只在輸出標成「既有故障」。
+
+**時序**：建 tag 前跑一次 baseline（兩輪、間隔 30 秒）；建 tag 與 Release 後先等 `SMOKE_SETTLE_SECONDS`（預設 420，涵蓋 Argo CD 輪詢、同步與滾動更新），之後 `SMOKE_WINDOW_SECONDS`（預設 900）內每 `SMOKE_INTERVAL_SECONDS`（預設 60）整套重跑到全過；窗口用完仍失敗才判定。退步就呼叫 `rollback-prod.sh`（建 patch 加一的 tag，同「回退」一節），等 `SMOKE_ROLLBACK_SETTLE_SECONDS`（預設 420）後複驗一次。結果（`smoke-baseline.json`、`smoke-after.json`、`smoke-after-rollback.json`）在 job 的 artifacts（`promote/`）。
+
+**job 的 exit code**：
+
+| exit | 意義 | 要做什麼 |
+|------|------|----------|
+| 0 | 全過 | 無 |
+| 1 | 退步；已自動回退（或 `SMOKE_AUTO_ROLLBACK=false` 而未回退） | 看 job log 的退步項目；GitLab Release 上有 `prod/vX.Y.Z` 與回退的新 tag。修好再晉升 |
+| 2 | 自動回退本身失敗，或 smoke 沒產出結果 | **立刻處理**：按 `rollback-prod`，或手動建更高版號的 tag（見「回退」） |
+| 3 | 沒有退步，但有晉升前就失敗的項目（沒被驗證到） | 新版保留。把既有故障修好（常見：還沒設 `SMOKE_USER`／`SMOKE_PASSWORD`） |
+
+**限制：公網拿不到「服務中的是哪一版」**。`/api/v1/health` 經公網一律 404（`apps/overlays/prod/gateway/httproute-api.yaml`，它會洩露 commit 與依賴狀態，不為這個重開），所以不是等某個版本出現，而是固定等待後驗證。滾動更新卡住（新 pod CrashLoopBackOff、`maxUnavailable: 0` 讓舊 pod 一直在服務）時，smoke 驗到的是舊版而通過；這種情況由晉升前的 `scripts/ops/check-staging-ready.sh` 擋（兩區跑同一組映像），晉升後用上面「在 Argo CD 看目前上線的版本」確認 Application 是 `Synced Healthy`。要補上這個缺口，需要應用端讓登入後的使用者讀得到 build commit，屬程式碼庫的變更。
+
+**回退安全**：自動回退把映像與清單都退回上一次晉升的內容，資料庫 schema 不退。程式碼庫的 migration 一律 expand/contract（`backend/AGENTS.md`，CI 擋），舊版程式碼能跑在新 schema 上；若這次晉升帶了破壞性 migration（標了 `expand-contract-exempt`），把 `SMOKE_AUTO_ROLLBACK` 設成 `false` 再晉升。
+
+### 一次性設定
+
+1. 在 prod 的 Keycloak 建一個專用的本地測試帳號（不綁真人，只給一個科室的 `knowledge:read`；不要授予管理權限）。
+2. 本庫 Settings → CI/CD → Variables 加：
+
+   | 變數 | 設定 |
+   |------|------|
+   | `SMOKE_USER`、`SMOKE_PASSWORD` | Masked、Protected（只在 protected 的 `main` pipeline 可見） |
+   | `SMOKE_DEPT_CODE` | 選填：檢索的科室代碼；省略就用該帳號自己的科室 |
+   | `SMOKE_AUTO_ROLLBACK` | 選填：`false` 關掉自動回退（只回報，不回退） |
+   | `SMOKE_RETRIEVAL_QUERY`、`SMOKE_QA_QUESTION`、`SMOKE_QA_TIMEOUT` | 選填：檢索詞（預設「廢棄物清理法」）、問答題目、問答逾時秒數（預設 150） |
+
+3. 先按 `promote-prod-dry-run`：它會跑 baseline（唯讀），job log 的 `smoke test：晉升前基準` 區段四項都 ✓ 才算設好。沒設帳號時 `login`、`retrieval` 失敗，之後的晉升會以 exit 3 結束而不回退。
+
+注意：`qa` 每次是一個真實的 LLM 問答（公民問答的 IP 限流是每分鐘 10 次；一次晉升最多 baseline 2 次＋晉升後約 16 次＋回退後 5 次），請求的 User-Agent 是 `chepb-release-smoke/1.0`，日誌與 Langfuse 可據此過濾。本機驗證：`SMOKE_USER=… SMOKE_PASSWORD=… python3 ci/release/smoke_prod.py run --out /tmp/smoke.json --base-url <網址>`（建議對 staging）。
+
 ## 回退
 
-在任一條 `main` pipeline 的 `promote` stage 按 `rollback-prod` 的 Run。它回到「目前上線內容所屬的那次晉升」的前一次晉升：在那個 commit 建一個 patch 加一的新 tag 與對應的 GitLab Release（description 列出回到的版本與映像），Argo CD 改追它。連按兩次就再往前回一版。不重跑掃描：回到的是先前發過的內容。版本標籤是回到的那次晉升的版本，job 會核對它與 tag 名一致才建 tag（早於版本標籤的晉升沒有這個檔，不核對）。
+晉升後 smoke test 發現退步時會自動執行下面的回退（上一節）。要手動回退，在任一條 `main` pipeline 的 `promote` stage 按 `rollback-prod` 的 Run。它回到「目前上線內容所屬的那次晉升」的前一次晉升：在那個 commit 建一個 patch 加一的新 tag 與對應的 GitLab Release（description 列出回到的版本與映像），Argo CD 改追它。連按兩次就再往前回一版。不重跑掃描：回到的是先前發過的內容。版本標籤是回到的那次晉升的版本，job 會核對它與 tag 名一致才建 tag（早於版本標籤的晉升沒有這個檔，不核對）。
 
 第一次真正回退之前（`rollback-prod` 尚未在 GitLab 上實跑過，邏輯只在本機模擬驗證過）：
 
@@ -104,5 +149,7 @@ git push origin --delete promote-prod/<pipeline iid>
 | CVE gate 紅 | 掃描擋下時，在程式碼庫修補映像（重建；或依程式碼庫 `security/docs/vuln-exceptions.md` 的豁免治理），新映像經 staging 上線、`check-staging-ready.sh` 通過後再晉升。已在 prod 跑的映像也一樣會擋：每次晉升都掃全部五張 |
 | 晉升 MR 逾時 | 看 job log 印出的分支 pipeline：紅就修了再從頭晉升；留下的 MR 與分支 `promote-prod/<iid>` 關掉即可 |
 | 建 tag 被拒 | 按下的人不是 Maintainer（protected tag `prod/*`） |
+| smoke test 的 `login` 失敗 | 讀 job log 的原因：「未設定 SMOKE_USER」＝變數沒設或不是 protected pipeline；「仍停在登入表單」＝帳密被拒、帳號被 Keycloak 鎖或有待完成的 required action；「找不到帳密表單」＝登入頁導向 IdP 或 Keycloak 改版 |
+| smoke test 的 `qa` 失敗 | 看 `RUN_ERROR` 的訊息：上游逾時或斷路器開啟＝LLM 上游問題，不是這次發版（晉升前就失敗則已被判為既有故障，不回退）；`429`＝同一 IP 一分鐘內問太多次 |
 | tag 建了但沒有 GitLab Release | tag 已上線，Release 只是紀錄：job log 有 Release 的內容，以 `glab release create <tag> --notes-file …` 補建 |
 | Argo CD 沒換版 | `argocd app get chepb-apps-prod` 看解析出的 revision；tag 名必須是 `prod/v<數字>.<數字>.<數字>` |

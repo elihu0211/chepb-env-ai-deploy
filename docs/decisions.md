@@ -193,3 +193,20 @@ applies-to: staging, prod
   - 在本庫寫一份「各環境平台承認的來源」清單給門禁比對（手寫的第二份，與 cluster-deploy 分歧）；
   - 讓新門禁寫死「prod 必須是 `git@gitlab.com:…`」（把一次事故的答案當成規則；下次合法換 URL 時要改守門，而且守門的值也是第二份）；
   - 每個環境各抄一份 replacements 清單（消費端清單與環境無關，抄兩份必然分歧；環境只該提供值）。
+
+## D18 晉升後 smoke test，退步自動回退；公網沒有版本訊號，所以固定等待後驗證
+
+- 狀態：已採用（2026-11-12）
+- 背景：晉升的閘門都在建 tag 之前（契約實檢、container scan、MR 守門），建 tag 之後沒有任何東西驗證 prod 真的能用。能偵測壞掉的只有人事後發現；`check-staging-ready.sh` 擋的是 staging 的滾動更新，擋不到 prod 才有的問題（Keycloak、對外網域、上游服務）。
+- 決定：`promote-prod` 在同一個 job 內，建 tag 與 Release 之後驗 prod 的對外網址：前端、登入（Keycloak 本地測試帳號）、一次檢索、一次公民問答。**回退只在「退步」時觸發**：同一項檢查在建 tag 之前通過、之後失敗；晉升前就失敗的項目標為既有故障，不回退（回退修不好 LLM 上游被封鎖或沒設帳號這類問題，只會把一次無辜的發版退掉）。回退直接呼叫既有的 `rollback-prod.sh`，行為與手動按沒有差別。放在同一個 job：`CI_JOB_TOKEN` 是按下 Run 的人（Maintainer），能建 protected tag；接在後面的自動 job 用的是 pipeline 建立者，建不了（同 `.promote-prod` 的註解）。
+- 為什麼沒有「等到新版出現」：CI 在 pull 模式下沒有叢集存取，而 `/api/v1/health` 經公網一律 404（它未經認證就回 commit 與依賴狀態，2026-09-03 刻意擋掉）。為了驗證重開它，等於為了一個 CI 檢查放寬安全決定。所以改成固定等待（預設 7 分鐘，涵蓋 Argo CD 輪詢、同步、滾動更新）再在窗口內重試。
+- 取捨：
+  - 滾動更新卡住（新 pod 起不來、舊 pod 持續服務）時，smoke 驗到的是舊版而通過。這個缺口由晉升前的 `check-staging-ready.sh` 與 Argo CD 的 `Synced Healthy` 確認承擔；要根治需要應用端讓登入後的使用者讀得到 build commit（程式碼庫的變更，未做）。
+  - 問答是一次真實的 LLM 請求。晉升頻率低，成本可接受；公民問答有 IP 限流（每分鐘 10 次），腳本遇 429 等 `Retry-After` 後重試一次。
+  - 自動回退不退資料庫 schema。程式碼庫的 migration 一律 expand/contract（CI 擋），舊版程式碼能跑在新 schema 上；帶破壞性 migration 的晉升用 `SMOKE_AUTO_ROLLBACK=false`。
+  - 需要一個專用的 prod 測試帳號與兩個 CI 變數（`SMOKE_USER`、`SMOKE_PASSWORD`）。沒設時 `login`、`retrieval` 失敗並被判為既有故障：不回退、job 以 exit 3 結束，不會悄悄略過。
+- 被否決：
+  - 獨立的 smoke job 接在 `promote-prod` 之後（`CI_JOB_TOKEN` 的身分不同，建不了 `prod/*` tag；且 job 之間也沒有 baseline 可比）；
+  - 任何失敗都回退（晉升前就壞的東西會讓每次發版都被退掉，且回退修不好）；
+  - 為取得版本訊號放寬 `/api/v1/health` 的公網路由，或讓 CI 取得叢集存取（違反 pull 模式與最小暴露）；
+  - 用 `deploy_etag` 這類登入後端點的 ETag 變化當版本訊號（耦合無關功能的實作細節，資料變動也會讓它變）。

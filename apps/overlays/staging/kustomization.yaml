@@ -588,5 +588,5 @@ images:
     newTag: pw-363d6f20e07373fb
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.5-events-0.57
-    digest: sha256:b8b144e956541a1d9bef79ba41dc15b207b75551790bf47cf7300dcbd9cec3f6
+    digest: sha256:65582e234a9346d375e59007321d976cfefb0973c884c5a3c9b72822ce6500e2
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc

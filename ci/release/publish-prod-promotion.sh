@@ -17,6 +17,9 @@ set -euo pipefail
 #   squash 會產生新 commit，不能比 SHA。
 # CI_JOB_TOKEN 的身分是按下 promote-prod 的人：建 protected tag prod/* 需要 Maintainer。
 #
+# smoke test：建 tag 之前先記下 prod 現況（baseline），建 tag 與 Release 之後等 Argo CD 同步再驗，晉升前通過、
+# 晉升後失敗的項目觸發 rollback-prod.sh（verify-prod-promotion.sh、smoke_prod.py）。
+#
 # dry-run（PROMOTE_DRY_RUN=true）：開 MR 之前先試推一個 dry-run/<iid> tag 再刪掉（確認能建 tag；放在 MR pipeline
 # 取原始碼之前，避免它撞上 tag 正在刪除）；MR 加 draft，auto-merge 照設、pipeline 照跑，不會合併；不建 prod tag。
 # 收尾見 docs/promote-prod.md。
@@ -38,7 +41,7 @@ POLL_SECONDS="${PROMOTE_POLL_SECONDS:-30}"
 DRY_RUN="${PROMOTE_DRY_RUN:-false}"
 TOOL="$(mktemp -d)"
 # 之後會 checkout main，工作樹裡的腳本會跟著換；先複製出來。
-cp "$(dirname "${BASH_SOURCE[0]}")"/{promote-images.py,prod_tags.py,gitlab-release.sh,field-type-changes.py} ci/scripts/_registry.py "$TOOL/"
+cp "$(dirname "${BASH_SOURCE[0]}")"/{promote-images.py,prod_tags.py,gitlab-release.sh,field-type-changes.py,rollback-prod.sh,smoke_prod.py,verify-prod-promotion.sh} ci/scripts/_registry.py "$TOOL/"
 cp "$OUT/images.yaml" "$TOOL/images.yaml"
 TAGS="$(awk '/newTag:/{t=$2; sub(/@.*/, "", t); printf "%s%s", sep, t; sep=" / "}' "$TOOL/images.yaml")"
 # 版號的唯一產生點：tag 名、MR 標題與 app.kubernetes.io/version 都由它而來。
@@ -52,6 +55,9 @@ if [ "$DRY_RUN" = true ]; then
   git push -q origin --delete "refs/tags/dry-run/${IID}"
   echo "dry-run：job token 可推 tag（dry-run/${IID} 已推並刪除）。"
 fi
+
+# smoke test 的晉升前基準：prod 追 tag，到建 tag 之前都還是舊版。dry-run 也跑（唯讀），順便驗帳號與流程。
+PROMOTE_LIVE="$PROMOTE_LIVE" bash "$TOOL/verify-prod-promotion.sh" baseline "$OUT"
 
 draft=""
 [ "$DRY_RUN" = true ] && draft="-o merge_request.draft"
@@ -147,3 +153,5 @@ MSG
 git push -q origin "refs/tags/${TAG}"
 PROMOTE_DRY_RUN=false bash "$TOOL/gitlab-release.sh" "$TAG" "$NOTES"
 echo "已晉升 ${TAG} @ $(git rev-parse --short "$release_commit")（上一版 ${PROMOTE_LIVE}）；Argo CD 會改追這個 tag。"
+# 晉升後 smoke test；有退步就自動回退，job 的 exit code 取自它（docs/promote-prod.md）。
+PROMOTE_TAG="$TAG" bash "$TOOL/verify-prod-promotion.sh" verify "$OUT"

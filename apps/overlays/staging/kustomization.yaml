@@ -585,7 +585,7 @@ images:
     newTag: bm-f05edafaba99e8ae
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-ce9ff29698460f6e
+    newTag: pw-699b2153ca1d0588
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.5-events-0.57
     digest: sha256:65582e234a9346d375e59007321d976cfefb0973c884c5a3c9b72822ce6500e2

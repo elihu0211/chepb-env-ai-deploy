@@ -18,7 +18,7 @@ spec:
     path: apps/overlays/prod/langfuse
   - repoURL: https://langfuse.github.io/langfuse-k8s
     chart: langfuse
-    targetRevision: "1.5.41"
+    targetRevision: "2.2.4"
     helm:
       releaseName: langfuse
       valuesObject:

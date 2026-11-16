@@ -106,7 +106,7 @@ spec:
         - mountPath: /data
           name: valkey-data
       - name: redis-exporter
-        image: oliver006/redis_exporter:v1.79.0@sha256:67e175f144212fe5796b3134dae1f3db33782b57dc53f7c6f5d938f8f70d9754
+        image: oliver006/redis_exporter:v1.97.0@sha256:f5f903fbe77571d455ede0453b084d6840bc62fc105efac001034421cab83b99
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false

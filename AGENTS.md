@@ -55,6 +55,7 @@ uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 pr
 - **機密一律封印**：Secret 以 SealedSecret 進版控；明文來源以 SOPS 加密（`.sops.yaml`），編輯後用 `scripts/ops/reseal-secrets.sh <env>` 重新封裝。不提交明文。
 - **容量**：只改 `capacity/<cluster>.yaml`，ResourceQuota 的 `hard` 由 `check-*-quota-headroom.py --write` 寫回，見 [`capacity/README.md`](capacity/README.md)。
 - 升級含 CRD 的 Helm chart 時，先更新 CRD，再升級 operator。
+- **chart 升版 MR 的綠燈要有意義**：Application 的 `chart:` 來源由叢集上的 repo-server 渲染，kustomize 門禁看不到；`check-helm-chart-render.py` 在 MR 階段用同一份 values `helm template`，渲染失敗（缺 CRD、values 結構改版）就擋下。資料層與狀態型 chart 的大版本仍須人工合併，並先在 staging 驗證（`renovate.jsonc`）。
 - **第三方映像與 Helm chart 版本由 Renovate 追蹤**（`renovate.jsonc`，由程式碼庫的每週排程 job 執行，大版本要在 Dependency Dashboard 勾選）。專案自建映像、LiteLLM（只釘 digest）與 `bitnamilegacy` 刻意排除；CNPG `imageName`、CI 的 `IMG_*` 不在追蹤範圍。Renovate 合併進 `main` 的改動同樣要等下一次晉升才進 prod。
 
 ## Safety

@@ -73,6 +73,9 @@ run_check "ArgoCD AppProject Allowlist" python3 ci/scripts/check-argocd-appproje
 # 每個 repoURL 都被該環境 AppProject 的 sourceRepos 涵蓋、同一倉庫只有一種 URL 形式。看不到叢集上的 repo 憑證與
 # 平台層 AppProject default（跨倉契約，見 docs/decisions.md D17）；2026-11-10 prod 事故的本庫那一半。
 run_check "ArgoCD Source Repos" python3 ci/scripts/check-argocd-source-repos.py "$REPO_ROOT"
+# Application 的 chart 來源由叢集上的 repo-server 渲染，kustomize 門禁看不到；chart 升版（Renovate）只改
+# targetRevision，CI 照綠、合併後 Argo 才渲染失敗（2026-11-16 langfuse v2）。這裡先用同樣的 values 渲染一次。
+run_check "Helm Chart Renders" python3 ci/scripts/check-helm-chart-render.py "$REPO_ROOT"
 run_check "SealedSecret EncryptedData" python3 ci/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
 run_check "LiteLLM Config Sync" bash ci/scripts/check-litellm-config.sh
 run_check "LiteLLM Invariants" python3 ci/scripts/check-litellm-invariants.py

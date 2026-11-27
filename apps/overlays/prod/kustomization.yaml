@@ -334,19 +334,19 @@ replacements:
 images:
   - name: backend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-2309d78c1dc237d4@sha256:c09c6dee17b5d89fe66993d32ac83635070b6aaa3eedf5c4f07d554d2c1a39e3
+    newTag: bk-18d20c0f0e096981@sha256:8135c28097c981acedc4b16e11795a3b4fc84d3e71be74ce87662697e4b1361e
   - name: frontend
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-9d0facefa950a247@sha256:f08ad678a56a1d367da5117efc3d1069ac8c7048e7df6e5a60777d304c5a7001
+    newTag: fe-cbe8fa3827a41fec@sha256:d98402faa05847107b395fab590abe211145da8f113a12cc2574a65de07ac811
   - name: embedding
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-f15d050c4ac1a9ae@sha256:0443dcd515e6794cc9fbe3a466b7be0bed1b6b0d459d600c7d999174e0bc48ae
+    newTag: emb-46391af6aa11c79b@sha256:d558a0b52043b25b5714b82fc1b4a0c11571e4bc1fbbe13f9882e8c9085b8e75
   - name: basemap
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
-    newTag: bm-e67d038ab54f91cc@sha256:da5568e24c54204027a3c0849c1bc82af1043fb9e6bfd964bc618b15546533cf
+    newTag: bm-3dbc0ac32cbdd69f@sha256:bf5c32633f0688c567be84b0f3ee82f757e77457307aa7e9a0ca9d97fd9467d7
   - name: parse-worker
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-6ea7a56bb892dcd8@sha256:52d42df7e197baacc9df5b5015c13864ec145a03725583d629d12198277b2b8f
+    newTag: pw-2c0968f923493d39@sha256:1ae158b049a7d07fa4638298cf805715e89beb38cf5b189add5acb7f63d01ad6
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.5-events-0.57@sha256:65582e234a9346d375e59007321d976cfefb0973c884c5a3c9b72822ce6500e2

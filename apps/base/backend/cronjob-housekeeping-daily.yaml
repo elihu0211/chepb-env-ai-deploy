@@ -41,6 +41,8 @@ spec:
               capabilities:
                 drop: [ALL]
             envFrom:
+            - configMapRef:
+                name: chepb-data-retention
             - secretRef:
                 name: chepb-app-secret
             - secretRef:

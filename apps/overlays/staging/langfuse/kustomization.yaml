@@ -19,6 +19,8 @@ resources:
 # 對外網域唯一真相來源（components/cluster-domain）。
 components:
   - ../../../../components/cluster-domain
+  # 資料保留期限唯一來源（components/data-retention）。
+  - ../../../../components/data-retention
 
 patches:
   - target:

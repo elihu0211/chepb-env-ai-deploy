@@ -69,6 +69,8 @@ components:
   - ../../components/plain-deployment-frontend
   # 對外網域唯一真相來源（components/cluster-domain）。
   - ../../../components/cluster-domain
+  # 資料保留期限唯一來源（components/data-retention）。
+  - ../../../components/data-retention
   # Surge-first rollout strategy 單一定義來源，跟 prod overlay 共用同一份。
   - ../../components/rollout-surge-first
   # golden eval 一次性 Job 範本（CronJob suspend＋Service／ServiceMonitor），兩區共用；

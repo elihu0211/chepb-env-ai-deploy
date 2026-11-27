@@ -46,6 +46,8 @@ spec:
             envFrom:
             - configMapRef:
                 name: langfuse-retention-config
+            - configMapRef:
+                name: chepb-data-retention
             env:
             - name: HOME
               value: /tmp

@@ -1,6 +1,10 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # 正式區 Langfuse（langfuse-prod namespace）：由 TWCC 的 langfuse-prod-helm Application 同步。
+# 資料保留期限唯一來源（components/data-retention）。
+components:
+  - ../../../../components/data-retention
+
 resources:
   - ../../../base/langfuse
   - namespace.yaml

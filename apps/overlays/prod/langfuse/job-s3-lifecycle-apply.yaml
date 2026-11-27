@@ -8,7 +8,7 @@
 # 執行，正式區的 SeaweedFS pod 只跑 `weed server`，所以規則登記成功但從未被執行（見
 # infrastructure/base/datastores/configmap-seaweedfs.yaml 的 lifecycle 迴圈）。天數改讀
 # S3_EVENTS_RETENTION_DAYS（原始事件桶）而不是 RETENTION_DAYS（ClickHouse trace TTL），
-# 兩者用途不同，見 configmap-retention.yaml。
+# 兩者用途不同，值見 components/data-retention/retention.env。
 #
 # 2026-09-29 追記：SeaweedFS 重啟時舊版 entrypoint 的 `s3.bucket.create -name langfuse` 會把
 # bucket entry 覆寫成空（連 lifecycle 規則一起清掉），本 Job 只在 ArgoCD sync 時才會補回。
@@ -51,6 +51,8 @@ spec:
         envFrom:
         - configMapRef:
             name: langfuse-retention-config
+        - configMapRef:
+            name: chepb-data-retention
         env:
         - name: HOME
           value: /tmp

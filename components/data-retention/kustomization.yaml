@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# 產生 ConfigMap chepb-data-retention（值見 retention.env）。ConfigMap 不能跨 namespace 引用，所以
+# 應用層與 Langfuse 的 overlay 各自引入本 component、各產生一份。名稱帶內容 hash，改值會滾動引用它的
+# 工作負載並讓 Argo CD 重跑 hook。
+configMapGenerator:
+  - name: chepb-data-retention
+    envs:
+      - retention.env

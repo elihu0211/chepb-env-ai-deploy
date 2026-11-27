@@ -16,12 +16,12 @@ data:
   # 完全用不到，純粹多餘的攻擊面。
   # 純滑動 7 天、無獨立絕對上限（idle=max，刻意選擇，非疏漏）：只要 7 天內有活動，
   # session 就持續往後延；連續 7 天無活動才會被 KC 判定閒置並觸發 back-channel logout。
-  # 登入事件（登入／登出／失敗／密碼與 TOTP 變更）存進 Keycloak 資料庫的保留秒數。一定要有上限：
+  # 登入事件（登入／登出／失敗／密碼與 TOTP 變更）存進 Keycloak 資料庫的保留秒數 KC_EVENTS_EXPIRATION
+  # 不在本檔：值在 components/data-retention/retention.env，由 job-config-cli.yaml 引用。一定要有上限：
   # 事件表不會自己縮小，過期清理（ClearExpiredEvents）只認 eventsExpiration；留空或 0 就是無限增長。
-  # 30 天與 Loki 保留期一致。admin events 刻意維持關閉：26.7.0 的 ClearExpiredAdminEvents 清理任務
+  # 它屬安全日誌，取一年。admin events 刻意維持關閉：26.7.0 的 ClearExpiredAdminEvents 清理任務
   # 固定 NPE（getProvider(JpaEventStoreProvider) 為 null），開了就清不掉、會無限增長；
   # 改用清理任務修好的版本之前不要開。
-  KC_EVENTS_EXPIRATION: "2592000"   # 30 天
   KC_SESSION_IDLE_TIMEOUT: "604800"   # 7 天
   KC_SESSION_MAX_LIFESPAN: "604800"  # 7 天：上限對齊 idle，不提前強制踢出
   # 主 SPA client redirectUris / post-logout — per-env（base=prod 預設值，staging

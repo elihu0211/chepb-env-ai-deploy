@@ -78,6 +78,12 @@ spec:
           - configMapRef:
               name: chepb-keycloak-realm-env
         env:
+        # chepb-realm-export.json 的 $(env:KC_EVENTS_EXPIRATION)。
+        - name: KC_EVENTS_EXPIRATION
+          valueFrom:
+            configMapKeyRef:
+              name: chepb-data-retention
+              key: KC_EVENTS_EXPIRATION
         - name: KEYCLOAK_URL
           value: http://chepb-keycloak:8180
         # KC #4：client_credentials 認證（master 的 keycloak-config-cli service-account，

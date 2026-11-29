@@ -267,7 +267,7 @@ spec:
       # redis_exporter：見 datastores/deployment-valkey-cache.yaml 同一段註解——兩邊共用
       # 同一份 image 與 REDIS_ADDR/REDIS_PASSWORD 接線方式。
       - name: redis-exporter
-        image: oliver006/redis_exporter:v1.97.0@sha256:f5f903fbe77571d455ede0453b084d6840bc62fc105efac001034421cab83b99
+        image: oliver006/redis_exporter:v1.99.0@sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false

@@ -4,9 +4,18 @@
 # 映像以 digest 釘選；localhost:5002 是 runner 主機上的 ghcr.io pull-through mirror，
 # Docker Hub 來源由 daemon 的 registry-mirrors 轉址。
 workflow:
+  # PIPELINE_NAME 只在晉升回寫那條有值；空字串時 GitLab 不命名，照常顯示 commit 標題。
+  name: "$PIPELINE_NAME"
   # 只在 MR 與 main 跑：沒開 MR 的分支不留 branch pipeline，否則先 push 再開 MR 同一 SHA 會跑兩條。
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # 晉升回寫：promote-prod 把晉升 MR 合併回 main 產生的 pipeline。它只寫 prod overlay，沒有可晉升的內容，
+    # 所以不提供晉升工作（避免看起來像還沒上線）。回退工作照常保留：專案開啟「禁止過時的部署工作」，
+    # 剛晉升完只有這條比最近一次部署新，是確定能按回退的地方。
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TITLE =~ /^Merge branch 'promote-prod\/\d+' into 'main'$/
+      variables:
+        PROMOTE_WRITEBACK: "true"
+        PIPELINE_NAME: "晉升回寫（不需再晉升）"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
     # 每週重掃叢集在跑的第三方映像（audit 階段）；排程 pipeline 只跑那兩個 job。
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -37,6 +46,7 @@ stages:
   - lint
   - secrets
   - promote
+  - rollback
   - audit
 
 variables:
@@ -316,6 +326,8 @@ promote-prod:
     name: production
     deployment_tier: production
   rules:
+    - if: $PROMOTE_WRITEBACK == "true"
+      when: never
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
       when: manual
       # 不按就不跑，main pipeline 不因此停在 blocked。
@@ -328,13 +340,15 @@ promote-prod-dry-run:
   variables:
     PROMOTE_DRY_RUN: "true"
   rules:
+    - if: $PROMOTE_WRITEBACK == "true"
+      when: never
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
       when: manual
       allow_failure: true
 
 # 回退：回到目前上線內容的前一次晉升，在那個 commit 建更高版號的 prod/v* tag（roll-forward），不動既有 tag。
 rollback-prod:
-  stage: promote
+  stage: rollback
   timeout: 10m
   needs: []
   interruptible: false

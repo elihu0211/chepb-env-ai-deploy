@@ -15,7 +15,7 @@ prod 的 Argo CD 物件（`chepb-root`）與工作負載（`chepb-apps-prod`、`
 |------|------|
 | 目錄、tag 前綴、Argo CD Application | `prod`（`apps/overlays/prod`、`clusters/prod`、`prod/vX.Y.Z`、`chepb-apps-prod`）；staging 為 `staging` |
 | GitLab environment | `production`（`deployment_tier: production`）；staging 若建 environment 叫 `staging` |
-| CI job、stage | 環境之間的晉升叫 promote（`promote-prod`、`promote-prod-dry-run`，stage `promote`）；回退 `rollback-prod` |
+| CI job、stage | 環境之間的晉升叫 promote（`promote-prod`、`promote-prod-dry-run`，stage `promote`）；回退 `rollback-prod`（stage `rollback`） |
 | release | 只指版本 tag `prod/vX.Y.Z` 與它的 GitLab Release |
 
 ## 版號
@@ -58,6 +58,8 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 
    `REV` 是新 tag 指向的 commit，皆 `Synced Healthy`。
 
+晉升 MR 合併回 `main` 會再產生一條 pipeline，名稱是「晉升回寫（不需再晉升）」。它只有檢查工作與 `rollback-prod`，沒有晉升工作，因為沒有可晉升的內容（`.gitlab-ci.yml` 的 `workflow` 依合併 commit 標題判定）。上線版本看 Deploy → Releases 或 Operate → Environments → `production`。
+
 ## 晉升後 smoke test 與自動回退
 
 建 tag 之後，`promote-prod` 在同一個 job 內驗 prod 的對外網址（`components/cluster-domain` 的 `url-prod`）；實作在 [`ci/release/smoke_prod.py`](../ci/release/smoke_prod.py)（檢查與判定）與 [`verify-prod-promotion.sh`](../ci/release/verify-prod-promotion.sh)（時序與回退）。理由見 [decisions.md](decisions.md) D18、D20。
@@ -97,7 +99,7 @@ smoke test 不需要任何 CI 變數就能跑。要調整時，在本庫 Setting
 
 ## 回退
 
-晉升後 smoke test 發現退步時會自動執行下面的回退（上一節）。要手動回退，在任一條 `main` pipeline 的 `promote` stage 按 `rollback-prod` 的 Run。它回到「目前上線內容所屬的那次晉升」的前一次晉升：在那個 commit 建一個 patch 加一的新 tag 與對應的 GitLab Release（description 列出回到的版本與映像），Argo CD 改追它。連按兩次就再往前回一版。不重跑掃描：回到的是先前發過的內容。版本標籤是回到的那次晉升的版本，job 會核對它與 tag 名一致才建 tag（早於版本標籤的晉升沒有這個檔，不核對）。
+晉升後 smoke test 發現退步時會自動執行下面的回退（上一節）。要手動回退，在最新的 `main` pipeline 的 `rollback` stage 按 `rollback-prod` 的 Run。要用最新的那條：專案開啟「禁止過時的部署工作」，比最近一次部署更早建立的 pipeline 上，手動部署工作可能被停用（[GitLab：Deployment safety](https://docs.gitlab.com/ci/environments/deployment_safety/)）。它回到「目前上線內容所屬的那次晉升」的前一次晉升：在那個 commit 建一個 patch 加一的新 tag 與對應的 GitLab Release（description 列出回到的版本與映像），Argo CD 改追它。連按兩次就再往前回一版。不重跑掃描：回到的是先前發過的內容。版本標籤是回到的那次晉升的版本，job 會核對它與 tag 名一致才建 tag（早於版本標籤的晉升沒有這個檔，不核對）。
 
 第一次真正回退之前（`rollback-prod` 尚未在 GitLab 上實跑過，邏輯只在本機模擬驗證過）：
 
@@ -142,6 +144,7 @@ git push origin --delete promote-prod/<pipeline iid>
 | CVE gate 紅 | 掃描擋下時，在程式碼庫修補映像（重建；或依程式碼庫 `security/docs/vuln-exceptions.md` 的豁免治理），新映像經 staging 上線、`check-staging-ready.sh` 通過後再晉升。已在 prod 跑的映像也一樣會擋：每次晉升都掃全部五張 |
 | 晉升 MR 逾時 | 看 job log 印出的分支 pipeline：紅就修了再從頭晉升；留下的 MR 與分支 `promote-prod/<iid>` 關掉即可 |
 | 建 tag 被拒 | 按下的人不是 Maintainer（protected tag `prod/*`） |
+| 晉升 MR 已合併，但 job 在建 tag 前失敗 | 回寫那條 pipeline 沒有晉升工作：重試原本的 `promote-prod` job；GitLab 若以過時為由停用，依「回退」一節末段，在該合併 commit 手動建更高版號的 tag |
 | smoke test 的 `qa` 失敗 | 看 `RUN_ERROR` 的訊息：上游逾時或斷路器開啟＝LLM 上游問題，不是這次發版（晉升前就失敗則已被判為既有故障，不回退）；`429`＝同一 IP 一分鐘內問太多次 |
 | tag 建了但沒有 GitLab Release | tag 已上線，Release 只是紀錄：job log 有 Release 的內容，以 `glab release create <tag> --notes-file …` 補建 |
 | Argo CD 沒換版 | `argocd app get chepb-apps-prod` 看解析出的 revision；tag 名必須是 `prod/v<數字>.<數字>.<數字>` |

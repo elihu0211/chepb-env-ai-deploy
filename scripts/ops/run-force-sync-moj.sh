@@ -18,11 +18,6 @@ set -euo pipefail
 ENV="${1:?Usage: $0 <prod|staging> <backend-image-tag>}"
 IMAGE_TAG="${2:?Usage: $0 <prod|staging> <backend-image-tag>}"
 
-# 2026-08-21：專案第二次遷移，registry 從自架 registry.envdev.thu.edu.tw 切回
-# registry.gitlab.com（見 apps/overlays/prod/kustomization.yaml
-# 同日註解）；backend image 只在新 registry 有推送（見
-# scripts/ci/build-app-image.sh 用 $CI_REGISTRY_IMAGE），舊 host 已無新 tag。
-REGISTRY="registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 JOB_MANIFEST="$SCRIPT_DIR/job-force-sync-moj.yaml"
 
@@ -30,10 +25,13 @@ case "$ENV" in
   prod)
     NAMESPACE="chepb"
     DB_SECRET="chepb-postgres-app"
+    # prod 的 backend 映像要到 docs/cutover-github.md 階段 E 才搬到 ghcr.io；之後只留 ghcr.io 那一行。
+    REGISTRY="registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend"
     ;;
   staging)
     NAMESPACE="chepb-staging"
     DB_SECRET="chepb-postgres-app"
+    REGISTRY="ghcr.io/kmenv/chepb-env-ai/backend"
     ;;
   *)
     echo "ERROR: ENV must be 'prod' or 'staging', got: $ENV" >&2

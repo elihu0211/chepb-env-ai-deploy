@@ -2,8 +2,9 @@
 // 驗證：renovate-config-validator --strict renovate.jsonc（CI job：renovate-config）。
 //
 // 執行者是倉庫上安裝的 Renovate GitHub App（排程、令牌都在 App 端），本庫只放設定；
-// 本庫已有設定檔，所以不會出 onboarding PR。platformAutomerge 要倉庫設定開啟 Allow auto-merge，
-// 且 main 的 ruleset 以 ci-ok 為必要檢查，否則 PR 會在檢查完成前就合併。
+// 本庫已有設定檔，所以不會出 onboarding PR。不用 platformAutomerge：main 沒有「必要檢查」的規則（晉升流程用的
+// GITHUB_TOKEN 無法列入 ruleset 的繞過清單），GitHub 的 auto-merge 會在檢查完成前就合併；改由 Renovate 自己等
+// 檢查通過才合併。
 //
 // 合併進 main 的下場：staging 立即同步；prod 要等下一次 promote-prod，且 promote 會一次帶上自上次晉升以來
 // main 上的全部改動（含這裡合併的）。所以自動合併只開給低風險類別，其餘一律人工看過再合併。
@@ -16,9 +17,9 @@
   // Renovate App 平時待命，這個窗口限制它只在週一清晨開 PR（已開的 PR 照常 rebase、合併）。
   "schedule": ["before 6am on Monday"],
   "labels": ["renovate", "dependencies"],
-  // 只要 CI 測試通過即由 platformAutomerge 自動合併進 main（staging 立即同步）
+  // CI 測試通過後由 Renovate 自己合併進 main（staging 立即同步）
   "automerge": true,
-  "platformAutomerge": true,
+  "platformAutomerge": false,
   "minimumReleaseAge": "3 days",
   // 只開這三個 manager：
   // - kubernetes：清單裡寫死 tag／digest 的 `image:`。
@@ -65,6 +66,7 @@
       "description": "專案自建映像不交給 Renovate：由程式碼庫 CI 建置，tag 由 Image Updater（staging）與 promote-prod（prod）寫入。清單裡用短名（kustomize images: 會換成完整路徑）的 image: 也一併排除，否則會被當成 Docker Hub 的同名映像去查",
       "matchPackageNames": [
         "ghcr.io/kmenv/chepb-env-ai/**",
+        "registry.gitlab.com/thuaisse-lab/chepb-1150011621/**",
         "backend",
         "frontend",
         "embedding",

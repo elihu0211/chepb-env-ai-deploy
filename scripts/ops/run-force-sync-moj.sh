@@ -18,8 +18,11 @@ set -euo pipefail
 ENV="${1:?Usage: $0 <prod|staging> <backend-image-tag>}"
 IMAGE_TAG="${2:?Usage: $0 <prod|staging> <backend-image-tag>}"
 
-# backend 映像在 ghcr.io（apps/overlays/prod/kustomization.yaml 的 images:，應用倉 CI 建置推送）。
-REGISTRY="ghcr.io/kmenv/chepb-env-ai/backend"
+# 2026-08-21：專案第二次遷移，registry 從自架 registry.envdev.thu.edu.tw 切回
+# registry.gitlab.com（見 apps/overlays/prod/kustomization.yaml
+# 同日註解）；backend image 只在新 registry 有推送（見
+# scripts/ci/build-app-image.sh 用 $CI_REGISTRY_IMAGE），舊 host 已無新 tag。
+REGISTRY="registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 JOB_MANIFEST="$SCRIPT_DIR/job-force-sync-moj.yaml"
 

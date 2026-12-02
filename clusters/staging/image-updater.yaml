@@ -31,16 +31,16 @@ spec:
       commonUpdateSettings:
         updateStrategy: newest-build
         forceUpdate: true
-        # ghcr.io 的套件是私有的。Secret 放在 Image Updater 所在的 argocd namespace，用有套件讀權的
-        # PAT（read:packages），見 docs/argocd-repository.md。
-        pullSecret: pullsecret:argocd/chepb-registry-ghcr
+        # registry 是私有的。Secret 放在 Image Updater 所在的 argocd namespace，用程式碼庫專案的
+        # deploy token（read_registry），見 docs/argocd-repository.md。
+        pullSecret: pullsecret:argocd/chepb-registry
       # manifestTargets 的 name 是 apps/base/ 裡的佔位映像名稱（由 overlay 的 `images:` 解析成
       # registry 路徑）；allowTags 對齊程式碼庫 scripts/ci/build-app-image.sh 產生的 tag。
       # 每張映像都明寫 updateStrategy：v1.3.1 的映像層 commonUpdateSettings 一出現，策略就退回
       # 預設的 semver，不繼承上面這層（2026-11-04 切換當天實測，log 為「matched by the semver strategy」）。
       images:
         - alias: backend
-          imageName: ghcr.io/kmenv/chepb-env-ai/backend
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
           commonUpdateSettings:
             updateStrategy: newest-build
             allowTags: "regexp:^bk-[0-9a-f]{16}$"
@@ -48,7 +48,7 @@ spec:
             kustomize:
               name: backend
         - alias: frontend
-          imageName: ghcr.io/kmenv/chepb-env-ai/frontend
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
           commonUpdateSettings:
             updateStrategy: newest-build
             allowTags: "regexp:^fe-[0-9a-f]{16}$"
@@ -56,7 +56,7 @@ spec:
             kustomize:
               name: frontend
         - alias: embedding
-          imageName: ghcr.io/kmenv/chepb-env-ai/embedding
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
           commonUpdateSettings:
             updateStrategy: newest-build
             allowTags: "regexp:^emb-[0-9a-f]{16}$"
@@ -64,7 +64,7 @@ spec:
             kustomize:
               name: embedding
         - alias: basemap
-          imageName: ghcr.io/kmenv/chepb-env-ai/basemap
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
           commonUpdateSettings:
             updateStrategy: newest-build
             allowTags: "regexp:^bm-[0-9a-f]{16}$"
@@ -72,7 +72,7 @@ spec:
             kustomize:
               name: basemap
         - alias: parse-worker
-          imageName: ghcr.io/kmenv/chepb-env-ai/parse-worker
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
           commonUpdateSettings:
             updateStrategy: newest-build
             allowTags: "regexp:^pw-[0-9a-f]{16}$"
@@ -83,9 +83,9 @@ spec:
         # base 映像重建而換 digest：追這個 tag 的 digest。版本升級（tag 改變）時改這裡的 imageName。
         # base 已把 `kc` 換成完整 registry 路徑，overlay 的 `images:` 以完整路徑覆寫。
         - alias: kc
-          imageName: ghcr.io/kmenv/chepb-env-ai/kc:26.7.5-events-0.57
+          imageName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc:26.7.5-events-0.57
           commonUpdateSettings:
             updateStrategy: digest
           manifestTargets:
             kustomize:
-              name: ghcr.io/kmenv/chepb-env-ai/kc
+              name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc

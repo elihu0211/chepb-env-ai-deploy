@@ -197,7 +197,7 @@ GIT_SSH_COMMAND='ssh -i ./chepb-deploy-key -o IdentitiesOnly=yes -p 443' \
 
 ## 階段 C：staging 的映像改到 ghcr.io
 
-PR `cutover/github-registry`：所有映像路徑 `…/chepb-1150011621/<name>` → `ghcr.io/kmenv/chepb-env-ai/<name>`（tag 格式不變）、Image Updater 的映像來源與憑證、`renovate.jsonc` 的自建映像排除、拿掉 `ci.yml` 的 `SKIP_REGISTRY_GATES` 與 `run-deploy-gates.sh` 的略過機制（三項讀映像的守門恢復執行）、`audit` 加每週排程、刪掉不再使用的 Argo CD 憑證 SealedSecret（`clusters/*/` 的舊 repo 憑證）。**這支 PR 的 `ci` 在你完成 C2 之前是紅燈**（契約與 digest 守門讀 ghcr.io，`kc`、`ci-tool` 的 digest 與加密的 pull secret 都要換成 ghcr.io 的實際值）；綠燈就代表 ghcr.io 準備好了。
+PR `cutover/github-registry`：所有映像路徑 `…/chepb-1150011621/<name>` → `ghcr.io/kmenv/chepb-env-ai/<name>`（tag 格式不變）、Image Updater 的映像來源與憑證、`renovate.jsonc` 的自建映像排除、拿掉 `ci.yml` 的 `SKIP_REGISTRY_GATES`、`audit` 加每週排程、刪掉不再使用的 Argo CD 憑證 SealedSecret（`clusters/*/` 的舊 repo 憑證）。**這支 PR 的 `ci` 在你完成 C2 之前是紅燈**（契約與 digest 守門讀 ghcr.io，`kc`、`ci-tool` 的 digest 與加密的 pull secret 都要換成 ghcr.io 的實際值）；綠燈就代表 ghcr.io 準備好了。
 
 ### C1 前置檢查
 

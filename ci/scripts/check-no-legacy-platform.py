@@ -30,7 +30,24 @@ SCRIPT_NAME = "check-no-legacy-platform"
 _OLD = "git" "lab"
 PATTERN = re.compile(f"{_OLD}|g" "lab", re.IGNORECASE)
 
-PENDING_CUTOVER: tuple[str, ...] = ()
+PENDING_CUTOVER: tuple[str, ...] = (
+    # cutover/github-registry：映像路徑、拉取憑證與不再使用的 Argo CD 憑證
+    "apps/base/kustomization.yaml",
+    "apps/base/stale-job-reaper/cronjob.yaml",
+    "apps/overlays/prod/kustomization.yaml",
+    "apps/overlays/prod/sealed-secrets/chepb-registry-secret.yaml",
+    "apps/overlays/staging/kustomization.yaml",
+    "apps/overlays/staging/sealed-secrets/chepb-registry-secret.yaml",
+    "clusters/README.md",
+    f"clusters/prod/{_OLD}-chepb-repo-sealedsecret.yaml",
+    "clusters/prod/kustomization.yaml",
+    f"clusters/staging/{_OLD}-chepb-repo-sealedsecret.yaml",
+    "clusters/staging/kustomization.yaml",
+    "clusters/staging/image-updater.yaml",
+    "renovate.jsonc",
+    "scripts/ops/run-force-sync-moj.sh",
+    "scripts/ops/run-rename-kb-escaped-documents.sh",
+)
 
 
 def hits(path: str, text: str) -> list[str]:

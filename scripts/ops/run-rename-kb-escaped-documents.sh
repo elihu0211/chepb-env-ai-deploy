@@ -28,7 +28,7 @@
 
 set -euo pipefail
 
-REGISTRY="ghcr.io/kmenv/chepb-env-ai/backend"
+REGISTRY="registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JOB_MANIFEST="$SCRIPT_DIR/job-rename-kb-escaped-documents.yaml"
 IMAGE_SOURCE_CRONJOB="chepb-enqueue-kb-reparse"

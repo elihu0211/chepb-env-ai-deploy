@@ -333,20 +333,20 @@ replacements:
 # 必須是本檔最後一個頂層鍵。晉升與回退見 docs/promote-prod.md。
 images:
   - name: backend
-    newName: ghcr.io/kmenv/chepb-env-ai/backend
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
     newTag: bk-63df0d997d4fb776@sha256:1f4bbc311066f5917af9537fd4c6eb69040d3d0fb1fdd7e0fb6862df19c123fc
   - name: frontend
-    newName: ghcr.io/kmenv/chepb-env-ai/frontend
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
     newTag: fe-4a2f4dad1a7e1d9f@sha256:54a326a4501199d2e4e361042c1a97d4782e31b4e2333a5878428ba06f0eb6b7
   - name: embedding
-    newName: ghcr.io/kmenv/chepb-env-ai/embedding
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
     newTag: emb-354ac99e9308bef2@sha256:bff2519aeb1e051de2bf916e4cb67a9f3c2021328e2be98f0fbca49671683c80
   - name: basemap
-    newName: ghcr.io/kmenv/chepb-env-ai/basemap
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
     newTag: bm-3dbc0ac32cbdd69f@sha256:bf5c32633f0688c567be84b0f3ee82f757e77457307aa7e9a0ca9d97fd9467d7
   - name: parse-worker
-    newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
     newTag: pw-0d9a1b06776f35a2@sha256:c275b84ff2e875d5838109a939567b553b05b849a25cd19fed22720c50a0141d
-  - name: ghcr.io/kmenv/chepb-env-ai/kc
-    newName: ghcr.io/kmenv/chepb-env-ai/kc
+  - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
+    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newTag: 26.7.5-events-0.57@sha256:a7fd4fd9007f254ac86e0780fba7205b0af45b6553b1e8e9ce5856b3bb163d06

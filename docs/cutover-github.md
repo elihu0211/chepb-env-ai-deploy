@@ -62,7 +62,7 @@ git fetch legacy main 'refs/tags/prod/v*:refs/tags/prod/v*'
 
 ### A1 建立 CI App 與 secrets
 
-CI App 的權限見 [github-settings.md](github-settings.md)（Contents、Pull requests 寫入）：GitHub → Settings → Developer settings → GitHub Apps → New，名稱 `chepb-ci`、關掉 webhook、只能安裝在自己的帳號；安裝時只選本庫；產生 private key。然後（值從檔案讀，不貼進指令）：
+CI App 的權限見 [github-settings.md](github-settings.md)（Contents、Pull requests 寫入；Checks、Commit statuses 唯讀）：GitHub → Settings → Developer settings → GitHub Apps → New，名稱 `chepb-ci`、關掉 webhook、只能安裝在自己的帳號；安裝時只選本庫；產生 private key。然後（值從檔案讀，不貼進指令）：
 
 ```bash
 gh secret set CI_APP_ID --body "<App 設定頁的 Client ID>"

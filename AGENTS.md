@@ -22,8 +22,8 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile（ResourceQuota 的唯一真相） |
 | `ci/scripts/`、`ci/security/`、`ci/schemas/` | 部署門禁、trivy 設定豁免政策（`ci/security/trivy-ignore.rego`）與 kubeconform 用的 vendored schema；路徑常數只在 `ci/scripts/_paths.py` |
-| `.github/workflows/` | CI（`ci`）、每週映像稽核（`audit`）、機密重新封裝（`reseal-secrets`）、prod 晉升與回退（`promote-prod`、`rollback-prod`）；倉庫設定見 [`docs/github-settings.md`](docs/github-settings.md) |
-| `ci/release/` | 上述 workflow 呼叫的發布腳本：機密重新封裝、prod 晉升與回退 |
+| `.github/workflows/` | CI（`ci`）、每週映像稽核（`audit`）、prod 晉升與回退（`promote-prod`、`rollback-prod`）；倉庫設定見 [`docs/github-settings.md`](docs/github-settings.md) |
+| `ci/release/` | 上述 workflow 呼叫的發布腳本：prod 晉升與回退 |
 | `tests/prometheus-rules/` | PrometheusRule 的 promtool 單元測試 |
 | `scripts/ops/`、`scripts/keycloak-bootstrap/` | 叢集操作腳本、Keycloak 管理 client 與初始管理員的冪等建立 |
 
@@ -53,7 +53,8 @@ uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 pr
 - **叢集只由 Argo CD 依 git 同步**：不手改 live 資源，不對整棵樹遞迴 `kubectl apply`；叢集操作指令（`kubectl`、`helm`、`argocd`）只放 `scripts/ops/`。
 - **staging 追本庫 `main`，prod 追 `prod/v*` tag**：`clusters/prod/` 與共用 base 的改動要等下一次晉升才進 prod。staging 的映像 tag 由 Image Updater commit 進 `main`，不要手改 `apps/overlays/staging` 的 `images:` 去追新映像。
 - **手動一次性 Job**：沒有 owner 的 Job 自帶 `ttlSecondsAfterFinished` 與 `activeDeadlineSeconds` 上限，配套 ConfigMap 的 `ownerReferences` 指向該 Job；`--from=cronjob` 原樣建的 Job 不加 TTL（[`docs/one-off-jobs.md`](docs/one-off-jobs.md)）。
-- **機密一律封印**：Secret 以 SealedSecret 進版控；明文來源以 SOPS 加密（`.sops.yaml`），編輯後用 `scripts/ops/reseal-secrets.sh <env>` 重新封裝。不提交明文。
+- **機密一律封印**：Secret 以 SealedSecret 進版控；明文來源以 SOPS 加密（`.sops.yaml`），編輯後在本機用 `scripts/ops/reseal-secrets.sh <env>` 重新封裝（CI 不封裝），來源與封裝結果同一個 PR。不提交明文。
+- **CI 只用一個 secret：`GHCR_TOKEN`**。不加 GitHub App、PAT 或其他 secret；需要寫入的 job 用內建 `GITHUB_TOKEN`（job 內 `permissions: contents: write`）。`main` 不設「必須經 PR」或「必要檢查」：晉升與 Image Updater 都直接推 `main`（[`docs/decisions.md`](docs/decisions.md) D22）。
 - **容量**：只改 `capacity/<cluster>.yaml`，ResourceQuota 的 `hard` 由 `check-*-quota-headroom.py --write` 寫回，見 [`capacity/README.md`](capacity/README.md)。
 - 升級含 CRD 的 Helm chart 時，先更新 CRD，再升級 operator。
 - **chart 升版 PR 的綠燈要有意義**：Application 的 `chart:` 來源由叢集上的 repo-server 渲染，kustomize 門禁看不到；`check-helm-chart-render.py` 在 PR 階段用同一份 values `helm template`，渲染失敗（缺 CRD、values 結構改版）就擋下。資料層與狀態型 chart 的大版本仍須人工合併，並先在 staging 驗證（`renovate.jsonc`）。

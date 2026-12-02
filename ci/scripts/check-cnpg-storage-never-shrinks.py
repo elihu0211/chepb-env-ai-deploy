@@ -166,18 +166,18 @@ def _rev_exists(rev: str) -> bool:
 
 
 def resolve_base(explicit: str | None) -> str | None:
-    """基準版本；CI 是淺 clone，缺就 fetch 一次。MR pipeline 以外沒有「變更」可比，回 None（呼叫端略過）。"""
-    for candidate in (explicit, os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA"), "origin/main"):
+    """基準版本；CI 是淺 clone，缺就 fetch 一次。PR 以外（push 到 main）沒有「變更」可比，回 None（呼叫端略過）。"""
+    for candidate in (explicit, os.environ.get("PR_BASE_SHA"), "origin/main"):
         if not candidate:
             continue
         if not _rev_exists(candidate):
             subprocess.run(["git", "fetch", "--depth=1", "origin", candidate], capture_output=True)
         if _rev_exists(candidate):
             return candidate
-    if os.environ.get("CI") and not os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA"):
+    if os.environ.get("CI") and not os.environ.get("PR_BASE_SHA"):
         return None
     raise RuntimeError(
-        "找不到可比對的基準版本（--base-ref、CI_MERGE_REQUEST_DIFF_BASE_SHA、origin/main 都不在）：跑不了的守門不算通過"
+        "找不到可比對的基準版本（--base-ref、PR_BASE_SHA、origin/main 都不在）：跑不了的守門不算通過"
     )
 
 
@@ -192,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[check-cnpg-storage] ERROR: {exc}", file=sys.stderr)
         return 2
     if base_ref is None:
-        print("[check-cnpg-storage] SKIP: 不是 merge-request pipeline，沒有「變更」可比對。")
+        print("[check-cnpg-storage] SKIP: 不是 pull request，沒有「變更」可比對。")
         return 0
     root = Path(
         subprocess.run(

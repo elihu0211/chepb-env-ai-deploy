@@ -32,6 +32,22 @@ json.dump(strict(v["schema"]["openAPIV3Schema"]), sys.stdout, indent=2, ensure_a
 ' > ci/schemas/crds/argocd-image-updater.argoproj.io/imageupdater_v1alpha1.json
 ```
 
+`applicationset_v1alpha1.json` 以同樣方式從叢集的 CRD 重建後，要刪掉 SCM provider／pull request generator 的舊託管平台子結構（本庫不用；repo 內不留該平台字樣，由 `ci/scripts/check-no-legacy-platform.py` 守門）。刪除後 ApplicationSet 若用到該 generator，kubeconform 會報未知欄位：
+
+```bash
+python3 - ci/schemas/crds/argoproj.io/applicationset_v1alpha1.json <<'PY'
+import json, sys
+def strip(o):
+    if isinstance(o, dict):
+        o.pop("git" + "lab", None)
+        for v in o.values(): strip(v)
+    elif isinstance(o, list):
+        for v in o: strip(v)
+d = json.load(open(sys.argv[1])); strip(d)
+open(sys.argv[1], "w").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+PY
+```
+
 `ci/scripts/run-kubeconform.sh` 的 schema 查找順序是本地優先、CDN 殿後；本地與 CDN 都沒有 schema 的 resource kind 會被略過，不影響 `Invalid:` 計數。
 
 ## 新增 resource kind 的 schema

@@ -1,9 +1,9 @@
-// Renovate 設定：追蹤本庫清單裡的第三方映像與 Argo CD Application 的 Helm chart 版本。
+// Renovate 設定：追蹤本庫清單裡的第三方映像、Argo CD Application 的 Helm chart 版本與 workflow 的 GitHub Actions。
 // 驗證：renovate-config-validator --strict renovate.jsonc（CI job：renovate-config）。
 //
-// 執行者不是本庫：程式碼庫（thuaisse-lab/chepb-1150011621）的每週排程 renovate job 以 autodiscover 掃到本庫，
-// 令牌與排程都在那邊（security/docs/renovate-operations.md），本庫只放設定。要讓它掃到本庫，程式碼庫的
-// RENOVATE_AUTODISCOVER_FILTER 必須含 thuaisse-lab/chepb-deploy；本庫已有設定檔，所以不會出 onboarding MR。
+// 執行者是倉庫上安裝的 Renovate GitHub App（排程、令牌都在 App 端），本庫只放設定；
+// 本庫已有設定檔，所以不會出 onboarding PR。platformAutomerge 要倉庫設定開啟 Allow auto-merge，
+// 且 main 的 ruleset 以 ci-ok 為必要檢查，否則 PR 會在檢查完成前就合併。
 //
 // 合併進 main 的下場：staging 立即同步；prod 要等下一次 promote-prod，且 promote 會一次帶上自上次晉升以來
 // main 上的全部改動（含這裡合併的）。所以自動合併只開給低風險類別，其餘一律人工看過再合併。
@@ -13,20 +13,21 @@
   ],
   "dependencyDashboard": false,
   "timezone": "Asia/Taipei",
-  // 與程式碼庫相同：窗口落在其週排程 pipeline 觸發之前（不用 schedule:weekly，理由見該庫 renovate.jsonc）。
+  // Renovate App 平時待命，這個窗口限制它只在週一清晨開 PR（已開的 PR 照常 rebase、合併）。
   "schedule": ["before 6am on Monday"],
   "labels": ["renovate", "dependencies"],
   // 只要 CI 測試通過即由 platformAutomerge 自動合併進 main（staging 立即同步）
   "automerge": true,
   "platformAutomerge": true,
   "minimumReleaseAge": "3 days",
-  // 只開這兩個 manager：
+  // 只開這三個 manager：
   // - kubernetes：清單裡寫死 tag／digest 的 `image:`。
   // - argocd：Application 的 Helm chart `targetRevision`。
+  // - github-actions：workflow 的 `uses:`，一律釘 commit SHA 並註解版本（config:best-practices 含 pinGitHubActionDigests）。
   // kustomize 不開：它讀的是 overlay `images:`，那裡全是專案自建映像，由 Image Updater（staging）與
-  // promote-prod（prod）寫入，Renovate 不該碰。dockerfile／gitlabci 不開：本庫沒有 Dockerfile，
-  // CI 工具映像（IMG_*）寫在變數裡、內建 gitlabci manager 讀不到，也不在這次範圍。
-  "enabledManagers": ["kubernetes", "argocd"],
+  // promote-prod（prod）寫入，Renovate 不該碰。dockerfile 不開：本庫沒有 Dockerfile，
+  // CI 工具映像（ci/tool-images.env）不在追蹤範圍：promtool 要跟叢集的 Prometheus 同版，trivy 要跟程式碼庫同版，由人升。
+  "enabledManagers": ["kubernetes", "argocd", "github-actions"],
   "kubernetes": {
     // 無預設檔案樣式，必須自己指定。clusters/ 不放 workload，不用掃。
     "managerFilePatterns": ["/^(apps|infrastructure)/.+\\.ya?ml$/"]

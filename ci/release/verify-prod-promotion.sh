@@ -11,8 +11,8 @@ set -euo pipefail
 #
 # exit：0 全過；1 退步（已自動回退，或 SMOKE_AUTO_ROLLBACK=false 而未回退）；2 自動回退本身失敗、或 smoke 沒產出結果，
 #       都要人立刻處理；3 只有晉升前就有的失敗（沒回退，prod 是新版但這些項目沒被驗證到）。
-# 由 publish-prod-promotion.sh 從它複製的工具目錄呼叫（之後的 checkout 會換掉工作樹裡的腳本）；
-# 需要環境變數 PROMOTE_LIVE（晉升前的 tag）、verify 還要 PROMOTE_TAG（這次建的 tag）。
+# baseline 由 publish-prod-promotion.sh 從它複製的工具目錄呼叫（之後的 checkout 會換掉工作樹裡的腳本），verify 由
+# promote-prod.yml 的下一個 step 直接呼叫；需要環境變數 PROMOTE_LIVE（晉升前的 tag）、verify 還要 PROMOTE_TAG（這次建的 tag）。
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -119,13 +119,13 @@ case "$rc" in
 esac
 
 if [ "${SMOKE_AUTO_ROLLBACK:-true}" != true ]; then
-  echo "SMOKE_AUTO_ROLLBACK=false：不自動回退。要回退請在 main pipeline 按 rollback-prod。" >&2
+  echo "SMOKE_AUTO_ROLLBACK=false：不自動回退。要回退請手動執行 rollback-prod workflow。" >&2
   exit 1
 fi
 echo "== ${TAG} 退步，自動回退到晉升前正在上線的 ${LIVE:?}（rollback-prod）=="
 # 明確指名 ${LIVE}：rollback-prod 預設回到「上一次晉升」，手動回退過再晉升時那可能是當初被退掉的壞版本。
 if ! bash "$HERE/rollback-prod.sh" "$LIVE"; then
-  echo "ERROR: 自動回退失敗，${TAG} 仍在 prod。立刻按 rollback-prod，或在要回去的 commit 上手動建更高版號的 tag（docs/promote-prod.md）。" >&2
+  echo "ERROR: 自動回退失敗，${TAG} 仍在 prod。立刻執行 rollback-prod workflow，或在要回去的 commit 上手動建更高版號的 tag（docs/promote-prod.md）。" >&2
   exit 2
 fi
 ROLLBACK_SETTLE="${SMOKE_ROLLBACK_SETTLE_SECONDS:-420}"

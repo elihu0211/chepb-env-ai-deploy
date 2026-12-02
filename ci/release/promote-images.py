@@ -14,7 +14,7 @@ staging 的 `images:` 由 Argo CD Image Updater 寫入，是已在 staging 上�
   promote-images.py --scan-refs <kustomization.yaml>
       每行印「<name> <repo>@<digest>」，只列 SCANNED_IMAGES（container scan 的對象）。
   promote-images.py --table <kustomization.yaml>
-      印 Markdown 表格（映像、newName、tag@digest），給 GitLab Release 的 description。
+      印 Markdown 表格（映像、newName、tag@digest），給 GitHub Release 的 description。
   promote-images.py --selftest
 """
 

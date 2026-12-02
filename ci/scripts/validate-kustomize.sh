@@ -3,9 +3,9 @@
 # Fails CI if any overlay cannot build (YAML error, missing resource,
 # strategic merge conflict, duplicate keys, etc.).
 #
-# Always-run on every MR and main push (no `changes:` filter), because
-# MR pipelines diff against the merge base, not target HEAD — concurrent
-# main commits could break overlays without our MR touching them.
+# Always-run on every PR and main push (no paths filter), because
+# PR checks run against the merge result, not target HEAD — concurrent
+# main commits could break overlays without our PR touching them.
 #
 # Discovery（依目錄慣例與 Application 動態找，不 hardcode 清單）：
 #   1. 環境級 overlay：apps/overlays/<env>、infrastructure/overlays/<env>。
@@ -15,7 +15,7 @@
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-ROOT="${CI_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
+ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
 if [ -x /usr/bin/find ]; then

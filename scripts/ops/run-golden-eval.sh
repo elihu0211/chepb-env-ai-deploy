@@ -227,8 +227,7 @@
 #
 #
 # 為什麼是手動而不是 CI：
-#   CI runner 全都在 staging 叢集外——專案專屬 runner 是 Win11 主機上的
-#   windows-docker-thin，其餘是 GitLab.com 雲端共享 runner，叢集內查無任何 runner。
+#   CI runner（GitHub-hosted）全都在 staging 叢集外，叢集內查無任何 runner。
 #   要讓 CI 跑這個評估，得把叢集憑證交給外部 runner；而全量要跑約 80 分鐘，也不符合 CI 的
 #   job timeout 與 runner 佔用模型。
 #   CI 端只保留 test-llm-quality-guard（判分算子與 prompt 模板的靜態守門，約 3 秒）。

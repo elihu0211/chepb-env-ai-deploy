@@ -3,7 +3,7 @@
 #
 # 結束碼：0 全部乾淨；1 有未豁免的可修復漏洞；2 有映像掃不起來（拉取失敗等，視為掃描本身壞掉）。
 # 循序執行：trivy 的 cache 一次只允許一個 process 存取。
-# 豁免：TRIVY_IGNOREFILE 指到的檔案（CI 設定）；本庫目前沒有第三方映像的 CVE 豁免，檔案不存在就是不豁免。
+# 豁免：TRIVY_IGNOREFILE 指到的檔案；本庫目前沒有第三方映像的 CVE 豁免，檔案不存在就是不豁免。
 #
 # 自測：sh ci/scripts/scan-deployed-images.sh --selftest（以假的 trivy 驗結束碼對應）
 set -eu
@@ -77,4 +77,4 @@ FAKE
 fi
 
 list="${1:?usage: scan-deployed-images.sh <image-list> | --selftest}"
-scan "$list" "$CI_PROJECT_DIR/trivy-deployed-images"
+scan "$list" trivy-deployed-images

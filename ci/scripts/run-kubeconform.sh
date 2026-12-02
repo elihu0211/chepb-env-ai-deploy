@@ -1,5 +1,5 @@
 #!/bin/sh
-# kubeconform 驗證腳本 — 由 CI（kubeconform job）與本機共用。
+# kubeconform 驗證腳本 — 由 CI（ci.yml 的 kubeconform 步驟）與本機共用。
 # 用 /bin/sh（POSIX）而非 bash，因 CI image（yannh/kubeconform:*-alpine）無 bash。
 # Usage: run-kubeconform.sh <rendered-dir>
 #
@@ -30,7 +30,7 @@
 #   - 真正 bad manifest → Invalid: N → exit 1
 #   - 若有 CDN 錯誤，印出 WARNING 讓日誌可查
 #
-# 長期：CI 有 kubeconform schema cache（見 .gitlab-ci.yml），warm 後不依賴 CDN。
+# 長期：新增 resource kind 時把 schema vendor 進 ci/schemas/（見 ci/schemas/README.md），不依賴 CDN。
 #
 # schema-location 順序＝本地 vendor 先（core 後 CRD）、CDN 殿後：
 #   - 本 repo 目前用到的 46 種 resource kind 中 44 種已 vendor → 本地 200，0 網路

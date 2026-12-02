@@ -263,7 +263,7 @@ def check_postgres_image(contract: dict[str, Any], cluster_text: str) -> list[st
     if match.group(1) != expected:
         return [
             f"Postgres Cluster 的 imageName {match.group(1)} != 應用測試所用的映像 {expected}。"
-            "兩處必須是同一張；Renovate 會一起升級，手動升級時連同 .gitlab-ci.yml 的 IMG_CNPG_POSTGRES 與契約一起改"
+            "兩處必須是同一張；Renovate 會一起升級，手動升級時連同應用契約一起改"
         ]
     return []
 

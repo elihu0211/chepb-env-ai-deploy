@@ -1,0 +1,62 @@
+# prod 回退：回到目前上線內容所屬那次晉升的前一次晉升（或 input 指定的 tag），在那個 commit 建一個更高 patch 的
+# prod/v* tag（roll-forward），Argo CD 追最高版本，建 tag 即生效；不動既有 tag。不重跑掃描：回到的是先前發過的內容。
+# 版號規則見 ci/release/prod_tags.py 與 docs/promote-prod.md。
+# 同 promote-prod：只能手動觸發、只能從 main 執行、執行者受限、綁 environment production；建 tag 只有 CI App 的權杖做得到。
+# secrets：CI_APP_ID／CI_APP_PRIVATE_KEY（CI App：contents 寫入）。
+name: rollback-prod
+run-name: ${{ inputs.dry_run && 'rollback-prod（dry-run）' || 'rollback-prod' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: 要回去的 tag（prod/vX.Y.Z）；留空＝回到目前上線內容所屬晉升的前一次晉升
+        type: string
+        default: ''
+      dry_run:
+        description: dry-run：只印出會建什麼 tag，不建 tag、不留部署紀錄
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  rollback:
+    if: ${{ github.ref == 'refs/heads/main' && (github.actor == github.repository_owner || contains(fromJSON(vars.PROMOTERS || '[]'), github.actor)) }}
+    environment: ${{ inputs.dry_run && 'production-dry-run' || 'production' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: python3 -c 'import yaml' 2> /dev/null || sudo apt-get install -y -q python3-yaml
+
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: 設定 git 身分與認證
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: bash ci/release/ci-git-auth.sh
+
+      - name: 回退
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ROLLBACK_DRY_RUN: ${{ inputs.dry_run }}
+          TO: ${{ inputs.to }}
+        run: bash ci/release/rollback-prod.sh "$TO"

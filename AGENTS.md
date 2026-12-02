@@ -8,8 +8,8 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 
 - **本庫**：chepb 租戶的清單——應用工作負載（`apps/`）、租戶自管的資料層與網路（`infrastructure/`）、本庫在各叢集的 Argo CD 物件（`clusters/`），以及驗證它們的門禁（`ci/`、`tests/`）。
 - **不在本庫**：
-  - 應用程式碼、映像建置：程式碼庫 [`thuaisse-lab/chepb-1150011621`](https://gitlab.com/thuaisse-lab/chepb-1150011621)。
-  - 叢集範圍的共用物件（Argo CD 本身、CNI、Gateway、cert-manager、CNPG operator、監控堆疊、平台告警）：`thuaisse-lab/cluster-deploy`。
+  - 應用程式碼、映像建置：程式碼庫 [`KMENV/chepb-env-ai`](https://github.com/KMENV/chepb-env-ai)（映像在 `ghcr.io/kmenv/chepb-env-ai/*`）。
+  - 叢集範圍的共用物件（Argo CD 本身、CNI、Gateway、cert-manager、CNPG operator、監控堆疊、平台告警）：`cluster-deploy`。
 - **契約方向**：應用側的事實（上傳上限、測試用 Postgres 映像、metrics、必要設定鍵）只經應用契約取得，契約隨映像發布（OCI label `tw.gov.chepb.deploy-contract`），門禁讀 overlay `images:` 所引用的那張映像。`_app_contract.CONTRACT_OVERLAYS` 列出的 app overlay 各驗它自己引用的那張 backend 映像（`ci/scripts/_app_contract.py`）。門禁不讀程式碼庫的檔案，也不讀程式碼庫 `main`（與上線的映像版本錯位）；映像沒有 label 就紅。
 
 ## 目錄
@@ -22,7 +22,8 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
 | `capacity/` | 叢集容量 profile（ResourceQuota 的唯一真相） |
 | `ci/scripts/`、`ci/security/`、`ci/schemas/` | 部署門禁、trivy 設定豁免政策（`ci/security/trivy-ignore.rego`）與 kubeconform 用的 vendored schema；路徑常數只在 `ci/scripts/_paths.py` |
-| `ci/release/` | 本庫 CI 的發布腳本：兩區機密重新封裝、prod 晉升與回退（`promote-prod`、`rollback-prod`） |
+| `.github/workflows/` | CI（`ci`）、每週映像稽核（`audit`）、機密重新封裝（`reseal-secrets`）、prod 晉升與回退（`promote-prod`、`rollback-prod`）；倉庫設定見 [`docs/github-settings.md`](docs/github-settings.md) |
+| `ci/release/` | 上述 workflow 呼叫的發布腳本：機密重新封裝、prod 晉升與回退 |
 | `tests/prometheus-rules/` | PrometheusRule 的 promtool 單元測試 |
 | `scripts/ops/`、`scripts/keycloak-bootstrap/` | 叢集操作腳本、Keycloak 管理 client 與初始管理員的冪等建立 |
 
@@ -39,7 +40,7 @@ chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單。目
 ```bash
 kubectl kustomize apps/overlays/staging            # 渲染單一 overlay
 bash ci/scripts/validate-kustomize.sh              # 建置全部 build root
-bash ci/scripts/run-deploy-gates.sh                # 部署門禁（含各守門 --selftest；讀映像 label 需要已登入的 glab）
+bash ci/scripts/run-deploy-gates.sh                # 部署門禁（含各守門 --selftest；讀映像 label 需要 GHCR_TOKEN，或 gh auth refresh -s read:packages 後的 gh）
 RENDER_OUT=rendered bash ci/scripts/validate-kustomize.sh && sh ci/scripts/run-kubeconform.sh rendered/
 kube-linter lint --config .kube-linter.yaml rendered/
 trivy config --severity CRITICAL,HIGH --exit-code 1 --ignore-policy ci/security/trivy-ignore.rego rendered/
@@ -55,8 +56,8 @@ uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 pr
 - **機密一律封印**：Secret 以 SealedSecret 進版控；明文來源以 SOPS 加密（`.sops.yaml`），編輯後用 `scripts/ops/reseal-secrets.sh <env>` 重新封裝。不提交明文。
 - **容量**：只改 `capacity/<cluster>.yaml`，ResourceQuota 的 `hard` 由 `check-*-quota-headroom.py --write` 寫回，見 [`capacity/README.md`](capacity/README.md)。
 - 升級含 CRD 的 Helm chart 時，先更新 CRD，再升級 operator。
-- **chart 升版 MR 的綠燈要有意義**：Application 的 `chart:` 來源由叢集上的 repo-server 渲染，kustomize 門禁看不到；`check-helm-chart-render.py` 在 MR 階段用同一份 values `helm template`，渲染失敗（缺 CRD、values 結構改版）就擋下。資料層與狀態型 chart 的大版本仍須人工合併，並先在 staging 驗證（`renovate.jsonc`）。
-- **第三方映像與 Helm chart 版本由 Renovate 追蹤**（`renovate.jsonc`，由程式碼庫的每週排程 job 執行，大版本要在 Dependency Dashboard 勾選）。專案自建映像、LiteLLM（只釘 digest）與 `bitnamilegacy` 刻意排除；CNPG `imageName`、CI 的 `IMG_*` 不在追蹤範圍。Renovate 合併進 `main` 的改動同樣要等下一次晉升才進 prod。
+- **chart 升版 PR 的綠燈要有意義**：Application 的 `chart:` 來源由叢集上的 repo-server 渲染，kustomize 門禁看不到；`check-helm-chart-render.py` 在 PR 階段用同一份 values `helm template`，渲染失敗（缺 CRD、values 結構改版）就擋下。資料層與狀態型 chart 的大版本仍須人工合併，並先在 staging 驗證（`renovate.jsonc`）。
+- **第三方映像與 Helm chart 版本由 Renovate 追蹤**（`renovate.jsonc`，由倉庫上的 Renovate GitHub App 執行；本庫 workflow 的 GitHub Actions 一併追蹤並釘 commit SHA）。專案自建映像、LiteLLM（只釘 digest）與 `bitnamilegacy` 刻意排除；CNPG `imageName`、CI 工具映像（`ci/tool-images.env`）不在追蹤範圍。Renovate 合併進 `main` 的改動同樣要等下一次晉升才進 prod。
 
 ## Safety
 
@@ -65,5 +66,5 @@ uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 pr
 
 ## Done when
 
-- `validate-kustomize.sh` 與 `run-deploy-gates.sh` 全綠，MR pipeline（`validate`、`kubeconform`、`kube-linter`、`trivy-config`、`promtool-rules`，動到 `renovate.jsonc` 時加 `renovate-config`）全綠。
+- `validate-kustomize.sh` 與 `run-deploy-gates.sh` 全綠，PR 的 `ci-ok`（匯總 `validate`：建置、門禁、kubeconform、kube-linter、trivy config、promtool；動到 `renovate.jsonc` 時加 `renovate-config`）全綠。
 - 只搬動或重構、不打算改變叢集狀態時：改動前後各 build root 的 `kubectl kustomize` 輸出逐位元組相同（`RENDER_OUT=… bash ci/scripts/validate-kustomize.sh` 兩次後 `diff -r`）。

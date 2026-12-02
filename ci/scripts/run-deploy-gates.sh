@@ -28,6 +28,17 @@ fi
 # shellcheck source=ci/scripts/_run_checks_lib.sh
 source "$REPO_ROOT/ci/scripts/_run_checks_lib.sh"
 
+# 要讀映像 registry 的守門（應用契約、釘 digest 映像存在性）。映像還在舊 registry 的切換期間，ghcr.io 讀不到它們，
+# workflow 以 SKIP_REGISTRY_GATES=1 明示略過（log 與 annotation 都看得到）；映像改引用 ghcr.io 之後拿掉那個變數。
+run_registry_check() {
+  if [ "${SKIP_REGISTRY_GATES:-}" = 1 ]; then
+    echo "  ⏭ [$1] SKIPPED（SKIP_REGISTRY_GATES=1：映像尚未搬到 ghcr.io）"
+    echo "::warning title=守門被略過::$1 需要讀 ghcr.io 的映像，切換完成前不執行"
+  else
+    run_check "$@"
+  fi
+}
+
 # 0. 守門自測：會靜默失效的是守門的模型邊界，各腳本以 --selftest 釘住。判準是「檔案裡出現
 #    --selftest」，新增守門不必登記；只在註解提到卻沒實作的會失敗，刻意如此。
 #    run-*.sh 是呼叫別人的 runner，檔內的 --selftest 是傳給別人的旗標，排除。
@@ -56,9 +67,9 @@ run_check "Manifest ConfigMap References" python3 ci/scripts/check-manifest-refs
 # APP_OVERLAYS／INFRA_OVERLAYS，各腳本自己宣告適用哪一份；不要在這裡另貼一份路徑
 # （影子拷貝跟腳本介面跑不同步，曾直接把 gate 打壞，2026-09-09）。
 run_check "NetworkPolicy Capability Labels" python3 ci/scripts/check-np-capability-labels.py
-run_check "Workload Connection Labels" python3 ci/scripts/check-workload-connection-labels.py
+run_registry_check "Workload Connection Labels" python3 ci/scripts/check-workload-connection-labels.py
 # 轉換期安全：需要一個基準版本才有意義，CI 淺 clone 下由腳本自行解析
-# （CI_MERGE_REQUEST_DIFF_BASE_SHA → origin/main），非 MR pipeline 會明示 SKIP。
+# （PR_BASE_SHA → origin/main），非 PR 的執行（push 到 main）會明示 SKIP。
 run_check "NetworkPolicy Transition Safety" python3 ci/scripts/check-np-transition-safety.py
 run_check "HTTPRoute NP Ingress" python3 ci/scripts/check-httproute-np-ingress.py "$REPO_ROOT"
 # 前端 CSP 只由 Gateway 送出，兩區各寫一份：兩區必須相同，script-src 含 'wasm-unsafe-eval'（pdf.js 的
@@ -88,11 +99,13 @@ run_check "ServiceMonitor Targets" python3 ci/scripts/check-servicemonitor-targe
 # staging `images:` 裡沒有工作負載在用的條目，kustomize 不報錯，但 promote-prod 會去 registry 解析它的 tag，
 # tag 不在就整支晉升 404（2026-11-05 gotenberg）。
 run_check "Dead Image Overrides" python3 ci/scripts/check-dead-image-overrides.py
+# repo 內不得再出現舊託管平台的字樣（文件、註解、檔名都算）；切換日前仍待處理的檔案列在腳本的 PENDING_CUTOVER。
+run_check "No Legacy Platform References" python3 ci/scripts/check-no-legacy-platform.py
 
 # 3.5 應用契約：清單必須滿足各 overlay 所引用映像的契約。
-run_check "App Deploy Contract" python3 ci/scripts/check-app-deploy-contract.py
-# 釘 digest 的本專案映像必須仍在 registry（pod 拉的是 digest；2026-10-12 事故）。認證同應用契約。
-run_check "Pinned Image Digests Exist" python3 ci/scripts/check-pinned-image-digests-exist.py
+run_registry_check "App Deploy Contract" python3 ci/scripts/check-app-deploy-contract.py
+# 釘 digest 的本專案映像必須仍在 registry（pod 拉的是 digest；2026-10-12 事故）。認證同應用契約（`GHCR_TOKEN`，見 _registry.py）。
+run_registry_check "Pinned Image Digests Exist" python3 ci/scripts/check-pinned-image-digests-exist.py
 
 # golden eval Job 範本的 env／標籤／掛載由 overlay replacements 從 chepb-backend 複製，
 # 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。

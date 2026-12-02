@@ -5,7 +5,7 @@
 - 晉升（promote-prod）：minor 加一、patch 歸零。初始 `prod/v0.0.0` 是 prod 切換到本庫時的內容。
 - 回退（rollback-prod）：在要回去的 commit 上建一個更高的 patch（roll-forward），不移動、不刪除任何既有 tag。
   要回去的是「目前上線內容所屬的那次晉升」的前一次晉升。
-tag 一經建立就不動（tag ruleset `prod/*`：只有 CI App 能建，禁止更新與刪除）。
+tag 一經建立就不動（tag ruleset `prod/*`：禁止更新與刪除）。
 
 用法：讀 `git ls-remote --tags origin 'refs/tags/prod/v*'` 的輸出（stdin）。
   prod_tags.py current    → 「<tag> <commit>」：目前上線的（最高版本）

@@ -5,6 +5,7 @@
 | 文件 | 類型 | 適用 |
 |------|------|------|
 | [argocd-repository.md](argocd-repository.md) | 操作指南 | staging、prod：Argo CD 讀取本庫的 deploy key、staging Image Updater 的 registry 憑證 |
+| [cutover-github.md](cutover-github.md) | 操作指南 | staging、prod：一次性切換手冊——Argo CD 改讀 GitHub、映像改到 ghcr.io、prod 切換 tag，每步附驗證與回退 |
 | [github-settings.md](github-settings.md) | 參考 | 倉庫設定：workflow 依賴的 secret（只有 `GHCR_TOKEN`）、ruleset、environment、repo 設定 |
 | [promote-prod.md](promote-prod.md) | 操作指南 | prod：晉升（`prod/v*` tag 與版號）、掃描把關在哪裡、回退、dry-run |
 | [reseal-prod-secret.md](reseal-prod-secret.md) | 操作指南 | staging、prod：更新應用機密並在本機重新封裝 |

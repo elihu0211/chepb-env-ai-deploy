@@ -1,12 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 讓後續的 git 以 CI App 的身分推送：GH_TOKEN 是 actions/create-github-app-token 的輸出，APP_SLUG 是它的 app-slug 輸出。
-# 用 App 權杖（不是 GITHUB_TOKEN）推的 commit、tag 與開的 PR 才會觸發其他 workflow。
-# 權杖一小時過期，長流程（晉升）每個階段各換一次，所以不交給 actions/checkout 的 persist-credentials。
-: "${GH_TOKEN:?}" "${APP_SLUG:?}"
+# 讓同一個 job 之後的步驟以內建 GITHUB_TOKEN 推送、並以 github-actions[bot] 的身分提交（docs/decisions.md D22）。
+# GH_TOKEN 是 `${{ github.token }}`，job 要有 `permissions: contents: write`。
+#
+# 憑證與提交身分寫進 $GITHUB_ENV：只存在於後續步驟的環境變數，不寫進 .git/config。
+# 部署門禁的容器會掛載工作樹，但 docker run 只轉傳它點名的變數，所以容器看不到權杖。
+#
+# GITHUB_TOKEN 推的 commit 與 tag 不會觸發其他 workflow（GitHub 的設計）：晉升的 commit 不會跑 ci，
+# 驗證由 publish-prod-promotion.sh 在推送前自己做。
+: "${GH_TOKEN:?}" "${GITHUB_ENV:?}"
 credential="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
 echo "::add-mask::${credential}"
-git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ${credential}"
-git config --local user.name "${APP_SLUG}[bot]"
-git config --local user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+bot_email='41898282+github-actions[bot]@users.noreply.github.com'
+{
+  echo "GIT_CONFIG_COUNT=1"
+  echo "GIT_CONFIG_KEY_0=http.https://github.com/.extraheader"
+  echo "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic ${credential}"
+  echo "GIT_AUTHOR_NAME=github-actions[bot]"
+  echo "GIT_AUTHOR_EMAIL=${bot_email}"
+  echo "GIT_COMMITTER_NAME=github-actions[bot]"
+  echo "GIT_COMMITTER_EMAIL=${bot_email}"
+} >> "$GITHUB_ENV"

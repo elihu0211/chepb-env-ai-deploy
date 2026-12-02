@@ -3,7 +3,7 @@
 # PR 與 main push 都跑；promote-prod 以 workflow_call 對它要發的 commit 再跑一次。
 # 工具以 digest 釘選的映像執行（ci/tool-images.env），版本與本機、叢集一致，不吃 runner 預裝的版本。
 # 一個 job 做完建置、守門與全部 lint（共用同一份 rendered/，不必傳 artifact）；失敗的步驟不擋後面的步驟，
-# 一輪就看到全部紅燈。ci-ok 是匯總：branch ruleset 的必要檢查只要設它一個。
+# 一輪就看到全部紅燈。ci-ok 是匯總：PR 看它一個就知道全部是否通過（main 不設必要檢查，見 docs/github-settings.md）。
 name: ci
 
 on:

@@ -33,7 +33,7 @@ prod 的另一種做法是 SSH＋**唯讀** deploy key（形式 `git@github.com:
    ```
 
 2. GitHub → 本庫 → Settings → Deploy keys → Add deploy key：貼上 `chepb-deploy-key.pub`，**勾選 Allow write access**。
-3. Settings → Rules → `main` 的 ruleset：把這把 deploy key 加進繞過清單，否則 Image Updater 寫回被拒（[github-settings.md](github-settings.md)）。這把 key 能推 `main`，但 prod 只追 `prod/*` tag（只有 CI App 建得了），碰不到 prod（[decisions.md](decisions.md) D2）。
+3. 不需要任何 ruleset 繞過設定：`main` 不設「必須經 PR」或「必要檢查」，這把 key 可以直接推（[github-settings.md](github-settings.md)）。它能推 `main` 與 tag，而 prod 只追 `prod/v*` tag、`prod/*` 的建立不限身分（只禁止更新與刪除），所以保護依賴這把 key 只存在 staging 叢集（[decisions.md](decisions.md) D2、D22）。
 4. 建立 repository Secret（名稱與舊 host 的 `repo-chepb-deploy` 不同，兩個並存直到切換完成）：
 
    ```bash
@@ -101,7 +101,7 @@ kubectl --context twcc-prod -n argocd label secret repo-chepb-deploy-github argo
 
 先加新、驗證、再移舊，中間不會斷線。
 
-1. 依該環境的步驟產生新金鑰對並登錄（staging 勾 write 與 `main` ruleset 繞過；prod 若用 SSH 不勾 write）。
+1. 依該環境的步驟產生新金鑰對並登錄（staging 勾 write；prod 若用 SSH 不勾 write）。
 2. 以 `--dry-run=client -o yaml | kubectl apply -f -` 改寫 `repo-chepb-deploy-github`，`kubectl label … --overwrite` 補標籤。
 3. 驗證 `repo list` 為 `Successful`。
 4. 在 GitHub 移除舊公鑰，刪除本機金鑰檔。

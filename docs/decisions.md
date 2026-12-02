@@ -9,7 +9,7 @@ applies-to: staging, prod
 
 ## D1 prod 以 CI 守門取代人工核准
 
-- 狀態：已採用（2026-11-04）
+- 狀態：已採用（2026-11-04）；第 2、3 點（晉升時掃描、分支 pipeline）由 D22 取代
 - 背景：本庫的 MR 一律 squash auto-merge，由 AI 開、AI 合併。
 - 決定：prod 的晉升不設人工核准、不設 CODEOWNERS。按下 `promote-prod`（D6）之後由原生工具把關，任何一項失敗就不發：
   1. digest 解析：每張映像釘成 `<tag>@<digest>`，解析不到就停（D3）。
@@ -21,7 +21,7 @@ applies-to: staging, prod
 
 ## D2 staging Image Updater 的寫入權與 prod 隔離
 
-- 狀態：已採用（2026-11-04）；平台機制由 D21 取代
+- 狀態：已採用（2026-11-04）；平台機制由 D21 取代；建 tag 的限制由 D22 放寬
 - 背景：Image Updater 以有寫入權、被 `main` 保護放行的 deploy key 直接 push `main`；分支保護不分路徑。
 - 決定：prod 的一切（`chepb-root` 與工作負載）只追 `prod/v*` tag（D5），`main` 上的 commit 進不了 prod。`prod/*` 是受保護的 tag，只有指定身分能建立，deploy key 不能。隔離由 Argo CD 的 tag tracking 與 tag 保護從結構上成立，不靠事後檢查。
 - 被否決：在 `main` 加 CI 守門檢查 Image Updater 的 commit 路徑（事後偵測、可被偽造作者繞過；在 tag 追蹤之下已不需要）；Image Updater 寫回到獨立分支再開 MR（staging 就不再自動上線）。
@@ -242,7 +242,7 @@ applies-to: staging, prod
 
 ## D21 本庫由 GitHub 託管，CI 與晉升改用 GitHub Actions
 
-- 狀態：已採用（2026-12-02）；取代 D2、D6 中與託管平台綁定的機制（權限、手動 job、受保護的 tag 與 environment、Release），其餘決定不變
+- 狀態：已採用（2026-12-02）；取代 D2、D6 中與託管平台綁定的機制（權限、手動 job、受保護的 tag 與 environment、Release），其餘決定不變。第 3 點「建 `prod/*` tag 只有 CI App 做得到」、第 4 點（晉升 PR）、第 5 點（權杖）由 D22 取代
 - 背景：本庫與程式碼庫改由 GitHub 託管，映像改放 ghcr.io。原本的 CI 用的是原託管平台的 pipeline、job token、push option 與 protected 設定，全部要換成 GitHub 的對應物；且倉庫公開，workflow 的權限要比私有倉庫收得更緊。
 - 決定：
   1. **CI**：`.github/workflows/`。`ci` 在 PR 與 `main` 驗證清單，工具以釘 digest 的映像執行（`ci/tool-images.env`）；`ci-ok` 是匯總，ruleset 的必要檢查只設它。`audit` 每週重掃已部署的映像。
@@ -260,3 +260,31 @@ applies-to: staging, prod
   - 用個人 PAT 取代 CI App 寫回（綁個人、離職即失效、權限過大）；
   - 沿用平台中性的 `scripts/ci/lib/` 式分層（本庫只在一個平台上跑，分層只增加間接層）；
   - 用 `GITHUB_TOKEN` 寫回並以 `workflow_run` 補觸發 `ci`（多一層觸發鏈，晉升 PR 的必要檢查仍然不會自動出現）。
+
+## D22 CI 收斂到只需要 `GHCR_TOKEN`：不用 GitHub App，機密改手動封裝，晉升直接推 `main`
+
+- 狀態：已採用（2026-12-02）；取代 D21 的第 3 點「建 `prod/*` tag 只有 CI App 做得到」、第 4 點（晉升 PR）、第 5 點（權杖），以及 D1 的第 2、3 點（晉升時掃描、分支 pipeline）
+- 背景：D21 的設計靠一個 GitHub App（App 設定、private key、兩個 secrets、兩個 ruleset 的繞過清單）、`SOPS_AGE_KEY`、`SEALED_SECRETS_CERT_PROD`、`APP_REPO_TOKEN`，另加 `GHCR_TOKEN`。方針是走主流、最小化，不依賴 GitHub App、組織 owner 設定或一堆自訂 secrets（程式碼庫的 autofix 也因為需要 App 而整個移除）。逐一核對各項實際用途：
+  - CI App：只為了「推出去的東西要能觸發 `ci`」——開晉升 PR、設 auto-merge、建 tag、推機密封裝的 commit。
+  - `SOPS_AGE_KEY`、`SEALED_SECRETS_CERT_PROD`：只給 `reseal-secrets`。機密很少改，卻要把 age 私鑰放進 CI。
+  - `APP_REPO_TOKEN`：只為了晉升時讀程式碼庫（私有）的掃描豁免檔，重跑一次程式碼庫 `build` 已對同一組映像跑過的 container scan。
+  - `GHCR_TOKEN`：映像是私有的，部署倉在個人帳號，`GITHUB_TOKEN` 讀不到別的倉庫的套件，沒有更簡單的取得方式，保留。
+- 決定：
+  1. **不用 GitHub App**，只用內建 `GITHUB_TOKEN`；需要寫入的兩個 job（`promote-prod`、`rollback-prod`）以 `permissions: contents: write` 提升，其餘 workflow 維持唯讀。
+  2. **機密重新封裝改手動**：移除 `reseal-secrets` workflow 與 `ci/release/reseal-app-secret-commit.sh`，只留本機的 `scripts/ops/reseal-secrets.sh <env>`（[reseal-prod-secret.md](reseal-prod-secret.md)）。age 私鑰與 prod 的公鑰憑證不再進 CI。
+  3. **晉升直接推 `main`，不開 PR**：job 內以最新的 `main` 為底做出晉升 commit，在這個 commit 上跑 `validate-kustomize.sh` 與 `run-deploy-gates.sh`，通過後把 commit 與 `prod/vX.Y.Z` 用一次 atomic push 推出；`main` 在驗證期間前進就從新的 `main` 重做並重新驗證（最多 3 次）。`GITHUB_TOKEN` 推的 commit 與 tag 不會觸發其他 workflow，所以驗證必須在 job 內、推送之前做；dry-run 做完同樣的驗證，印出將推送的 diff 與將建的 tag，以 `git push --dry-run` 確認權杖推得了，但不推送。
+  4. **晉升時不再 container scan，也不再需要 `APP_REPO_TOKEN`**。掃描把關在別處（[promote-prod.md](promote-prod.md)「掃描把關在哪裡」）：程式碼庫 `build` 對每個新映像掃，本庫 `audit` 重掃叢集在跑的其餘映像，`ci` 掃清單設定。
+  5. 人的把關不變：environment `production` 的 required reviewers，加上 `PROMOTERS`／擁有者的 actor 限制。
+  6. Actions 的 secrets 只剩 `GHCR_TOKEN`。
+- 取捨：
+  - **`main` 不能設「必須經 PR」或「必要檢查」的 ruleset**：晉升與 Image Updater 都是直接推送 `main`，`GITHUB_TOKEN` 無法列入 ruleset 的繞過清單。`main` 上的壞清單由 PR 的 `ci`（人合併前看）與晉升前 job 內的驗證擋下，不是由平台強制。Renovate 的 platformAutomerge 也因此沒有 `ci-ok` 把關（[github-settings.md](github-settings.md)）。
+  - **`prod/*` tag 不再限制建立身分**（ruleset 只剩禁止更新與刪除）：有本庫寫入權的人，或 staging 的 deploy key，都能直接推 `prod/v*` tag 讓 prod 換版。reviewers 與 `PROMOTERS` 只擋 workflow，擋不了直接推 tag；保護依賴「寫入權只給信任的人」（個人帳號的倉庫只有擁有者與被加入的協作者，deploy key 只在 staging 叢集）。D2 的「deploy key 不能建 prod tag」不再成立。
+  - **晉升 commit 的驗證只有建置與部署門禁**，不含 kubeconform、kube-linter、trivy config、promtool：它們已在同一次 run 前一個 job 的 `ci` 對同一個 base 跑過，晉升 commit 只多 prod overlay 的 `images:` 與版本標籤。base 在這段時間前進的話，推送被拒、重做時整輪重新驗證。
+  - **晉升時不再重掃**：晉升前才揭露的 CVE 不會擋下晉升，靠程式碼庫 build 的掃描與人在晉升前看一眼程式碼庫的 `build`。`audit` 的清單排除自建五張（它們過去由晉升時重掃），所以這五張在 build 之後沒有定期重掃。
+  - **機密變更不再自動封裝**：只改 `.env.<env>.enc` 而忘了重新封裝時，SealedSecret 仍是舊值；沒有守門比對兩者（`check-sealedsecret-encrypteddata.py` 只驗密文格式），靠提交前看 diff。
+  - 晉升 commit 不跑 `ci`，所以 GitHub 上沒有它的檢查紀錄；驗證的證據在 `promote-prod` run 的 log。
+- 被否決：
+  - 用 fine-grained 或 classic PAT 取代 App 寫回（綁個人、會過期、權限過大，且仍是一個自訂 secret）；
+  - 保留 `reseal-secrets`，改以 `GITHUB_TOKEN` 推（age 私鑰仍要進 CI，封裝結果也不會觸發 `ci`）；
+  - 晉升維持 PR 流程，再以 `workflow_run` 或另一個 workflow 補觸發 `ci`（多一層觸發鏈，晉升 PR 的必要檢查仍不會自動出現）；
+  - 保留晉升時的 container scan，改以 `GITHUB_TOKEN` 讀豁免檔（`GITHUB_TOKEN` 讀不到另一個倉庫的私有內容，仍需要 PAT）。

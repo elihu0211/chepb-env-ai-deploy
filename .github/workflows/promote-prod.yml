@@ -1,16 +1,16 @@
 # prod 晉升：prod 追最高版本的 prod/v* tag（Argo CD semver tag tracking，docs/decisions.md D5），建 tag 即上線。
 # 何時晉升由人決定（D6）：在 Actions 手動執行本 workflow，之後全自動——staging 的 images: 解析成 digest 寫進 prod
-# → 契約實檢 → container scan → 開 PR 並 auto-merge → 在合併 commit 建 prod/vX.Y.Z → Release → smoke test
-# （前端首頁、一次公民問答；沒有測試帳號，不登入，D20），晉升前通過、晉升後失敗的項目自動回退。任何一關失敗就停，
-# 建 tag 之前 prod 不變。步驟見 docs/promote-prod.md。
+# → 契約實檢 → 以最新 main 為底做出晉升 commit，在 job 內跑部署門禁 → 通過後 commit 與 prod/vX.Y.Z 一次 atomic 推送
+# → Release → smoke test（前端首頁、一次公民問答；沒有測試帳號，不登入，D20），晉升前通過、晉升後失敗的項目自動回退。
+# 任何一關失敗就停，推送之前 prod 不變。步驟見 docs/promote-prod.md。
 #
 # 權限與防護（倉庫公開，所以只接受手動觸發，不接受 pull_request）：
 # - 只能從 main 執行，且執行者是倉庫擁有者或 repo variable PROMOTERS（JSON 陣列）列出的人；
 # - environment production 設 required reviewers 與只允許 main（docs/promote-prod.md）；
-# - 建 prod/* tag 只有 CI App 的權杖做得到（tag ruleset）；
-# - CI App 的權杖一小時過期，每個階段各換一次。
-# secrets：CI_APP_ID／CI_APP_PRIVATE_KEY（CI App：contents、pull requests 寫入，checks、statuses 唯讀）、GHCR_TOKEN（讀 ghcr.io 映像）、
-# APP_REPO_TOKEN（讀程式碼庫的掃描豁免檔）。選填 repo variables：SMOKE_QA_QUESTION、SMOKE_QA_TIMEOUT。
+# - 只用內建 GITHUB_TOKEN（job 的 permissions: contents: write），不依賴 GitHub App（D22）。GITHUB_TOKEN 推的
+#   commit 與 tag 不會觸發其他 workflow，所以晉升 commit 不會跑 ci：驗證改在 job 內、推送之前做
+#   （ci/release/publish-prod-promotion.sh）。也因此 main 不能設「必須經 PR」或「必要檢查」的 ruleset（docs/github-settings.md）。
+# secrets：只有 GHCR_TOKEN（讀 ghcr.io 映像）。選填 repo variables：PROMOTERS、SMOKE_QA_QUESTION、SMOKE_QA_TIMEOUT。
 name: promote-prod
 run-name: ${{ inputs.dry_run && 'promote-prod（dry-run）' || 'promote-prod' }}
 
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: dry-run：開 draft PR、等它的 ci 跑完就關閉，不建 prod tag、不留部署紀錄
+        description: dry-run：做完驗證與渲染，印出將推送的 diff 與將建的 tag，不推送、不建 tag、不留部署紀錄
         type: boolean
         default: false
       auto_rollback:
@@ -37,7 +37,7 @@ env:
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
-  # 要發的 commit 先過一次與 PR 相同的門禁。
+  # 要發的 commit 先過一次與 PR 相同的完整門禁（建置、部署門禁、kubeconform、kube-linter、trivy config、promtool）。
   ci:
     if: ${{ github.ref == 'refs/heads/main' && (github.actor == github.repository_owner || contains(fromJSON(vars.PROMOTERS || '[]'), github.actor)) }}
     uses: ./.github/workflows/ci.yml
@@ -49,10 +49,11 @@ jobs:
     # dry-run 不進 production：不需要審核，也不在 production 留下假的部署紀錄。
     environment: ${{ inputs.dry_run && 'production-dry-run' || 'production' }}
     runs-on: ubuntu-24.04
-    # 掃描＋等晉升 PR 合併（最多 40 分鐘）＋晉升後 smoke test（等 7 分鐘＋最多 15 分鐘）＋自動回退後複驗（約 12 分鐘）。
-    timeout-minutes: 150
+    # baseline（最多約 6 分鐘）＋驗證（每次約 5 分鐘，main 前進時重做最多 3 次）＋晉升後 smoke test（等 7 分鐘＋最多 15 分鐘）
+    # ＋自動回退後複驗（約 12 分鐘）。
+    timeout-minutes: 90
     permissions:
-      contents: read
+      contents: write
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,94 +63,34 @@ jobs:
       - name: 工具映像版本與 python 相依
         run: |
           grep '^IMG_' ci/tool-images.env >> "$GITHUB_ENV"
-          echo "CACHE_WEEK=$(date -u +%G-W%V)" >> "$GITHUB_ENV"
           python3 -c 'import yaml' 2> /dev/null || sudo apt-get install -y -q python3-yaml
+
+      # 推送憑證與提交身分寫進 $GITHUB_ENV（不落地到 .git/config），之後的步驟都用得到。
+      - name: 設定 git 推送憑證與身分
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/release/ci-git-auth.sh
 
       - name: 決定內容、解析 digest、契約實檢
         env:
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || github.token }}
-          APP_REPO_TOKEN: ${{ secrets.APP_REPO_TOKEN }}
           PROMOTE_DRY_RUN: ${{ inputs.dry_run }}
         run: bash ci/release/prepare-prod-promotion.sh
 
-      # trivy 讀 ~/.docker/config.json 的 per-registry 憑證：只有 ghcr.io 帶憑證。
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GHCR_TOKEN || github.token }}
-
-      - name: Trivy 快取（還原）
-        id: trivy-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .trivy-cache
-          key: trivy-cache-v1-${{ env.CACHE_WEEK }}
-          restore-keys: trivy-cache-v1-
-
-      # trivy 與門檻跟程式碼庫 container-scan 同一版（ci/tool-images.env）。
-      - name: container scan
-        timeout-minutes: 60
-        run: |
-          mkdir -p .trivy-cache
-          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
-            --env TRIVY_CACHE_DIR=/work/.trivy-cache --env TRIVY_IGNOREFILE=/work/promote/.trivyignore \
-            --env DOCKER_CONFIG=/docker-config --volume "$HOME/.docker:/docker-config:ro" \
-            --volume "$PWD:/work" --workdir /work --entrypoint sh "$IMG_TRIVY" \
-            ci/release/scan-promotion-images.sh
-
-      # CVE gate 擋下時快取仍有效（漏洞資料庫與 layer 分析結果），照樣保存。
-      - name: Trivy 快取（回寫）
-        if: ${{ !cancelled() && steps.trivy-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .trivy-cache
-          key: ${{ steps.trivy-cache.outputs.cache-primary-key }}
-
-      - id: app-publish
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.CI_APP_ID }}
-          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-          permission-checks: read
-          permission-statuses: read
-
-      - name: 設定 git 身分與認證
+      - name: 晉升 commit：驗證、推送 main 與 tag、建 Release
         env:
-          GH_TOKEN: ${{ steps.app-publish.outputs.token }}
-          APP_SLUG: ${{ steps.app-publish.outputs.app-slug }}
-        run: bash ci/release/ci-git-auth.sh
-
-      - name: 開晉升 PR、合併、建 tag 與 Release
-        env:
-          GH_TOKEN: ${{ steps.app-publish.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || github.token }}
           PROMOTE_DRY_RUN: ${{ inputs.dry_run }}
           SMOKE_QA_QUESTION: ${{ vars.SMOKE_QA_QUESTION }}
           SMOKE_QA_TIMEOUT: ${{ vars.SMOKE_QA_TIMEOUT }}
         run: bash ci/release/publish-prod-promotion.sh
 
-      - id: app-verify
-        if: ${{ !inputs.dry_run }}
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.CI_APP_ID }}
-          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
-          permission-contents: write
-
-      - name: 設定 git 身分與認證（smoke test 階段）
-        if: ${{ !inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ steps.app-verify.outputs.token }}
-          APP_SLUG: ${{ steps.app-verify.outputs.app-slug }}
-        run: bash ci/release/ci-git-auth.sh
-
       # 晉升後 smoke test，退步就自動回退；這個 step 的 exit code 見 docs/promote-prod.md（1 退步、2 回退失敗、3 既有故障）。
       - name: 晉升後 smoke test
         if: ${{ !inputs.dry_run }}
         env:
-          GH_TOKEN: ${{ steps.app-verify.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           SMOKE_AUTO_ROLLBACK: ${{ inputs.auto_rollback }}
           SMOKE_QA_QUESTION: ${{ vars.SMOKE_QA_QUESTION }}
           SMOKE_QA_TIMEOUT: ${{ vars.SMOKE_QA_TIMEOUT }}
@@ -163,7 +104,7 @@ jobs:
           fi
           bash ci/release/verify-prod-promotion.sh verify promote
 
-      # 公開倉庫的 artifact 任何人都能下載：只留結果與紀錄，不放 SBOM、掃描豁免檔。
+      # 公開倉庫的 artifact 任何人都能下載：只留結果與紀錄。
       - name: 保存晉升紀錄
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -171,7 +112,6 @@ jobs:
           name: promote
           path: |
             promote/promote.env
-            promote/scan-refs.txt
             promote/prod-images.diff
             promote/release-notes.md
             promote/smoke-*.json

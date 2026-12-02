@@ -13,7 +13,7 @@ applies-to: staging, prod
 
 ## 合併順序
 
-1. PR `migrate/github-ci` → `migrate/github-release` → 「移除舊託管平台的設定與字樣」（第三支，標題見 PR 列表；依序；前一支合併、分支刪除後，下一支的目標分支會自動改成 `main`）。這三支不改清單的行為，可以先合併。
+1. 遷移 PR（#7，已合併：CI、晉升與移除舊託管平台字樣）與 `chore/minimal-ci`（#10：CI 收斂到只需要 `GHCR_TOKEN`）。這兩支不改清單的行為，先合併；`chore/minimal-ci` 合併後，把 `main` 合進 `cutover/github-repo` 與 `cutover/github-registry`（兩分支已先合入它的內容，合併應無衝突）。
 2. 階段 B：`cutover/github-repo`。
 3. 階段 C：`cutover/github-registry`（含你在 PR 分支上補的重釘 digest 與重新封裝）。
 
@@ -23,14 +23,11 @@ applies-to: staging, prod
 |---|------|------|----------|
 | 1 | staging 的 Argo CD repository Secret `repo-chepb-deploy-github`（`ssh://git@ssh.github.com:443/…`，可寫 deploy key 已登錄本庫） | 已完成 | 階段 B |
 | 2 | `elihu0211/cluster-deploy` 的 AppProject `default` 放行 staging 的新網址（PR #1 已合併、staging 已同步） | 已完成 | 階段 B |
-| 3 | 倉庫設定：允許 auto-merge、合併後刪分支、environment `production`（審核者＝擁有者、只允許 `main`）、ruleset `prod-tags-immutable`、secret `SEALED_SECRETS_CERT_PROD` | 已完成 | — |
-| 4 | CI App `chepb-ci`＋secrets `CI_APP_ID`、`CI_APP_PRIVATE_KEY` | **待使用者** | 合併 `migrate/github-release` 之前（沒有它，`reseal-secrets` 與 `promote-prod` 跑不起來） |
-| 5 | secret `SOPS_AGE_KEY` | **待使用者** | 合併 `migrate/github-release` 之前 |
-| 6 | secret `GHCR_TOKEN`（classic PAT，只勾 `read:packages`） | **待使用者** | 階段 C（`ci` 的契約與 digest 守門、`audit`、晉升都要讀 ghcr.io） |
-| 7 | secret `APP_REPO_TOKEN`（fine-grained PAT：資源擁有者 KMENV、只選 `chepb-env-ai`、Contents 唯讀） | **待使用者** | 階段 E（第一次在 GitHub 晉升，讀掃描豁免檔） |
-| 8 | ruleset `main`（必要檢查 `ci-ok`、不勾「分支需為最新」、繞過：Image Updater 的 deploy key＋CI App）、ruleset `prod/*` 限制建立（只允許 CI App）、environment `production-dry-run` | **待使用者**（依 #4） | 階段 C 之前 |
-| 9 | **prod 讀的 cluster-deploy（舊倉庫那一份）的 AppProject `default` 放行 prod 的新網址** | **待使用者** | 階段 D 之前，見 [A2](#a2-prod-讀的-cluster-deploy-先放行新網址) |
-| 10 | ghcr.io 上有清單引用的映像（應用倉的建置） | 應用倉 | 階段 C 之前，見 [C1](#c1-前置檢查) |
+| 3 | 倉庫設定：允許 auto-merge（Renovate 用）、合併後刪分支、environment `production`（審核者＝擁有者、只允許 `main`）、ruleset `prod-tags-immutable`（只禁止更新與刪除，不限制建立）。secret `SEALED_SECRETS_CERT_PROD` 已不用（機密改在本機封裝），可刪 | 已完成 | — |
+| 4 | secret `GHCR_TOKEN`（classic PAT，只勾 `read:packages`）：CI **唯一**需要的 secret，不需要 GitHub App | **待使用者** | 階段 C（`ci` 的契約與 digest 守門、`audit`、晉升都要讀 ghcr.io） |
+| 5 | environment `production-dry-run`（不設審核、只允許 `main`）；選配 ruleset `main` 只禁止刪除與 force push（**不要**設必要檢查或必須經 PR） | **待使用者** | 階段 C 之前（要做 promote／rollback 的 dry-run 時） |
+| 6 | **prod 讀的 cluster-deploy（舊倉庫那一份）的 AppProject `default` 放行 prod 的新網址** | **待使用者** | 階段 D 之前，見 [A2](#a2-prod-讀的-cluster-deploy-先放行新網址) |
+| 7 | ghcr.io 上有清單引用的映像（應用倉的建置） | 應用倉 | 階段 C 之前，見 [C1](#c1-前置檢查) |
 
 逐項設定的做法與權限見 [github-settings.md](github-settings.md)。確認「已完成」項目：
 
@@ -60,20 +57,17 @@ git fetch legacy main 'refs/tags/prod/v*:refs/tags/prod/v*'
 
 ## 階段 A：準備（不影響線上）
 
-### A1 建立 CI App 與 secrets
+### A1 設定 GHCR_TOKEN 與 environment
 
-CI App 的權限見 [github-settings.md](github-settings.md)（Contents、Pull requests 寫入；Checks、Commit statuses 唯讀）：GitHub → Settings → Developer settings → GitHub Apps → New，名稱 `chepb-ci`、關掉 webhook、只能安裝在自己的帳號；安裝時只選本庫；產生 private key。然後（值從檔案讀，不貼進指令）：
+CI 只需要一個 secret：`GHCR_TOKEN`（classic PAT，只勾 `read:packages`），不需要 GitHub App 與其他 secret（[decisions.md](decisions.md) D22；`promote-prod`、`rollback-prod` 用內建 `GITHUB_TOKEN`，機密封裝改在本機）。值互動輸入，不貼進指令；先前為 CI 封裝建立的 `SEALED_SECRETS_CERT_PROD` 已不用，順手刪掉：
 
 ```bash
-gh secret set CI_APP_ID --body "<App 設定頁的 Client ID>"
-gh secret set CI_APP_PRIVATE_KEY < ./chepb-ci.private-key.pem
-gh secret set SOPS_AGE_KEY < ~/.config/sops/age/chepb-secrets.txt
-gh secret set GHCR_TOKEN        # 互動輸入 PAT
-gh secret set APP_REPO_TOKEN    # 互動輸入 PAT
-rm -f ./chepb-ci.private-key.pem
+gh secret set GHCR_TOKEN                    # 互動輸入 PAT
+gh secret delete SEALED_SECRETS_CERT_PROD   # 已不用
+gh secret list                              # 預期只剩 GHCR_TOKEN
 ```
 
-再依 [github-settings.md](github-settings.md) 補 `main` ruleset、`prod/*` 的建立限制（繞過清單只放 CI App）與 `production-dry-run`。這時 `promote-prod` 與 `rollback-prod` 都能先做 dry-run（要先合併 `migrate/github-release`，workflow 檔要在 `main` 上才能手動執行）：
+再依 [github-settings.md](github-settings.md) 建 environment `production-dry-run`。`prod/*` 的 ruleset 只禁止更新與刪除；`main` 不設「必須經 PR」或「必要檢查」（`promote-prod` 與 Image Updater 都直接推 `main`）。這時 `rollback-prod` 就能先做 dry-run（workflow 檔要在 `main` 上才能手動執行）；`promote-prod` 的 dry-run 要等階段 C 之後（解析 digest 與驗證都要讀 ghcr.io 的映像）：
 
 ```bash
 gh workflow run rollback-prod.yml --ref main -f dry_run=true     # 只算會建什麼 tag，不建
@@ -126,7 +120,7 @@ git push -u origin cutover/final-sync
 gh pr create --base main --title "chore: 切換前最後一次同步舊倉庫的 main" --body "切換手冊階段 B2。凍結點 ${FREEZE}。"
 ```
 
-`ci-ok` 綠燈後合併（squash 即可：內容同步，舊歷史匯入時已在）。再把匯入之後新增的 `prod/*` tag 推上 GitHub（`prod/*` 的建立限 CI App：先把自己暫時加進該 ruleset 的繞過清單，推完移除）：
+`ci-ok` 綠燈後合併（squash 即可：內容同步，舊歷史匯入時已在）。再把匯入之後新增的 `prod/*` tag 推上 GitHub（`prod/*` 的 ruleset 只禁止更新與刪除，建立不限，直接推）：
 
 ```bash
 git push origin 'refs/tags/prod/*:refs/tags/prod/*'
@@ -316,7 +310,7 @@ git tag -a "$NEXT" -m "prod ${NEXT#prod/}（切換：prod 改由 GitHub 讀本�
 
 ### D2 推 tag（GitHub 先、舊倉庫後）
 
-順序不能反：舊倉庫一有 tag，prod 的 Argo CD 就會改指 GitHub，GitHub 必須已經有這個 tag。`prod/*` 的建立限 CI App，先把自己暫時加進該 ruleset 的繞過清單，推完移除。
+順序不能反：舊倉庫一有 tag，prod 的 Argo CD 就會改指 GitHub，GitHub 必須已經有這個 tag。
 
 ```bash
 git push origin "refs/tags/${NEXT}"
@@ -367,7 +361,7 @@ gh run watch "$(gh run list --workflow promote-prod.yml --limit 1 --json databas
 gh workflow run promote-prod.yml --ref main            # 正式；environment 的審核者核准後開始
 ```
 
-dry-run 綠燈、正式晉升後依 [promote-prod.md](promote-prod.md)「晉升」第 3 步驗證，並確認 prod 的 pod 全部拉到 ghcr.io 的映像：
+dry-run 綠燈表示解析 digest、契約實檢、晉升 commit 的建置與部署門禁都通過，且權杖推得了 `main` 與 tag（`main` 若設了「必須經 PR」或「必要檢查」會在這裡被拒，見 [github-settings.md](github-settings.md)）。正式晉升後依 [promote-prod.md](promote-prod.md)「晉升」第 3 步驗證，並確認 prod 的 pod 全部拉到 ghcr.io 的映像：
 
 ```bash
 kubectl --context twcc-prod -n chepb get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | sort -u
@@ -397,6 +391,6 @@ kubectl --context twcc-prod -n chepb get pods -o jsonpath='{range .items[*]}{.sp
 
 倉庫網址會變，`git-source.yaml` 要走 [argocd-repository.md](argocd-repository.md)「更換 URL 形式」的兩階段（GitHub 會重新導向舊網址，但 Argo CD 的憑證與 `sourceRepos` 是逐字比對，不能靠它）。同時：
 
-- ruleset、environment、secrets、CI App、Renovate App 在組織下重建或重新安裝（[github-settings.md](github-settings.md)）。
+- ruleset、environment、secret、Renovate App 在組織下重建或重新安裝（[github-settings.md](github-settings.md)）。
 - `GHCR_TOKEN` 可刪：在各套件 Settings → Manage Actions access 授權本庫讀取，workflow 會退回用 `GITHUB_TOKEN`。
 - 設 repo variable `PROMOTERS`（擁有者變成組織後，`github.actor == github.repository_owner` 不再成立）。

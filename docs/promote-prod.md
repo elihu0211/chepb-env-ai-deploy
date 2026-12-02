@@ -67,7 +67,7 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 | 對象 | 誰掃、何時 | 判準與豁免 | 擋什麼 |
 |------|------------|------------|--------|
 | 自建五張（backend、frontend、embedding、basemap、parse-worker） | 程式碼庫 `build` 的 `container-scan`：程式碼庫 `main` 每次新推映像時，對新映像產 SBOM 並套 CVE gate（映像已推出，tag 已存在而跳過建置的不重掃） | CRITICAL／HIGH、`--ignore-unfixed`；豁免（`.trivyignore`、`security/vex/chepb.openvex.json`）與其治理都在程式碼庫 | 程式碼庫 `main` 的 `build` 紅燈：要在程式碼庫修補、重建；**不擋** staging 自動上線，也不擋本庫晉升 |
-| 第三方映像、kc、ci-tool | 本庫 `audit`（手動執行；切換到 ghcr.io 後每週）：重掃叢集實際會跑的映像（`list-deployed-images.sh`、`scan-deployed-images.sh`） | CRITICAL／HIGH、`--ignore-unfixed`；本庫沒有 CVE 豁免 | 有可修復的漏洞只出 warning，run 維持綠燈；掃不起來才紅燈 |
+| 第三方映像、kc、ci-tool | 本庫 `audit`（每週與手動執行）：重掃叢集實際會跑的映像（`list-deployed-images.sh`、`scan-deployed-images.sh`） | CRITICAL／HIGH、`--ignore-unfixed`；本庫沒有 CVE 豁免 | 有可修復的漏洞只出 warning，run 維持綠燈；掃不起來才紅燈 |
 | 清單設定 | `ci` 的 trivy config（K8s 設定檢查） | CRITICAL／HIGH；豁免只走 `ci/security/trivy-ignore.rego` | PR 與 `main` 的 `ci` 紅燈 |
 
 已知範圍限制：`audit` 的清單排除自建五張（它們過去由晉升時重掃，`ci/scripts/list-deployed-images.sh`），所以這五張在 build 之後沒有定期重掃：映像建好後才揭露的 CVE，要等下一次重建才會被程式碼庫的 `container-scan` 看到。要補上，就拿掉那支腳本對自建五張的排除，代價是 `audit` 的掃描時間變長（大映像，未實測，可能要加大 step 的 timeout）。
@@ -145,7 +145,6 @@ CI 在 pull 模式下沒有叢集存取，看不到 live 上其他管理者寫�
 
 | 症狀 | 處置 |
 |------|------|
-| 「映像切換未完成」（`_cutover.py --require-complete`） | staging 的映像已在 ghcr.io，但 prod 的拉取憑證與 base 的映像路徑還在舊 registry，晉升會讓 prod 拉不到映像：先做 [cutover-github.md](cutover-github.md) 階段 E1（清空 `ci/scripts/_cutover.py` 的 `PENDING_CUTOVER`），再晉升。dry-run 只警告 |
 | 契約實檢紅 | 清單不滿足新 backend 映像的契約：先合併修清單的 PR（staging 的 `ci` 應已同樣紅），再從新的 `main` 晉升 |
 | 解析 digest 失敗 | staging 的 tag 在 registry 不存在（被刪），或 `GHCR_TOKEN` 沒有該套件的讀取權；等 Image Updater 換成存在的 tag 再晉升 |
 | 晉升 commit 的建置或部署門禁紅 | 看 run log 的 `run-deploy-gates` 輸出：多半是 `main` 上的清單與要發的 digest 不相容（契約、digest 存在性）。修好清單合併後再晉升；沒有東西被推送，prod 不變 |

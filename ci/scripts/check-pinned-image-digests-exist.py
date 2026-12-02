@@ -9,7 +9,7 @@ check-pinned-image-digests-exist.py
 所有靜態守門都綠，只有問 registry 才知道。只問 tag 也不夠：tag 還在但已指向別的 digest 時照樣漏掉。
 
 範圍：渲染結果（RENDER_OUT，預設 rendered/；不存在就自己渲染 APP_OVERLAYS＋INFRA_OVERLAYS）裡出現的
-本專案映像。第三方映像（docker.io、ghcr.io 等）不在這裡驗：它們不是我們推的，也不會被我們的清理刪掉。
+本專案映像。第三方映像（docker.io、其他組織的 ghcr.io 等）不在這裡驗：它們不是我們推的，也不會被我們的清理刪掉。
 `images:` 的 `newTag: <tag>@<digest>` 與 `digest:` 兩種寫法渲染後都會變成完整 ref，所以驗渲染而不是驗原始檔。
 
 結束碼：0 全部在；1 有 digest 不在 registry；2 讀不到 registry（認證／連線，無法確認不算通過）。
@@ -34,7 +34,7 @@ from _np_manifest_lib import APP_OVERLAYS, INFRA_OVERLAYS
 from _paths import REPO_ROOT
 
 SCRIPT_NAME = "check-pinned-image-digests-exist"
-PROJECT_REGISTRY = "registry.gitlab.com/thuaisse-lab/chepb-1150011621"
+PROJECT_REGISTRY = "ghcr.io/kmenv/chepb-env-ai"
 PINNED = re.compile(
     re.escape(PROJECT_REGISTRY) + r"/[A-Za-z0-9._/-]+(?::[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}"
 )

@@ -1,6 +1,7 @@
-"""GitLab container registry 的唯讀查詢（v2 API）——「怎麼讀 registry」只在這裡寫一次。
+"""GHCR（ghcr.io）的唯讀查詢（OCI /v2 API）——「怎麼讀 registry」只在這裡寫一次。
 
-認證：CI 用 `gitlab-ci-token:$CI_JOB_TOKEN`（程式碼庫的 job token 允許清單含本庫）；本機用已登入 glab 的 token。
+認證：環境變數 `GHCR_TOKEN`（有 `read:packages` 的 PAT，或已授權本庫 Actions 存取該套件的 GITHUB_TOKEN）；
+本機沒設時取已登入 gh 的 token（`gh auth refresh -s read:packages` 補 scope）。GHCR 不驗使用者名稱。
 ref 接受 `<repo>:<tag>`、`<repo>@<digest>`、`<repo>:<tag>@<digest>`（後者以 digest 為準）。
 """
 
@@ -13,8 +14,11 @@ import os
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
+
+REGISTRY_HOST = "ghcr.io"
 
 _MANIFEST_TYPES = ", ".join(
     (
@@ -41,29 +45,25 @@ def split_ref(ref: str) -> tuple[str, str, str]:
     return host, repo, digest or tag
 
 
-def _credentials() -> tuple[str, str]:
-    if os.environ.get("CI_JOB_TOKEN"):
-        return "gitlab-ci-token", os.environ["CI_JOB_TOKEN"]
-    proc = subprocess.run(["glab", "config", "get", "token", "--host", "gitlab.com"], capture_output=True, text=True, check=False)
+def _token() -> str:
+    if os.environ.get("GHCR_TOKEN"):
+        return os.environ["GHCR_TOKEN"]
+    proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=False)
     if proc.returncode != 0 or not proc.stdout.strip():
-        raise RegistryError("沒有 CI_JOB_TOKEN，也取不到 glab 的 gitlab.com token（先 glab auth login）")
-    return "oauth2", proc.stdout.strip()
+        raise RegistryError("沒有 GHCR_TOKEN，也取不到 gh 的 token（先 gh auth login，再 gh auth refresh -s read:packages）")
+    return proc.stdout.strip()
 
 
 class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
-    """跨 host redirect（如 GitLab Container Registry 302 導向 GCS Presigned URL）時剝除 Authorization header，避免 GCS 噴 401。"""
+    """跨 host redirect（blob 會導向 CDN 的簽章 URL）時剝除 Authorization header：簽章 URL 同時帶認證會被拒。"""
 
     def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> urllib.request.Request | None:
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new_req is None:
             return None
-        old_host = urllib.parse.urlsplit(req.full_url).netloc
-        new_host = urllib.parse.urlsplit(newurl).netloc
-        if old_host != new_host:
-            # 移除不分大小寫的 authorization header
-            auth_keys = [k for k in new_req.headers if k.lower() == "authorization"]
-            for k in auth_keys:
-                del new_req.headers[k]
+        if urllib.parse.urlsplit(req.full_url).netloc != urllib.parse.urlsplit(newurl).netloc:
+            for key in [k for k in new_req.headers if k.lower() == "authorization"]:
+                del new_req.headers[key]
         return new_req
 
 
@@ -71,31 +71,32 @@ _OPENER = urllib.request.build_opener(_StripAuthOnRedirect)
 
 
 def _open(url: str, headers: dict[str, str], attempts: int = 3) -> tuple[bytes, Any]:
-    # gitlab.com 的 jwt/auth 連續取 token 時偶發 401（同一請求重試即成功），所以 401 也重試；
-    # 次數有限，真的沒權限仍會失敗。
+    # 連線錯誤、429、5xx 重試；其餘 4xx（401／403／404）是確定的答案，重試只會多等。
     for attempt in range(1, attempts + 1):
         try:
             with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
                 return resp.read(), resp.headers
         except urllib.error.HTTPError as exc:
-            # 404 是確定的答案（manifest 不存在），重試只會多等；其餘狀態碼（含偶發 401）照常重試。
-            if exc.code == 404 or attempt == attempts:
+            if (exc.code < 500 and exc.code != 429) or attempt == attempts:
                 raise
-            time.sleep(2 * attempt)
         except OSError:
             if attempt == attempts:
                 raise
-            time.sleep(2 * attempt)
+        time.sleep(2 * attempt)
     raise AssertionError("unreachable")
 
 
-def _headers(repo: str) -> dict[str, str]:
-    user, secret = _credentials()
-    basic = base64.b64encode(f"{user}:{secret}".encode()).decode()
-    body, _ = _open(
-        f"https://gitlab.com/jwt/auth?service=container_registry&scope=repository:{repo}:pull",
-        {"Authorization": f"Basic {basic}"},
-    )
+def _headers(host: str, repo: str) -> dict[str, str]:
+    if host != REGISTRY_HOST:
+        raise RegistryError(f"只支援 {REGISTRY_HOST}，收到 {host}")
+    basic = base64.b64encode(f"token:{_token()}".encode()).decode()
+    try:
+        body, _ = _open(
+            f"https://{host}/token?service={host}&scope=repository:{repo}:pull",
+            {"Authorization": f"Basic {basic}"},
+        )
+    except urllib.error.HTTPError as exc:
+        raise RegistryError(f"向 {host} 換 {repo} 的 pull token 失敗：HTTP {exc.code}（token 缺 read:packages，或沒有該套件的讀取權）") from exc
     return {"Authorization": f"Bearer {json.loads(body)['token']}", "Accept": _MANIFEST_TYPES}
 
 
@@ -103,7 +104,7 @@ def digest(ref: str) -> str:
     """ref 目前指向的 manifest（多平台時是 index）的 digest。"""
     host, repo, reference = split_ref(ref)
     try:
-        body, _ = _open(f"https://{host}/v2/{repo}/manifests/{reference}", _headers(repo))
+        body, _ = _open(f"https://{host}/v2/{repo}/manifests/{reference}", _headers(host, repo))
     except (OSError, KeyError, ValueError) as exc:
         raise RegistryError(f"讀不到 {ref} 的 manifest：{exc}") from exc
     return "sha256:" + hashlib.sha256(body).hexdigest()
@@ -118,7 +119,7 @@ def exists(ref: str) -> bool:
     """
     host, repo, reference = split_ref(ref)
     try:
-        body, _ = _open(f"https://{host}/v2/{repo}/manifests/{reference}", _headers(repo))
+        body, _ = _open(f"https://{host}/v2/{repo}/manifests/{reference}", _headers(host, repo))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return False
@@ -138,7 +139,7 @@ def labels(ref: str) -> dict[str, str]:
     """映像 config 的 Labels；index 取第一個平台（label 各平台相同）。"""
     host, repo, reference = split_ref(ref)
     try:
-        headers = _headers(repo)
+        headers = _headers(host, repo)
         manifest = json.loads(_open(f"https://{host}/v2/{repo}/manifests/{reference}", headers)[0])
         if "manifests" in manifest:
             first = manifest["manifests"][0]["digest"]
@@ -161,6 +162,12 @@ def _selftest() -> int:
         pass
     else:
         raise AssertionError("沒有 tag／digest 必須報錯")
+    try:
+        _headers("registry.example.com", "a/b")
+    except RegistryError:
+        pass
+    else:
+        raise AssertionError("非 ghcr.io 必須報錯，不能拿 GHCR 的 token 去打別的 host")
     print("[_registry] selftest OK")
     return 0
 

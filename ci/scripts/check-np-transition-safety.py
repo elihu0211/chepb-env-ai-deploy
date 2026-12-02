@@ -77,7 +77,7 @@ WILDCARD = "*"
 def resolve_base(explicit: str | None) -> str:
     """Pick the revision this change is measured against, and make sure it is here.
 
-    CI clones shallow (GIT_DEPTH=20), so neither origin/main nor the merge base is
+    CI clones shallow (fetch-depth 20), so neither origin/main nor the merge base is
     guaranteed to be in the local history. Fetch it once if missing. If it still
     cannot be resolved the gate exits 2 rather than 0: a guard that cannot run has
     not passed, and silently narrowing a gate is the exact failure shape these
@@ -88,7 +88,7 @@ def resolve_base(explicit: str | None) -> str:
     for candidate in (
         explicit,
         os.environ.get("NP_TRANSITION_BASE"),
-        os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA"),
+        os.environ.get("PR_BASE_SHA"),
         "origin/main",
     ):
         if not candidate:
@@ -102,17 +102,17 @@ def resolve_base(explicit: str | None) -> str:
         if _rev_exists(candidate):
             return candidate
 
-    # A pipeline that is not evaluating a proposed change has nothing to compare
+    # A run that is not evaluating a proposed change has nothing to compare
     # against, and this invariant is about a change. Say so out loud and pass --
-    # the pre-push hook and the merge-request pipeline both do run it, so the
+    # the pre-push hook and the pull-request run both do run it, so the
     # gate is not being narrowed, only skipped where it is meaningless.
-    if os.environ.get("CI") and not os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA"):
-        print("SKIP: not a merge-request pipeline -- transition safety is a change-time gate.")
+    if os.environ.get("CI") and not os.environ.get("PR_BASE_SHA"):
+        print("SKIP: not a pull-request run -- transition safety is a change-time gate.")
         sys.exit(0)
 
     print(
         "ERROR: cannot resolve a base revision to compare against "
-        "(tried --base, NP_TRANSITION_BASE, CI_MERGE_REQUEST_DIFF_BASE_SHA, origin/main). "
+        "(tried --base, NP_TRANSITION_BASE, PR_BASE_SHA, origin/main). "
         "A guard that cannot run has not passed.",
         file=sys.stderr,
     )

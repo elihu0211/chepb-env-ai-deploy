@@ -10,7 +10,7 @@
 # 自測：bash ci/scripts/list-deployed-images.sh --selftest
 set -euo pipefail
 
-SELF_BUILT='/chepb-1150011621/(backend|frontend|embedding|basemap|parse-worker)(:|@|$)'
+SELF_BUILT='/chepb-env-ai/(backend|frontend|embedding|basemap|parse-worker)(:|@|$)'
 
 extract() { # extract <rendered 目錄>：印出去重排序後的映像清單
   grep -rhoE '^[[:space:]-]*(image|imageName):[[:space:]]*"?[^"[:space:]]+' "$1" \
@@ -25,13 +25,13 @@ if [ "${1:-}" = "--selftest" ]; then
   mkdir "$tmp/r"
   cat >"$tmp/r/a.yaml" <<'YAML'
         - name: a
-          image: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend:bk-1
+          image: ghcr.io/kmenv/chepb-env-ai/backend:bk-1
         - name: b
-          image: "registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend"
+          image: "ghcr.io/kmenv/chepb-env-ai/backend"
         - name: c
-          image: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker@sha256:aa
+          image: ghcr.io/kmenv/chepb-env-ai/parse-worker@sha256:aa
         - name: d
-          image: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc:26.7.0@sha256:bb
+          image: ghcr.io/kmenv/chepb-env-ai/kc:26.7.0@sha256:bb
         - name: e
           image: valkey/valkey:9.1.0@sha256:cc
 spec:
@@ -39,7 +39,7 @@ spec:
 YAML
   cp "$tmp/r/a.yaml" "$tmp/r/b.yaml"
   got="$(extract "$tmp/r")"
-  want="$(printf '%s\n' ghcr.io/cloudnative-pg/postgresql:18.6 registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc:26.7.0@sha256:bb valkey/valkey:9.1.0@sha256:cc)"
+  want="$(printf '%s\n' ghcr.io/cloudnative-pg/postgresql:18.6 ghcr.io/kmenv/chepb-env-ai/kc:26.7.0@sha256:bb valkey/valkey:9.1.0@sha256:cc)"
   if [ "$got" != "$want" ]; then
     echo "selftest FAIL：期望（自建五張排除、kc 保留、imageName 納入、去重）：" >&2
     echo "$want" >&2
@@ -52,7 +52,7 @@ YAML
 fi
 
 out="${1:?usage: list-deployed-images.sh <output-file> | --selftest}"
-rendered="${RENDER_OUT:-${CI_PROJECT_DIR:-.}/rendered}"
+rendered="${RENDER_OUT:-rendered}"
 
 extract "$rendered" >"$out"
 

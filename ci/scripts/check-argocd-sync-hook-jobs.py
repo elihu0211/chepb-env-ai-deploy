@@ -28,7 +28,6 @@ Scans authored source under _paths.MANIFEST_DIRS (hook Jobs are authored, not He
 
 from __future__ import annotations
 
-import os
 import re
 import sys
 from pathlib import Path
@@ -77,7 +76,7 @@ def mutates_secret(doc: dict) -> bool:
 
 
 def main(argv: list[str]) -> int:
-    root = Path(os.environ.get("CI_PROJECT_DIR", ".")).resolve()
+    root = Path(".").resolve()
 
     violations: list[str] = []
 

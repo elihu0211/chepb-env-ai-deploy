@@ -1,0 +1,95 @@
+# 叢集實際在跑、但不是程式碼庫 container-scan 負責的映像（第三方元件＋自建的 kc、ci-tool）：定期重掃。
+# container-scan 只在「重建」時掃自建五張，第三方映像釘了 digest 之後就沒人看，上游新揭露的 CVE
+# 不會被任何東西發現。
+#
+# 阻斷性：有可修復的 CRITICAL/HIGH（exit 1）→ 只出 warning annotation，run 維持綠燈；有映像掃不起來（exit 2）→ 紅燈，
+# 因為「掃不到」比「掃出問題」更該處理。第三方映像的修復要等 Renovate 升版 PR，不該讓排程 run 一直紅。
+#
+# 觸發：手動（workflow_dispatch）。映像搬到 ghcr.io 後在 cutover PR 加上每週排程；之前 kc／ci-tool 還在舊 registry，
+# 掃不起來會讓排程 run 紅燈。只由 schedule／workflow_dispatch 觸發，fork 的 PR 拿不到 secrets 也不會跑。
+name: audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit
+  cancel-in-progress: false
+
+jobs:
+  scan-deployed-images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # GHCR_TOKEN 沒設時改用 GITHUB_TOKEN 讀自建映像（套件已授權本庫 Actions 存取時才讀得到）。
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 工具映像版本
+        run: |
+          grep '^IMG_' ci/tool-images.env >> "$GITHUB_ENV"
+          echo "CACHE_WEEK=$(date -u +%G-W%V)" >> "$GITHUB_ENV"
+
+      - name: 列出叢集會跑的映像
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/work \
+            --env RENDER_OUT=/work/rendered \
+            --volume "$PWD:/work" --workdir /work "$IMG_ALPINE_K8S" \
+            bash -c 'bash ci/scripts/validate-kustomize.sh && bash ci/scripts/list-deployed-images.sh deployed-images.txt'
+
+      # trivy 讀 ~/.docker/config.json 的 per-registry 憑證：只有 ghcr.io 帶憑證，Docker Hub 等仍匿名拉取。
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_TOKEN || github.token }}
+
+      - name: Trivy 快取（還原）
+        id: trivy-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .trivy-cache
+          key: trivy-cache-v1-${{ env.CACHE_WEEK }}
+          restore-keys: trivy-cache-v1-
+
+      - name: 掃描
+        timeout-minutes: 45
+        run: |
+          mkdir -p .trivy-cache trivy-deployed-images
+          rc=0
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --env TRIVY_CACHE_DIR=/work/.trivy-cache --env TRIVY_NO_PROGRESS=true --env DOCKER_CONFIG=/docker-config \
+            --volume "$HOME/.docker:/docker-config:ro" \
+            --volume "$PWD:/work" --workdir /work --entrypoint sh "$IMG_TRIVY" \
+            ci/scripts/scan-deployed-images.sh deployed-images.txt || rc=$?
+          case "$rc" in
+            0) ;;
+            1) echo "::warning title=有可修復的漏洞::已部署映像有 CRITICAL/HIGH 且已有修復版本的漏洞，見本 step 的 log 與 artifact trivy-deployed-images" ;;
+            *) exit "$rc" ;;
+          esac
+
+      - name: 保存報告
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-deployed-images
+          path: |
+            deployed-images.txt
+            trivy-deployed-images/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Trivy 快取（回寫）
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.trivy-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .trivy-cache
+          key: ${{ steps.trivy-cache.outputs.cache-primary-key }}

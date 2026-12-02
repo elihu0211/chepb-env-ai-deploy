@@ -1,0 +1,173 @@
+# 驗證清單，不套用——套用是 Argo CD 的事。
+#
+# PR 與 main push 都跑；promote-prod 以 workflow_call 對它要發的 commit 再跑一次。
+# 工具以 digest 釘選的映像執行（ci/tool-images.env），版本與本機、叢集一致，不吃 runner 預裝的版本。
+# 一個 job 做完建置、守門與全部 lint（共用同一份 rendered/，不必傳 artifact）；失敗的步驟不擋後面的步驟，
+# 一輪就看到全部紅燈。ci-ok 是匯總：branch ruleset 的必要檢查只要設它一個。
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+env:
+  # 映像搬到 ghcr.io 之前，GitHub 的 CI 讀不到舊 registry 的映像，三項要讀映像 label／manifest 的守門明示略過
+  # （run-deploy-gates.sh 的 run_registry_check）。映像改引用 ghcr.io 時，與這行一起拿掉。
+  SKIP_REGISTRY_GATES: "1"
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # check-np-transition-safety／check-cnpg-storage-never-shrinks 要在淺 clone 裡找到 PR 的基準 commit。
+          fetch-depth: 20
+          persist-credentials: false
+
+      - name: 工具映像版本
+        run: |
+          grep '^IMG_' ci/tool-images.env >> "$GITHUB_ENV"
+          echo "CACHE_WEEK=$(date -u +%G-W%V)" >> "$GITHUB_ENV"
+
+      - name: 建置每個 build root
+        id: render
+        timeout-minutes: 5
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/work \
+            --env RENDER_OUT=/work/rendered \
+            --volume "$PWD:/work" --workdir /work "$IMG_ALPINE_K8S" \
+            bash ci/scripts/validate-kustomize.sh
+
+      - name: 部署門禁
+        if: ${{ !cancelled() }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || github.token }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/work \
+            --env CI=true --env RENDER_OUT=/work/rendered \
+            --env GHCR_TOKEN --env PR_BASE_SHA --env SKIP_REGISTRY_GATES \
+            --volume "$PWD:/work" --workdir /work "$IMG_ALPINE_K8S" \
+            bash ci/scripts/run-deploy-gates.sh
+
+      # promtool 的映像沒有 python，規則檔在這裡先抽好。不放進 rendered/：kubeconform／kube-linter 會把整個 rendered/ 當 k8s manifest 掃。
+      - name: 抽出 PrometheusRule
+        id: rules
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$PWD:/work" --workdir /work "$IMG_ALPINE_K8S" \
+            python3 ci/scripts/extract-prometheus-rules.py /work/prometheus-rules
+
+      - name: kubeconform
+        if: ${{ !cancelled() && steps.render.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --env KC_CACHE=/tmp/kc-schema-cache \
+            --volume "$PWD:/work" --workdir /work --entrypoint sh "$IMG_KUBECONFORM" \
+            ci/scripts/run-kubeconform.sh rendered/
+
+      - name: kube-linter
+        if: ${{ !cancelled() && steps.render.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --volume "$PWD:/work" --workdir /work --entrypoint sh "$IMG_KUBE_LINTER" -c '
+              KL="$(command -v kube-linter || true)"
+              [ -z "$KL" ] && for c in /kube-linter /usr/local/bin/kube-linter /usr/bin/kube-linter /bin/kube-linter; do [ -x "$c" ] && KL="$c" && break; done
+              [ -z "$KL" ] && { echo "ERROR: kube-linter binary not found in image"; exit 1; }
+              exec "$KL" lint --config .kube-linter.yaml rendered/'
+
+      # 每一份 PrometheusRule 都要過 `promtool check rules`（壞掉的 expr 會讓 operator 整份規則載入失敗、
+      # 告警靜默消失；kubeconform 只驗 CR 形狀），tests/prometheus-rules/*.test.yaml 再跑 `promtool test rules`。
+      - name: promtool-rules
+        if: ${{ !cancelled() && steps.rules.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          # busybox sh，沒有 bash——run.sh 刻意寫成 POSIX sh。
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --volume "$PWD:/work" --workdir /work --entrypoint sh "$IMG_PROMTOOL" \
+            tests/prometheus-rules/run.sh --prebuilt /work/prometheus-rules
+
+      - name: Trivy 快取（還原）
+        id: trivy-cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .trivy-cache
+          key: trivy-cache-v1-${{ env.CACHE_WEEK }}
+          restore-keys: trivy-cache-v1-
+
+      # 設定類掃描：rendered/ 對 trivy 的 K8s 設定檢查（CRITICAL/HIGH）。豁免一律走 --ignore-policy
+      # （rego 鎖「規則 ID＋資源」），不走 .trivyignore 的全域 ID——全域 ID 會連日後新增的工作負載一併豁免。
+      # 見 ci/security/trivy-ignore.rego；其格式由 validate 內的 check-trivy-ignore-policy.py 守門。
+      - name: trivy-config
+        if: ${{ !cancelled() && steps.render.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          mkdir -p .trivy-cache
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env TRIVY_CACHE_DIR=/work/.trivy-cache \
+            --volume "$PWD:/work" --workdir /work "$IMG_TRIVY" \
+            config --severity CRITICAL,HIGH --exit-code 1 --ignore-policy ci/security/trivy-ignore.rego rendered/
+
+      # 快取只在 main 回寫：PR 只讀，不會用未合併的內容汙染快取。
+      - name: Trivy 快取（回寫）
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.trivy-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .trivy-cache
+          key: ${{ steps.trivy-cache.outputs.cache-primary-key }}
+
+  # renovate.jsonc 的語法與 schema 檢查。設定壞掉時 Renovate 對本庫會失敗，所以在 PR 擋下。validator 需要 re2 native
+  # module 才會真的編譯 matchStrings 的 regex，因此用映像裡的版本，不用 npx。只在動到 renovate.jsonc 時跑（拉映像要一分多鐘）。
+  renovate-config:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: 是否動到 renovate.jsonc
+        id: changed
+        run: |
+          # PR 的 checkout 是合併 commit，HEAD^1 是目標分支；push 到 main 時 HEAD^1 是上一個 commit。
+          if git diff --quiet HEAD^1 HEAD -- renovate.jsonc 2>/dev/null; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: renovate-config-validator
+        if: ${{ steps.changed.outputs.changed == 'true' }}
+        run: |
+          . ci/tool-images.env
+          docker run --rm --volume "$PWD:/work" --workdir /work --entrypoint renovate-config-validator \
+            "$IMG_RENOVATE" --strict renovate.jsonc
+
+  ci-ok:
+    if: ${{ always() }}
+    needs: [validate, renovate-config]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 全部 job 成功
+        env:
+          RESULTS: ${{ needs.validate.result }} ${{ needs.renovate-config.result }}
+        run: |
+          echo "validate / renovate-config: $RESULTS"
+          [ "$RESULTS" = "success success" ]

@@ -1,3 +1,6 @@
 rendered/
 /prometheus-rules/
 .kc-schema-cache/
+.trivy-cache/
+/trivy-deployed-images/
+/deployed-images.txt

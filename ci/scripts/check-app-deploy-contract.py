@@ -41,6 +41,7 @@ from typing import Any
 
 import yaml
 import _app_contract
+import _cutover
 
 SCRIPT_NAME = "check-app-deploy-contract"
 SUPPORTED_SCHEMA = _app_contract.SUPPORTED_SCHEMA
@@ -383,13 +384,20 @@ def run(
 
 def main() -> int:
     failed = False
+    checked = 0
     for overlay in _app_contract.CONTRACT_OVERLAYS:
         try:
+            # 切換期間（_cutover.py）：backend 映像還在舊 registry 的 overlay（prod）明示略過，其餘照驗。
+            skip = _cutover.legacy_registry_skip(overlay)
+            if skip:
+                _cutover.warn(SCRIPT_NAME, skip)
+                continue
             image, contract = _app_contract.load(overlay)
         except _app_contract.ContractError as exc:
             info(f"ERROR: {overlay}: {exc}")
             failed = True
             continue
+        checked += 1
         errors = run(
             contract,
             Path.cwd(),
@@ -402,6 +410,9 @@ def main() -> int:
             failed = True
         else:
             info(f"{overlay}: manifests satisfy the contract of {image} ✓")
+    if not checked and not failed:
+        info("ERROR: 沒有任何 overlay 實際驗了契約（全被略過等於沒有在驗）")
+        return 1
     return 1 if failed else 0
 
 

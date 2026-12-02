@@ -9,13 +9,14 @@ applies-to: staging, prod
 
 「舊倉庫」指切換前 Argo CD 讀的倉庫，本機以 remote `legacy` 指它。指令從本庫根執行（`origin` 是 GitHub）；叢集操作都由人執行，context：staging `envcite-staging`、prod `twcc-prod`。
 
-**拆成兩次**：階段 B／D 只改「Argo CD 從哪個倉庫讀」（`clusters/<env>/git-source.yaml`），階段 C／E 才改「映像從哪個 registry 拉」。分開的原因：讀庫切換不需要 ghcr.io 上已有映像，不會被應用倉的建置進度擋住；出問題時一次只有一個變數，回退也只退一個。對應兩支 PR：分支 `cutover/github-repo`（讀庫）與 `cutover/github-registry`（映像），都先 draft、切換日才合併。
+**拆成兩次**：階段 B／D 只改「Argo CD 從哪個倉庫讀」（`clusters/<env>/git-source.yaml`），階段 C／E 才改「映像從哪個 registry 拉」。分開的原因：讀庫切換不需要 ghcr.io 上已有映像，不會被應用倉的建置進度擋住；出問題時一次只有一個變數，回退也只退一個。對應兩支 PR：分支 `cutover/github-repo`（讀庫）與 `cutover/github-registry`（映像，只動 staging），都先 draft、切換日才合併；prod 的映像在階段 E 另開 PR（E1）再晉升。
 
 ## 合併順序
 
 1. 遷移 PR（#7，已合併：CI、晉升與移除舊託管平台字樣）與 `chore/minimal-ci`（#10：CI 收斂到只需要 `GHCR_TOKEN`）。這兩支不改清單的行為，先合併；`chore/minimal-ci` 合併後，把 `main` 合進 `cutover/github-repo` 與 `cutover/github-registry`（兩分支已先合入它的內容，合併應無衝突）。
 2. 階段 B：`cutover/github-repo`。
-3. 階段 C：`cutover/github-registry`（含你在 PR 分支上補的重釘 digest 與重新封裝）。
+3. 階段 C：`cutover/github-registry`（只動 staging；含你在 PR 分支上補的 staging 拉取憑證重新封裝）。
+4. 階段 E1：從最新的 `main` 開新分支，清掉 prod 與 base 的舊 registry 引用（見階段 E）。
 
 ## 前置項目
 
@@ -24,10 +25,10 @@ applies-to: staging, prod
 | 1 | staging 的 Argo CD repository Secret `repo-chepb-deploy-github`（`ssh://git@ssh.github.com:443/…`，可寫 deploy key 已登錄本庫） | 已完成 | 階段 B |
 | 2 | `elihu0211/cluster-deploy` 的 AppProject `default` 放行 staging 的新網址（PR #1 已合併、staging 已同步） | 已完成 | 階段 B |
 | 3 | 倉庫設定：允許 auto-merge（Renovate 用）、合併後刪分支、environment `production`（審核者＝擁有者、只允許 `main`）、ruleset `prod-tags-immutable`（只禁止更新與刪除，不限制建立）。secret `SEALED_SECRETS_CERT_PROD` 已不用（機密改在本機封裝），可刪 | 已完成 | — |
-| 4 | secret `GHCR_TOKEN`（classic PAT，只勾 `read:packages`）：CI **唯一**需要的 secret，不需要 GitHub App | **待使用者** | 階段 C（`ci` 的契約與 digest 守門、`audit`、晉升都要讀 ghcr.io） |
+| 4 | secret `GHCR_TOKEN`（classic PAT，只勾 `read:packages`）：CI **唯一**需要的 secret，不需要 GitHub App | 已設（階段 C 的 PR 上，三項讀映像守門已用它通過） | 階段 C（`ci` 的契約與 digest 守門、`audit`、晉升都要讀 ghcr.io） |
 | 5 | environment `production-dry-run`（不設審核、只允許 `main`）；選配 ruleset `main` 只禁止刪除與 force push（**不要**設必要檢查或必須經 PR） | **待使用者** | 階段 C 之前（要做 promote／rollback 的 dry-run 時） |
 | 6 | **prod 讀的 cluster-deploy（舊倉庫那一份）的 AppProject `default` 放行 prod 的新網址** | **待使用者** | 階段 D 之前，見 [A2](#a2-prod-讀的-cluster-deploy-先放行新網址) |
-| 7 | ghcr.io 上有清單引用的映像（應用倉的建置） | 應用倉 | 階段 C 之前，見 [C1](#c1-前置檢查) |
+| 7 | ghcr.io 上有 staging 清單引用的映像（應用倉的建置） | 應用倉 `main` 的 `build`（run `46887533232`）已推送七顆，tag 見階段 C 的表；backend、`kc`、`ci-tool` 已由階段 C PR 的 `ci` 驗過，其餘用 C1 確認 | 階段 C 之前，見 [C1](#c1-前置檢查) |
 
 逐項設定的做法與權限見 [github-settings.md](github-settings.md)。確認「已完成」項目：
 
@@ -67,7 +68,7 @@ gh secret delete SEALED_SECRETS_CERT_PROD   # 已不用
 gh secret list                              # 預期只剩 GHCR_TOKEN
 ```
 
-再依 [github-settings.md](github-settings.md) 建 environment `production-dry-run`。`prod/*` 的 ruleset 只禁止更新與刪除；`main` 不設「必須經 PR」或「必要檢查」（`promote-prod` 與 Image Updater 都直接推 `main`）。這時 `rollback-prod` 就能先做 dry-run（workflow 檔要在 `main` 上才能手動執行）；`promote-prod` 的 dry-run 要等階段 C 之後（解析 digest 與驗證都要讀 ghcr.io 的映像）：
+再依 [github-settings.md](github-settings.md) 建 environment `production-dry-run`。`prod/*` 的 ruleset 只禁止更新與刪除；`main` 不設「必須經 PR」或「必要檢查」（`promote-prod` 與 Image Updater 都直接推 `main`）。這時 `rollback-prod` 就能先做 dry-run（workflow 檔要在 `main` 上才能手動執行）；`promote-prod` 的 dry-run 要等階段 C 之後（解析 digest 與驗證都要讀 ghcr.io 的映像；階段 E1 之前 dry-run 只警告「映像切換未完成」，正式晉升會被擋下）：
 
 ```bash
 gh workflow run rollback-prod.yml --ref main -f dry_run=true     # 只算會建什麼 tag，不建
@@ -197,24 +198,45 @@ GIT_SSH_COMMAND='ssh -i ./chepb-deploy-key -o IdentitiesOnly=yes -p 443' \
 
 ## 階段 C：staging 的映像改到 ghcr.io
 
-PR `cutover/github-registry`：所有映像路徑 `…/chepb-1150011621/<name>` → `ghcr.io/kmenv/chepb-env-ai/<name>`（tag 格式不變）、Image Updater 的映像來源與憑證、`renovate.jsonc` 的自建映像排除、拿掉 `ci.yml` 的 `SKIP_REGISTRY_GATES`、`audit` 加每週排程、刪掉不再使用的 Argo CD 憑證 SealedSecret（`clusters/*/` 的舊 repo 憑證）。**這支 PR 的 `ci` 在你完成 C2 之前是紅燈**（契約與 digest 守門讀 ghcr.io，`kc`、`ci-tool` 的 digest 與加密的 pull secret 都要換成 ghcr.io 的實際值）；綠燈就代表 ghcr.io 準備好了。
+PR `cutover/github-registry`（#9）**只動 staging**。prod 的映像、base 的 `kc` 與 `ci-tool` 路徑、prod 的拉取憑證都留在舊 registry，到階段 E 才換：prod 追 tag，`main` 上的改動要等下一次晉升才進 prod，而晉升會把 staging 的映像釘進 prod，所以 prod 的映像與拉取憑證必須在同一次晉升換過去，不能在這一步先動。這支 PR 改：
+
+- `apps/overlays/staging` 的 `images:`：路徑改成 `ghcr.io/kmenv/chepb-env-ai/<name>`，tag 換成 GHCR 上實際存在的版本（下表；舊 registry 的 tag 在 GHCR 上不存在）。`kc`、`ci-tool` 的 `name:` 仍是 base 目前的舊路徑，用 `newName` 換成 ghcr.io，階段 E1 一起清。
+- Image Updater（`clusters/staging/image-updater.yaml`）：映像來源改 ghcr.io，憑證改 `argocd/chepb-registry-ghcr`。
+- 讀映像的守門（應用契約、連線標籤、釘 digest 存在性）只驗 ghcr.io 的引用；prod 還在舊 registry 的引用印 warning 並略過，不整體關閉（`ci/scripts/_cutover.py`）。這個略過在階段 E1 清空 `PENDING_CUTOVER` 時自動失效（之後有專案映像不在 ghcr.io 就紅燈）；在那之前，`promote-prod` 的正式晉升會被擋下，dry-run 只警告。
+- 拿掉 `ci.yml` 的 `SKIP_REGISTRY_GATES`、`renovate.jsonc` 加 ghcr.io 的自建映像排除、維運腳本（`scripts/ops/run-*.sh`）依環境選 registry、刪掉不再使用的 Argo CD repository 憑證 SealedSecret（`clusters/*/`；staging 在這支 PR 合併後由 Argo CD prune，prod 要等階段 E 的晉升）。`audit` 的每週排程不在這支 PR：prod 的映像還在舊 registry，掃不起來，排程留到階段 E1。
+
+staging 用的映像（取自應用倉 `main` `4680925` 的 `build` run `46887533232`，全綠）。下表是從該 run 的日誌與應用倉的 tag 腳本取得的，不是直接問 GHCR 得來的；PR 的 `ci`（`GHCR_TOKEN` 已設）已在 GHCR 上驗過 backend 的 tag（契約 label）與 `kc`、`ci-tool` 的 digest，其餘四張（frontend、embedding、basemap、parse-worker）沒有守門檢查它們的 tag，證據是應用倉 `build` 的推送或「已在 registry」日誌，用 C1 的 `crane` 迴圈確認：
+
+| 映像 | tag（kc、ci-tool 帶 digest） | 取得方式 |
+|------|------------------------------|----------|
+| backend | `bk-a40c51215145228d` | 日誌：`build-backend` 推送；`verify-deploy-contract-label` 已驗過契約 label。tag 含 base 映像的 digest，無法本機重算 |
+| embedding | `emb-70a142e3b0b48800` | 日誌：內容沒變，tag 已在 GHCR（先前 `main` 的 run `46861248341` 推送）；`verify-deploy-contract-label` 已驗過 label。同 backend，無法本機重算 |
+| frontend | `fe-8b4f88f038a72637` | 日誌：`build-frontend` 推送；在應用倉 `4680925` 以 `scripts/ci/build/image-content-tag.sh frontend` 重算，相同 |
+| basemap | `bm-69ae02e52bfb4c8f` | 日誌：已在 GHCR（run `46860064742` 推送）；重算相同 |
+| parse-worker | `pw-00cffd96c8b99628` | 日誌：`build-parse-worker` 推送；重算相同 |
+| kc | `26.7.5-events-0.57@sha256:cf41730bb9cb87add0a0a9afdff3d0918ae3712997d2f076d880e2aacc409410` | 日誌：`build-kc` 推送的 manifest digest（固定 tag，每次重建都會換 digest；單平台、無 attestation，digest 就是映像本身） |
+| ci-tool | `ct-8bfd7a2d44e09bea@sha256:8479ecd6e5ccd8b3c8696f7e9240a7a3c38e9cfd4e44ac5a83255bff31edb6db` | tag 重算相同；digest 取自推送它的 run `46860064742`（之後都「已在 registry」而跳過，沒有重推） |
+
+**`ci` 的三項讀映像守門**（`Workload Connection Labels`、`App Deploy Contract`、`Pinned Image Digests Exist`）需要 `GHCR_TOKEN`：沒設或權限不夠時只有這三項紅燈（讀不到私有的 ghcr.io 映像，HTTP 403／404），渲染、schema、kubeconform、kube-linter、NetworkPolicy 等其餘守門照常綠；設好後重跑（`gh run rerun <run-id> --failed`）。綠燈代表 backend 映像帶契約 label 且清單滿足它，釘 digest 的 `kc`、`ci-tool` 在 GHCR。
 
 ### C1 前置檢查
 
 ```bash
-echo "$GHCR_PAT" | crane auth login ghcr.io -u "$GH_USER" --password-stdin    # 有 read:packages 的 PAT
+# 1. GHCR_TOKEN（階段 A1）：classic PAT、只勾 read:packages、對 kmenv 的套件有讀權
+gh secret list                                     # 預期有 GHCR_TOKEN
+# 2. staging 引用的每一張映像（tag 與 digest）都要在 ghcr.io
+echo "$GH_PAT" | crane auth login ghcr.io -u "$GH_USER" --password-stdin
 git switch cutover/github-registry
-# 清單引用的每一張映像（tag 與 digest）都要在 ghcr.io：staging 是 tag、kc 帶 digest
-python3 - <<'PY' | xargs -n1 crane digest
+uv run --no-project --with pyyaml python - <<'PY' | xargs -n1 crane digest
 import yaml
-for env in ("staging",):
-    for i in yaml.safe_load(open(f"apps/overlays/{env}/kustomization.yaml"))["images"]:
-        print(i["newName"] + ":" + i["newTag"] + ("@" + i["digest"] if i.get("digest") else ""))
+for i in yaml.safe_load(open("apps/overlays/staging/kustomization.yaml"))["images"]:
+    print(i["newName"] + ":" + i["newTag"] + ("@" + i["digest"] if i.get("digest") else ""))
 PY
-grep -n 'ghcr.io/kmenv/chepb-env-ai/ci-tool' apps/base/stale-job-reaper/cronjob.yaml
 ```
 
-缺的 tag：改 PR 分支的 staging overlay 成 ghcr.io 上最新的 tag（Image Updater 之後會接手）。`kc` 與 `ci-tool` 是帶 digest 的：ghcr.io 上重建的映像 digest 與舊 registry 不同，用 `crane digest ghcr.io/kmenv/chepb-env-ai/kc:<tag>` 取得實際值，更新 `apps/base/kustomization.yaml`、兩個 overlay 的 `kc`（`digest:` 或 `newTag: <tag>@<digest>`）與 `apps/base/stale-job-reaper/cronjob.yaml` 的 `ci-tool` 行。Image Updater 的 registry 憑證（[argocd-repository.md](argocd-repository.md)「建立 registry 憑證」）：
+七行輸出各是一個 digest。某個 tag 查不到（`MANIFEST_UNKNOWN`）：用 `crane ls ghcr.io/kmenv/chepb-env-ai/<name>` 找 GHCR 上存在的最新 tag，改 PR 分支的 staging overlay（Image Updater 之後會接手；`ci-tool` 與 `kc` 要連 digest 一起換，`crane digest <ref>` 取值）。`kc` 的固定 tag 若已被應用倉重推（digest 與表不同），改成目前的 digest；舊 digest 仍在 GHCR 也可不改。
+
+建立 Image Updater 的 registry 憑證（argocd namespace；細節見 [argocd-repository.md](argocd-repository.md)「建立 registry 憑證」）。**要在合併前建好**，不然合併後 Image Updater 讀不到 GHCR：
 
 ```bash
 read -rp  'GitHub 使用者名稱: ' GH_USER
@@ -225,42 +247,36 @@ kubectl --context envcite-staging -n argocd create secret docker-registry chepb-
 
 ### C2 在 PR 分支補人工部分
 
-1. **重新封裝兩區的拉取憑證**（`imagePullSecrets` 用的 `chepb-registry-secret`；SealedSecret 綁名稱與 namespace，要各自封裝）。沿用上面的 `GH_USER`、`GH_PAT`：
+**重新封裝 staging 的拉取憑證**：staging 所有工作負載（Deployment、CronJob、Job）的 `imagePullSecrets` 都引用同一個 `chepb-registry-secret`（namespace `chepb-staging`，SealedSecret 在 `apps/overlays/staging/sealed-secrets/`，docker-registry 型）。目前的加密內容是切換前的憑證，**沒重新封裝就合併，staging 拉不到 ghcr.io 的映像**（`ci` 看不出來：密文無法驗證）。沿用上面的 `GH_USER`、`GH_PAT`：
 
-   ```bash
-   kubectl create secret docker-registry chepb-registry-secret --docker-server=ghcr.io \
-     --docker-username="$GH_USER" --docker-password="$GH_PAT" --namespace chepb-staging --dry-run=client -o yaml \
-     | kubeseal --format yaml --namespace chepb-staging \
-         --cert https://chepb-sealed-secrets-staging.envkm.thu.edu.tw/v1/cert.pem \
-     > apps/overlays/staging/sealed-secrets/chepb-registry-secret.yaml
-   kubeseal --fetch-cert --context twcc-prod --controller-namespace sealed-secrets > /tmp/sealed-secrets-prod.pem
-   kubectl create secret docker-registry chepb-registry-secret --docker-server=ghcr.io \
-     --docker-username="$GH_USER" --docker-password="$GH_PAT" --namespace chepb --dry-run=client -o yaml \
-     | kubeseal --format yaml --namespace chepb --cert /tmp/sealed-secrets-prod.pem \
-     > apps/overlays/prod/sealed-secrets/chepb-registry-secret.yaml
-   rm -f /tmp/sealed-secrets-prod.pem; unset GH_PAT
-   ```
+```bash
+f=apps/overlays/staging/sealed-secrets/chepb-registry-secret.yaml
+{ echo '# staging 的映像拉取憑證（所有工作負載的 imagePullSecrets 都引用它）：docker-registry 型，伺服器 ghcr.io，PAT 只勾 read:packages；輪替見 docs/argocd-repository.md。'
+  kubectl create secret docker-registry chepb-registry-secret --docker-server=ghcr.io \
+    --docker-username="$GH_USER" --docker-password="$GH_PAT" --namespace chepb-staging --dry-run=client -o yaml \
+  | kubeseal --format yaml --namespace chepb-staging \
+      --cert https://chepb-sealed-secrets-staging.envkm.thu.edu.tw/v1/cert.pem
+} > "$f"
+unset GH_PAT
+git diff --stat -- "$f"
+git commit -am "chore(staging): 拉取憑證改為 ghcr.io 的 PAT" && git push
+```
 
-   檔頭的說明註解被 kubeseal 的輸出蓋掉了，補回一行：`# ghcr.io 的唯讀憑證（read:packages）；輪替見 docs/argocd-repository.md。`
-2. **把 `main` 上 prod overlay 的 `images:` 改成 ghcr.io 的 digest**：prod 實際跑的是 tag，`main` 上的 prod overlay 只是下一次晉升的暫存，但 `ci` 的 digest 守門會驗它，所以要改成 ghcr.io 上存在的（與晉升同一支腳本）：
+推上後等 `ci-ok` 綠燈（見上：token 設好才會綠）：
 
-   ```bash
-   GHCR_TOKEN=$(gh auth token) python3 ci/release/promote-images.py apps/overlays/staging/kustomization.yaml apps/overlays/prod/kustomization.yaml
-   ```
-
-3. 推上 PR 分支，等 `ci-ok` 綠燈：
-
-   ```bash
-   git commit -am "chore: ghcr.io 的 digest 與拉取憑證" && git push
-   ```
+```bash
+gh run list --repo elihu0211/chepb-env-ai-deploy --branch cutover/github-registry --json databaseId,headSha,status,conclusion
+gh run watch <run-id> --exit-status
+```
 
 ### C3 合併與驗證
 
-PR 轉 ready、合併。Argo CD 把 staging 換成 ghcr.io 的映像、新的 `chepb-registry-secret` 與 Image Updater 設定（SealedSecret 與 Deployment 在同一輪同步，pod 可能短暫 `ImagePullBackOff` 後自行恢復）：
+PR 轉 ready、合併。Argo CD 把 staging 換成 ghcr.io 的映像、新的 `chepb-registry-secret` 與 Image Updater 設定，並 prune 舊的 repository 憑證 Secret（SealedSecret 與 Deployment 在同一輪同步，pod 可能短暫 `ImagePullBackOff` 後自行恢復）：
 
 ```bash
 kubectl --context envcite-staging -n chepb-staging get pods
-kubectl --context envcite-staging -n chepb-staging get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | sort -u | grep -c ghcr.io
+kubectl --context envcite-staging -n chepb-staging get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | tr ' ' '\n' | sort -u | grep -v '^$'
+# 預期：自建映像與 kc 都是 ghcr.io/kmenv/chepb-env-ai/…（第三方元件不變）
 scripts/ops/check-staging-ready.sh context envcite-staging
 kubectl --context envcite-staging -n argocd logs deploy/argocd-image-updater-controller --since=10m | grep -i -E 'chepb-staging|error' | tail
 ```
@@ -272,11 +288,11 @@ gh api 'repos/{owner}/{repo}/commits?per_page=3' --jq '.[] | [.sha[0:7], .commit
 gh run list --branch main --limit 3
 ```
 
-此後 `audit` 每週跑（排程在這支 PR）；用 `gh workflow run audit.yml` 先手動跑一次確認沒有掃不起來的映像。
+合併後到階段 E1 之前**不要正式晉升 prod**（`promote-prod` 會擋下）：晉升會把 staging 的 ghcr.io 映像釘進 prod，而 prod 的拉取憑證還是舊的。`audit` 也先不要手動跑：它渲染兩區的清單，prod 的舊 registry 映像掃不起來會紅燈；排程與第一次手動執行在階段 E1 之後。
 
 ### 階段 C 回退
 
-staging 現在讀 GitHub，所以在 GitHub 開 revert PR 還原 `cutover/github-registry`（映像回到舊 registry，舊的 `chepb-registry-secret` 內容一併回來；舊 registry 與舊 deploy token 在階段 F 之前保留）。
+staging 現在讀 GitHub，所以在 GitHub 開 revert PR 還原 `cutover/github-registry`（staging 的映像、Image Updater 與拉取憑證回到舊 registry；舊 registry 與舊 deploy token 在階段 F 之前保留）。revert 也會把舊 repository 憑證的 SealedSecret 帶回來（沒有東西在用它，無害）。`argocd` 裡的 `chepb-registry-ghcr` 留著無妨。
 
 ## 階段 D：prod 改讀 GitHub
 
@@ -353,7 +369,54 @@ kubectl --context twcc-prod -n argocd patch application chepb-root --type merge 
 
 ## 階段 E：prod 的映像改到 ghcr.io（第一次在 GitHub 晉升）
 
-`main` 的清單已經引用 ghcr.io（階段 C），prod 在下一次晉升時一次換過去：晉升把 staging 的 ghcr.io tag 解析成 digest 寫進 prod、帶上階段 C 重新封裝的 prod `chepb-registry-secret`。先 dry-run，再正式：
+階段 C 之後，`main` 上 prod 的映像、拉取憑證與 base 的 `kc`、`ci-tool` 仍是舊 registry（`ci/scripts/_cutover.py` 的 `PENDING_CUTOVER` 列了每個檔案與要做的事）。prod 追 tag，所以這些要先在 `main` 備妥（E1），再由一次晉升（E2）一起換過去：晉升把 staging 的 ghcr.io 映像釘 digest 寫進 prod，並帶上 `main` 當下的 base 與拉取憑證。
+
+**前置**（全部成立才開始）：
+
+1. 階段 C 已完成，staging 在 ghcr.io 穩定一段時間：`scripts/ops/check-staging-ready.sh context envcite-staging` 全 ✓，Image Updater 至少成功往 `main` 寫回過一次。
+2. 階段 D 已完成（prod 已改讀 GitHub，切換 tag 已上線）：晉升的內容含「刪掉舊 repository 憑證」，那份憑證在 D 之前還被 prod 的 Argo CD 用來讀倉庫。
+3. `GHCR_TOKEN` 已設（晉升解析 digest 與契約實檢都讀 ghcr.io）。
+4. 舊 registry 與它的 deploy token 保留到階段 F：晉升失敗或回退時，prod 要靠它回到舊映像。
+5. 有人能對 prod 叢集做 `kubeseal --fetch-cert --context twcc-prod`（走 Tailscale），用來封裝 prod 的拉取憑證。
+
+### E1 把舊 registry 的引用清乾淨（PR，晉升前）
+
+從最新的 `main` 開分支（例如 `cutover/prod-registry`）。逐項處理 `ci/scripts/_cutover.py` 的 `PENDING_CUTOVER`，每一項的說明就是要做的事；做完把清單清成 `{}`（`check-no-legacy-platform.py` 會要求逐項移除已不含舊字樣的檔案，清單清空後 `_cutover.py` 的略過與晉升的擋下一併失效）：
+
+| 檔案 | 做什麼 |
+|------|--------|
+| `apps/base/kustomization.yaml` | `kc` 的 `newName` 改 `ghcr.io/kmenv/chepb-env-ai/kc`，`newTag`／`digest` 與 staging overlay 目前的相同 |
+| `apps/base/stale-job-reaper/cronjob.yaml` | `ci-tool` 改 `ghcr.io/kmenv/chepb-env-ai/ci-tool:<tag>@<digest>`，與 staging overlay 目前的相同 |
+| `apps/overlays/staging/kustomization.yaml` | `kc`、`ci-tool` 的 `name:` 改成上面的 ghcr.io 路徑，拿掉 `newName`（`newTag`、`digest` 不動） |
+| `clusters/staging/image-updater.yaml` | `kc` 的 `manifestTargets.kustomize.name` 改成 ghcr.io 路徑，並刪掉說明「`name:` 暫時是舊路徑」的註解 |
+| `apps/overlays/prod/kustomization.yaml` | 先做完上面四項，再把 prod 的 `images:` 寫成 ghcr.io 的 digest（與晉升同一支腳本）：`GHCR_TOKEN=$(gh auth token) python3 ci/release/promote-images.py apps/overlays/staging/kustomization.yaml apps/overlays/prod/kustomization.yaml`；檔內 `images:` 之外的舊路徑註解一併改掉 |
+| `apps/overlays/prod/sealed-secrets/chepb-registry-secret.yaml` | 重新封裝（見下），檔頭補一行說明 |
+| `renovate.jsonc` | 自建映像排除規則拿掉舊路徑那行 |
+| `scripts/ops/run-force-sync-moj.sh`、`run-rename-kb-escaped-documents.sh` | `REGISTRY` 不再依環境分，兩區都用 `ghcr.io/kmenv/chepb-env-ai/backend` |
+| `.github/workflows/audit.yml` | 加每週排程（`on:` 加 `schedule`，`cron: '17 18 * * 0'`＝台北週一 02:17），並更新檔頭「觸發」那段註解 |
+
+prod 的拉取憑證（`imagePullSecrets` 用的 `chepb-registry-secret`，namespace `chepb`，SealedSecret 在 `apps/overlays/prod/sealed-secrets/`，docker-registry 型；prod 與 staging 是兩台獨立的 sealed-secrets controller，要用 prod 自己的憑證封裝）：
+
+```bash
+read -rp  'GitHub 使用者名稱: ' GH_USER
+read -rsp 'PAT（read:packages）: ' GH_PAT; echo
+kubeseal --fetch-cert --context twcc-prod --controller-namespace sealed-secrets > "${TMPDIR:-/tmp}/sealed-secrets-prod.pem"
+f=apps/overlays/prod/sealed-secrets/chepb-registry-secret.yaml
+{ echo '# prod 的映像拉取憑證（所有工作負載的 imagePullSecrets 都引用它）：docker-registry 型，伺服器 ghcr.io，PAT 只勾 read:packages；輪替見 docs/argocd-repository.md。'
+  kubectl create secret docker-registry chepb-registry-secret --docker-server=ghcr.io \
+    --docker-username="$GH_USER" --docker-password="$GH_PAT" --namespace chepb --dry-run=client -o yaml \
+  | kubeseal --format yaml --namespace chepb --cert "${TMPDIR:-/tmp}/sealed-secrets-prod.pem"
+} > "$f"
+rm -f "${TMPDIR:-/tmp}/sealed-secrets-prod.pem"; unset GH_PAT
+```
+
+這個 SealedSecret 在 `main` 上不影響 prod（prod 追 tag），要等 E2 的晉升才與新映像一起進 prod：Secret 與 Deployment 同一輪同步，pod 可能短暫 `ImagePullBackOff` 後自行恢復。
+
+`ci` 綠燈（這時 prod 的 digest 與契約也實際被驗，沒有任何略過）後合併。
+
+### E2 晉升
+
+先 dry-run，再正式：
 
 ```bash
 gh workflow run promote-prod.yml --ref main -f dry_run=true
@@ -361,13 +424,15 @@ gh run watch "$(gh run list --workflow promote-prod.yml --limit 1 --json databas
 gh workflow run promote-prod.yml --ref main            # 正式；environment 的審核者核准後開始
 ```
 
-dry-run 綠燈表示解析 digest、契約實檢、晉升 commit 的建置與部署門禁都通過，且權杖推得了 `main` 與 tag（`main` 若設了「必須經 PR」或「必要檢查」會在這裡被拒，見 [github-settings.md](github-settings.md)）。正式晉升後依 [promote-prod.md](promote-prod.md)「晉升」第 3 步驗證，並確認 prod 的 pod 全部拉到 ghcr.io 的映像：
+dry-run 綠燈表示解析 digest、契約實檢、晉升 commit 的建置與部署門禁都通過，且權杖推得了 `main` 與 tag（`main` 若設了「必須經 PR」或「必要檢查」會在這裡被拒，見 [github-settings.md](github-settings.md)）。`PENDING_CUTOVER` 沒清空時，dry-run 只警告、正式晉升直接失敗（`_cutover.py --require-complete`）。正式晉升後依 [promote-prod.md](promote-prod.md)「晉升」第 3 步驗證，並確認 prod 的 pod 全部拉到 ghcr.io 的映像、舊 repository 憑證已被 prune：
 
 ```bash
-kubectl --context twcc-prod -n chepb get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | sort -u
+kubectl --context twcc-prod -n chepb get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | tr ' ' '\n' | sort -u | grep -v '^$'
+kubectl --context twcc-prod -n argocd get secret -l argocd.argoproj.io/secret-type=repository
+gh workflow run audit.yml --ref main     # 第一次手動跑，確認沒有掃不起來的映像（之後每週自動）
 ```
 
-回退：`rollback-prod`（回到上一次晉升＝階段 D 的切換 tag 內容，來源是 GitHub；映像仍在舊 registry 時才讀得到，所以階段 F 之前保留舊 registry）。
+回退：`rollback-prod`（回到上一次晉升＝階段 D 的切換 tag 內容：映像與拉取憑證都是舊 registry 的，所以階段 F 之前要保留舊 registry 與舊 deploy token）。
 
 ## 階段 F：收尾
 
@@ -378,13 +443,13 @@ kubectl --context twcc-prod -n chepb get pods -o jsonpath='{range .items[*]}{.sp
    ```bash
    kubectl --context envcite-staging -n argocd delete secret repo-chepb-deploy chepb-registry
    kubectl --context twcc-prod -n argocd delete secret repo-chepb-deploy
-   # 兩區都只剩 GitHub 的 repository Secret（階段 C 的 PR 把舊 repo 憑證的 SealedSecret 從清單拿掉，Argo CD 已 prune）
+   # 兩區都只剩 GitHub 的 repository Secret（階段 C 的 PR 把舊 repo 憑證的 SealedSecret 從清單拿掉：staging 在階段 C 合併後、prod 在階段 E 的晉升後由 Argo CD prune）
    kubectl --context envcite-staging -n argocd get secret -l argocd.argoproj.io/secret-type=repository
    kubectl --context twcc-prod -n argocd get secret -l argocd.argoproj.io/secret-type=repository
    ```
 
 2. 舊倉庫：把它設成唯讀／封存、撤銷上面的 deploy key 與 token；本機 `git remote remove legacy`。
-3. 刪掉 `cutover/*` 分支；`ci/scripts/check-no-legacy-platform.py` 的 `PENDING_CUTOVER` 此時應為空（階段 C 的 PR 清掉）。
+3. 刪掉 `cutover/*` 分支；`ci/scripts/_cutover.py` 的 `PENDING_CUTOVER` 此時應為空（階段 E1 清掉）；之後可以順手移除 `_cutover.py` 與各守門裡對「非 ghcr.io 的映像」的略過程式。
 4. 本文件與 `docs/README.md` 的對應列可以刪除。
 
 ## 倉庫轉移到組織（KMENV）之後

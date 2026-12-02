@@ -28,7 +28,6 @@
 
 set -euo pipefail
 
-REGISTRY="registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JOB_MANIFEST="$SCRIPT_DIR/job-rename-kb-escaped-documents.yaml"
 IMAGE_SOURCE_CRONJOB="chepb-enqueue-kb-reparse"
@@ -91,10 +90,13 @@ case "$ENV" in
   prod)
     CTX="${KUBE_CONTEXT:-twcc-prod}"
     NAMESPACE="chepb"
+    # prod 的 backend 映像要到 docs/cutover-github.md 階段 E 才搬到 ghcr.io；之後只留 ghcr.io 那一行。
+    REGISTRY="registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend"
     ;;
   staging)
     CTX="${KUBE_CONTEXT:-default}"
     NAMESPACE="chepb-staging"
+    REGISTRY="ghcr.io/kmenv/chepb-env-ai/backend"
     ;;
   *) die "ENV 必須是 prod 或 staging，收到：$ENV" ;;
 esac

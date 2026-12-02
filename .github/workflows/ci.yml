@@ -19,11 +19,6 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
-env:
-  # 映像搬到 ghcr.io 之前，GitHub 的 CI 讀不到舊 registry 的映像，三項要讀映像 label／manifest 的守門明示略過
-  # （run-deploy-gates.sh 的 run_registry_check）。映像改引用 ghcr.io 時，與這行一起拿掉。
-  SKIP_REGISTRY_GATES: "1"
-
 jobs:
   validate:
     runs-on: ubuntu-24.04
@@ -59,7 +54,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
             --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/work \
             --env CI=true --env RENDER_OUT=/work/rendered \
-            --env GHCR_TOKEN --env PR_BASE_SHA --env SKIP_REGISTRY_GATES \
+            --env GHCR_TOKEN --env PR_BASE_SHA \
             --volume "$PWD:/work" --workdir /work "$IMG_ALPINE_K8S" \
             bash ci/scripts/run-deploy-gates.sh
 

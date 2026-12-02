@@ -17,7 +17,7 @@ Settings → Secrets and variables → Actions → Repository secrets。
 
 | secret | 用在 | 內容 |
 |--------|------|------|
-| `GHCR_TOKEN` | `ci` 的契約與 digest 守門、`audit`、`promote-prod` | classic PAT，scope `read:packages`，對 `ghcr.io/kmenv/chepb-env-ai/*` 有讀權（映像是私有的，部署倉在個人帳號，`GITHUB_TOKEN` 讀不到別的倉庫的套件）。倉庫轉到 KMENV 後可改在各套件 Settings → Manage Actions access 授權本庫讀取，刪掉這個 secret（workflow 退回用 `GITHUB_TOKEN`）。缺它：契約與 digest 守門讀不到映像而紅燈，晉升解析不了 digest |
+| `GHCR_TOKEN` | `ci` 的契約與 digest 守門、`audit`、`promote-prod` | classic PAT，scope `read:packages`，對 `ghcr.io/kmenv/chepb-env-ai/*` 有讀權（映像是私有的，部署倉在個人帳號，`GITHUB_TOKEN` 讀不到別的倉庫的套件）。倉庫轉到 KMENV 後可改在各套件 Settings → Manage Actions access 授權本庫讀取，刪掉這個 secret（workflow 退回用 `GITHUB_TOKEN`）。缺它：契約與 digest 守門讀不到映像而紅燈（staging 的映像在 ghcr.io 之後，每個 PR 的 `ci` 都會因此紅燈），晉升解析不了 digest |
 
 不需要、也不要新增（若曾建立可刪）：`CI_APP_ID`、`CI_APP_PRIVATE_KEY`（GitHub App 已不用，App 本身也可移除）、`APP_REPO_TOKEN`（晉升不再掃描，D22）、`SOPS_AGE_KEY`、`SEALED_SECRETS_CERT_PROD`（機密改在本機封裝，[reseal-prod-secret.md](reseal-prod-secret.md)）。
 

@@ -15,6 +15,14 @@ STAGING=apps/overlays/staging/kustomization.yaml
 PROD=apps/overlays/prod/kustomization.yaml
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# 映像切換到 ghcr.io 期間（docs/cutover-github.md 階段 E1 之前）不正式晉升：staging 的映像已在 ghcr.io，
+# 晉升會把它們釘進 prod，而 prod 的拉取憑證與 base 的映像路徑還在舊 registry。dry-run 唯讀，只警告。
+if [ "${PROMOTE_DRY_RUN:-false}" = "true" ]; then
+  python3 "$HERE/../scripts/_cutover.py" --require-complete || echo "::warning title=映像切換未完成::dry-run 照跑；正式晉升會被擋下（見上）"
+else
+  python3 "$HERE/../scripts/_cutover.py" --require-complete
+fi
+
 mkdir -p "$OUT"
 env_out() { printf '%s=%s\n' "$1" "$2" >> "$OUT/promote.env"; }
 : > "$OUT/promote.env"

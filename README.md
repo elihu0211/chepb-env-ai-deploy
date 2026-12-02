@@ -65,7 +65,7 @@ apps/
 
 | Workflow | 內容 |
 |----------|------|
-| `ci`（PR、push 到 `main`） | `validate`：`ci/scripts/validate-kustomize.sh`（建置每個 build root、輸出 `rendered/`）、`ci/scripts/run-deploy-gates.sh`（部署門禁與各守門 `--selftest`）、抽出 PrometheusRule、`rendered/` 的 kubeconform 嚴格驗證、kube-linter（`.kube-linter.yaml`）、promtool（`promtool check rules` 與 `tests/prometheus-rules/*.test.yaml`）、trivy 的 K8s 設定掃描（CRITICAL/HIGH；豁免只走 `--ignore-policy ci/security/trivy-ignore.rego`，綁規則 ID＋資源，格式由 `check-trivy-ignore-policy.py` 守門，不用全域 `.trivyignore`）；`renovate-config`：動到 `renovate.jsonc` 時驗證；`ci-ok`：匯總，ruleset 的必要檢查只設它。工具以 `ci/tool-images.env` 釘 digest 的映像執行 |
+| `ci`（PR、push 到 `main`） | `validate`：`ci/scripts/validate-kustomize.sh`（建置每個 build root、輸出 `rendered/`）、`ci/scripts/run-deploy-gates.sh`（部署門禁與各守門 `--selftest`）、抽出 PrometheusRule、`rendered/` 的 kubeconform 嚴格驗證、kube-linter（`.kube-linter.yaml`）、promtool（`promtool check rules` 與 `tests/prometheus-rules/*.test.yaml`）、trivy 的 K8s 設定掃描（CRITICAL/HIGH；豁免只走 `--ignore-policy ci/security/trivy-ignore.rego`，綁規則 ID＋資源，格式由 `check-trivy-ignore-policy.py` 守門，不用全域 `.trivyignore`）；`renovate-config`：動到 `renovate.jsonc` 時驗證；`ci-ok`：匯總，PR 看它一個即可（`main` 不設必要檢查，見 [`docs/github-settings.md`](docs/github-settings.md)）。工具以 `ci/tool-images.env` 釘 digest 的映像執行 |
 | `audit` | 重掃叢集實際在跑的映像（`list-deployed-images`、`scan-deployed-images`；自建五張由程式碼庫 container-scan 負責）。有可修復漏洞只出 warning，有映像掃不起來才紅燈 |
 | `promote-prod`、`rollback-prod` | 手動執行（`workflow_dispatch`，environment `production`，內建 `GITHUB_TOKEN`）：晉升（staging 映像釘 digest、契約實檢、晉升 commit 在 job 內過部署門禁、直接推 `main` 並建 `prod/vX.Y.Z` 與 Release、smoke test；不掃描映像，掃描把關見 [`docs/promote-prod.md`](docs/promote-prod.md)）、回退；兩者都有 dry-run |
 

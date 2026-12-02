@@ -32,6 +32,7 @@ Repository variables（選填）：`PROMOTERS`（JSON 陣列，例如 `["alice",
 |------|------|--------|
 | Contents | Read and write | 推 `promote-prod/*` 分支、`main` 的封裝 commit、`prod/*` tag，建 Release |
 | Pull requests | Read and write | 開晉升 PR、設 auto-merge、關閉 dry-run 的 PR |
+| Checks、Commit statuses | Read | `promote-prod` 等晉升 PR 的必要檢查（`gh pr checks`）；沒有這兩項會一直讀到「還沒有檢查」 |
 | Metadata | Read | 預設 |
 
 權杖一小時過期；晉升流程每個階段各換一次。App 要加進下面兩個 ruleset 的繞過清單。

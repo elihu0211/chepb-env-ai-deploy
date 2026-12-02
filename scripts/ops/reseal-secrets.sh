@@ -7,10 +7,10 @@
 # litellm-salt-key-secret. .env.*.enc stays the single edit point for humans;
 # the split only happens at this reseal/output stage.
 # Usage: bash scripts/ops/reseal-secrets.sh [env ...]
-#   無參數 = prod + staging 都跑（本機手動 rotate 慣用）；CI 在 .env.<env>.enc 變更時
-#   只帶該環境，見 ci/release/reseal-app-secret-commit.sh。
-# Prerequisites: sops, age, kubeseal, kubectl（prod 未設 SEALED_SECRETS_CERT_PROD 時才需要
-# kubectl context；staging 走公開憑證 URL，不需要）, curl（僅 staging 需要）
+#   無參數 = prod + staging 都跑。只在本機手動執行：CI 不碰 age 私鑰與封裝（docs/decisions.md D22、
+#   docs/reseal-prod-secret.md）。
+# Prerequisites: sops, age, kubeseal, kubectl（prod 需要 `twcc-prod` context 現取憑證；staging 走公開
+# 憑證 URL，不需要）, curl（僅 staging 需要）
 #
 # prod（TWCC）與 staging（staging-server）自 TWCC 遷移後是兩台完全獨立的實體叢集，
 # 各自有自己的 sealed-secrets controller/cert——不能只 fetch 一次 cert 套用兩邊
@@ -20,10 +20,8 @@
 # 別的環境的 cert 頂替（那只會製造出解不開的密文，比完全不產出更糟）。兩邊
 # 各自獨立失敗不互相阻擋。
 #
-# prod 對 CI 物理隔離（管理連線僅走內部管理網路），CI 連不到 controller：CI 以 file 型變數
-# SEALED_SECRETS_CERT_PROD 提供 prod 的公鑰憑證（docs/reseal-prod-secret.md），本機未設時用
-# `kubeseal --fetch-cert --context twcc-prod` 現取。controller 每 30 天換新金鑰但保留舊的，用較舊的
-# 憑證封裝仍解得開。
+# prod 的 controller 只走內部管理網路（Tailscale）：用 `kubeseal --fetch-cert --context twcc-prod` 現取憑證。
+# controller 每 30 天換新金鑰但保留舊的，用較舊的憑證封裝仍解得開。
 #
 # staging 走公鑰憑證的公開 URL（`kubeseal --cert <URL>`，sealed-secrets 官方
 # README「Use Certificate from URL」記載的離線用法），不再嘗試 kubectl context
@@ -69,8 +67,6 @@ for ENV in "${ENVS[@]}"; do
     FETCH_OK=1
     if [[ "$ENV" == "staging" ]]; then
       curl -fsS "$STAGING_CERT_URL" -o "$CERT" 2>"$FETCH_ERR" || FETCH_OK=0
-    elif [[ -n "${SEALED_SECRETS_CERT_PROD:-}" ]]; then
-      cp "$SEALED_SECRETS_CERT_PROD" "$CERT" 2>"$FETCH_ERR" || FETCH_OK=0
     else
       kubeseal --fetch-cert --context twcc-prod --controller-namespace sealed-secrets \
         > "$CERT" 2>"$FETCH_ERR" || FETCH_OK=0

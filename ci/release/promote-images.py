@@ -11,8 +11,6 @@ staging 的 `images:` 由 Argo CD Image Updater 寫入，是已在 staging 上�
 用法（從倉庫根）：
   promote-images.py <staging kustomization.yaml> <prod kustomization.yaml>
       寫入；目標有變更時結束碼 0，已相同時 3（呼叫端據此判斷不必晉升）。
-  promote-images.py --scan-refs <kustomization.yaml>
-      每行印「<name> <repo>@<digest>」，只列 SCANNED_IMAGES（container scan 的對象）。
   promote-images.py --table <kustomization.yaml>
       印 Markdown 表格（映像、newName、tag@digest），給 GitHub Release 的 description。
   promote-images.py --selftest
@@ -30,9 +28,8 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import _registry
 
-# 程式碼庫 container-scan 掃的五張自建映像；kc 一併晉升但不在掃描閘門內，與程式碼庫相同
-# （kc 由程式碼庫每週的 scan-deployed-images 重掃）。
-SCANNED_IMAGES = ("backend", "frontend", "embedding", "basemap", "parse-worker")
+# 程式碼庫自建、staging 的 images: 必須齊備的五張映像；kc 一併晉升，但不在必備清單內。
+SELF_BUILT_IMAGES = ("backend", "frontend", "embedding", "basemap", "parse-worker")
 UNCHANGED = 3
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
@@ -61,7 +58,7 @@ def pinned_images(staging_text: str, resolve: Callable[[str], str]) -> list[dict
         if not _DIGEST.match(dig):
             raise ValueError(f"{name} 的 digest {dig!r} 格式不對")
         out.append({"name": name, "newName": repo, "newTag": f"{tag}@{dig}"})
-    missing = [n for n in SCANNED_IMAGES if n not in {i["name"] for i in out}]
+    missing = [n for n in SELF_BUILT_IMAGES if n not in {i["name"] for i in out}]
     if missing:
         raise ValueError(f"staging 的 images: 缺 {missing}")
     return out
@@ -79,17 +76,6 @@ def promote(staging_text: str, prod_text: str, resolve: Callable[[str], str]) ->
     return head + render_block(pinned_images(staging_text, resolve))
 
 
-def scan_refs(text: str) -> list[tuple[str, str]]:
-    images = {i["name"]: i for i in (yaml.safe_load(text) or {}).get("images") or []}
-    refs = []
-    for name in SCANNED_IMAGES:
-        _, _, dig = str((images.get(name) or {}).get("newTag") or "").partition("@")
-        if not _DIGEST.match(dig):
-            raise ValueError(f"{name} 的 newTag 沒有釘 digest")
-        refs.append((name, f"{images[name].get('newName') or name}@{dig}"))
-    return refs
-
-
 def table(text: str) -> str:
     rows = [
         f"| {i['name']} | {i.get('newName') or i['name']} | `{i.get('newTag')}{'@' + i['digest'] if i.get('digest') else ''}` |"
@@ -101,7 +87,7 @@ def table(text: str) -> str:
 def _selftest() -> int:
     d1, d2 = "sha256:" + "1" * 64, "sha256:" + "2" * 64
     staging = "kind: Kustomization\n# 註解\nimages:\n" + "".join(
-        f"  - name: {n}\n    newName: r/{n}\n    newTag: t-{n}\n" for n in SCANNED_IMAGES
+        f"  - name: {n}\n    newName: r/{n}\n    newTag: t-{n}\n" for n in SELF_BUILT_IMAGES
     ) + f"  - name: r/kc\n    newTag: 26\n    digest: {d2}\n    newName: r/kc\n"
     prod = "kind: Kustomization\nresources: [a]\n# 舊註解\nimages:\n  - name: backend\n    newTag: old\n"
     seen: list[str] = []
@@ -116,7 +102,6 @@ def _selftest() -> int:
     assert "r/kc:26" not in seen, "已帶 digest 的映像不得重新解析"
     assert promote(staging, out, resolve) == out
     assert promote(staging.replace("t-frontend", f"t-frontend@{d2}"), prod, resolve).count(f"t-frontend@{d2}") == 1
-    assert scan_refs(out) == [(n, f"r/{n}@{d1}") for n in SCANNED_IMAGES]
     for bad in ("images:\n  - name: a\nresources: [b]\n", "kind: K\n"):
         try:
             promote(staging, bad, resolve)
@@ -129,12 +114,6 @@ def _selftest() -> int:
         pass
     else:
         raise AssertionError("解析出非 digest 必須報錯")
-    try:
-        scan_refs(prod)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("沒釘 digest 必須報錯")
     assert table(out).splitlines()[2] == f"| backend | r/backend | `t-backend@{d1}` |", table(out)
     assert f"`26@{d2}`" in table(staging), "staging 的 newTag＋digest 要合成 tag@digest"
     print("[promote-images] selftest OK")
@@ -146,10 +125,6 @@ def main(argv: list[str]) -> int:
         return _selftest()
     if len(argv) == 2 and argv[0] == "--table":
         print(table(Path(argv[1]).read_text(encoding="utf-8")), end="")
-        return 0
-    if len(argv) == 2 and argv[0] == "--scan-refs":
-        for name, ref in scan_refs(Path(argv[1]).read_text(encoding="utf-8")):
-            print(name, ref)
         return 0
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)

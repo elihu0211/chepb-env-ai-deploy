@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # rollback-prod：回到目前上線內容所屬那次晉升的前一次晉升。在那個 commit 上建一個更高 patch 的 prod/v* tag
-# （roll-forward），Argo CD 追最高版本，建 tag 即生效。不移動、不刪除任何既有 tag（tag ruleset prod/*：只有 CI App 能建）。
-# 版號規則見 ci/release/prod_tags.py 與 docs/promote-prod.md。需要環境變數 GH_TOKEN（CI App 的權杖）、RUN_URL。
+# （roll-forward），Argo CD 追最高版本，建 tag 即生效。不移動、不刪除任何既有 tag（tag ruleset prod/*：禁止更新與刪除）。
+# 版號規則見 ci/release/prod_tags.py 與 docs/promote-prod.md。需要環境變數 GH_TOKEN（內建 GITHUB_TOKEN，contents: write）、
+# RUN_URL，以及 git 的推送憑證與提交身分（ci/release/ci-git-auth.sh 寫進 $GITHUB_ENV）。
 # 建好 tag 後一併建 GitHub Release。
 # 用法：rollback-prod.sh [<要回去的 tag>]。省略＝回到目前內容所屬晉升的前一次晉升；晉升後 smoke test 的自動回退
 # 明確帶晉升前正在上線的 tag（verify-prod-promotion.sh）：手動回退過再晉升時，「前一次晉升」可能就是當初被退掉的壞版本。

@@ -3,7 +3,7 @@
 # Fails CI if any overlay cannot build (YAML error, missing resource,
 # strategic merge conflict, duplicate keys, etc.).
 #
-# Always-run on every PR and main push (no paths filter), because
+# Always-run on every PR (no paths filter), because
 # PR checks run against the merge result, not target HEAD — concurrent
 # main commits could break overlays without our PR touching them.
 #

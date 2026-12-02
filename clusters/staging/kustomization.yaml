@@ -18,9 +18,6 @@ resources:
   - git-source.yaml
   - application-langfuse-helm.yaml
   - image-updater.yaml
-  # 程式碼庫的 HTTPS 讀庫憑證。本站已改讀本庫（SSH deploy key，docs/argocd-repository.md），
-  # 這份不再被使用；拿掉會讓 chepb-root prune 叢集上的 Secret，另案移除。
-  - gitlab-chepb-repo-sealedsecret.yaml
 
 # 把 git-source.yaml 的值灌進 base 的 chepb-root、ApplicationSet、AppProject.sourceRepos。
 components:

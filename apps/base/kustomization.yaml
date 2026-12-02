@@ -18,6 +18,6 @@ resources:
 # （docs/promote-prod.md）。
 images:
   - name: kc
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
+    newName: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.7.5-events-0.57
     digest: sha256:5be966dfe3782428ce4be9bc6a2b27053ff7a7661e153afc5ef289b39e057a80

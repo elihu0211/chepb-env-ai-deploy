@@ -14,9 +14,6 @@ resources:
   # 本庫的 git URL（整個 repo 唯一寫出它的地方，docs/decisions.md D17）。
   - git-source.yaml
   - application-langfuse-prod-helm.yaml
-  # 2026-08-04：prod 叢集專屬密文，見 ../base/kustomization.yaml 移除
-  # gitlab-chepb-repo-sealedsecret.yaml 那行的說明。
-  - gitlab-chepb-repo-sealedsecret.yaml
 
 # 把 git-source.yaml 的值灌進 base 的 chepb-root、ApplicationSet、AppProject.sourceRepos。
 components:

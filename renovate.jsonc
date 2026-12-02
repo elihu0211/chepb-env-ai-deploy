@@ -64,7 +64,7 @@
     {
       "description": "專案自建映像不交給 Renovate：由程式碼庫 CI 建置，tag 由 Image Updater（staging）與 promote-prod（prod）寫入。清單裡用短名（kustomize images: 會換成完整路徑）的 image: 也一併排除，否則會被當成 Docker Hub 的同名映像去查",
       "matchPackageNames": [
-        "registry.gitlab.com/thuaisse-lab/chepb-1150011621/**",
+        "ghcr.io/kmenv/chepb-env-ai/**",
         "backend",
         "frontend",
         "embedding",

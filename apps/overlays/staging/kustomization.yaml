@@ -553,42 +553,25 @@ replacements:
           name: chepb-keycloak-realm-env
         fieldPaths:
           - data.KC_POST_LOGOUT_URIS
-# 2026-08-05：專案已從 gitlab.com/thuaisse-group 遷移到自架
-# registry.envdev.thu.edu.tw/thuaisse-lab（CI 現在用 $CI_REGISTRY_IMAGE 推送，見
-# scripts/ci/build-app-image.sh）。frontend 這份 tag 已確認存在於新 registry（查
-# projects/:id/registry/repositories 直接核對），host 可以安全改。
-#
-# 2026-08-05 同日稍後更正：backend/embedding 當時卡在 verify-base-images-exist
-# 的問題已排除（另一支 fix/verify-base-images-error-code-handling 修正），
-# update-infra-staging 之後已持續成功產出新 tag 並推上新 registry——直接查
-# registry API（GET /v2/thuaisse-lab/chepb-1150011621/{backend,embedding}/manifests/<tag>）
-# 核對過目前部署的 tag 確實存在。但 newName 當時故意沒跟著改的舊值一直留著，
-# 造成 kubelet 拿新 tag 去舊 host（registry.gitlab.com）找，插入認證失敗
-# （該 host 上的 deploy token 隨舊架構淘汰已失效／新 tag 從未推送過去）→
-# chepb-embedding 這個 single-replica workload
-# 直接 0/1 中斷。現在補上遷移，跟 frontend 對齊。
-#
-# 2026-08-21：專案第二次遷移，registry 從自架 registry.envdev.thu.edu.tw 切回
-# registry.gitlab.com（第一次遷移 2026-08-20 因建置 pipeline 尚未真的能在
-# gitlab.com 上產出 image 而緊急回滾，見 MR!11；本次已完成 Buildah 本機建置遷移
-# 並實際驗證 image 存在於新 registry 才重新切換）。
+# 2026-12：映像從舊託管平台的 registry 搬到 ghcr.io（docs/cutover-github.md）。tag 格式不變（內容定址）；
+# 之後由 Argo CD Image Updater 寫回（clusters/staging/image-updater.yaml）。
 images:
   - name: backend
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
+    newName: ghcr.io/kmenv/chepb-env-ai/backend
     newTag: bk-8190c300dabaf1c9
   - name: frontend
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
+    newName: ghcr.io/kmenv/chepb-env-ai/frontend
     newTag: fe-4a2f4dad1a7e1d9f
   - name: embedding
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
+    newName: ghcr.io/kmenv/chepb-env-ai/embedding
     newTag: emb-b2f41ea5ef6b2ef8
   - name: basemap
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
+    newName: ghcr.io/kmenv/chepb-env-ai/basemap
     newTag: bm-3dbc0ac32cbdd69f
   - name: parse-worker
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
+    newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
     newTag: pw-34cdd29cee075d38
-  - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
+  - name: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.7.5-events-0.57
     digest: sha256:a7fd4fd9007f254ac86e0780fba7205b0af45b6553b1e8e9ce5856b3bb163d06
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
+    newName: ghcr.io/kmenv/chepb-env-ai/kc

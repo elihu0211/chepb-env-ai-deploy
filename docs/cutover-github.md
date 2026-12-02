@@ -25,10 +25,10 @@ applies-to: staging, prod
 | 1 | staging 的 Argo CD repository Secret `repo-chepb-deploy-github`（`ssh://git@ssh.github.com:443/…`，可寫 deploy key 已登錄本庫） | 已完成 | 階段 B |
 | 2 | `elihu0211/cluster-deploy` 的 AppProject `default` 放行 staging 的新網址（PR #1 已合併、staging 已同步） | 已完成 | 階段 B |
 | 3 | 倉庫設定：允許 auto-merge（Renovate 用）、合併後刪分支、environment `production`（審核者＝擁有者、只允許 `main`）、ruleset `prod-tags-immutable`（只禁止更新與刪除，不限制建立）。secret `SEALED_SECRETS_CERT_PROD` 已不用（機密改在本機封裝），可刪 | 已完成 | — |
-| 4 | secret `GHCR_TOKEN`（classic PAT，只勾 `read:packages`）：CI **唯一**需要的 secret，不需要 GitHub App | **待使用者** | 階段 C（`ci` 的契約與 digest 守門、`audit`、晉升都要讀 ghcr.io；沒設時階段 C 的 PR 只有這三項守門紅燈） |
+| 4 | secret `GHCR_TOKEN`（classic PAT，只勾 `read:packages`）：CI **唯一**需要的 secret，不需要 GitHub App | 已設（階段 C 的 PR 上，三項讀映像守門已用它通過） | 階段 C（`ci` 的契約與 digest 守門、`audit`、晉升都要讀 ghcr.io） |
 | 5 | environment `production-dry-run`（不設審核、只允許 `main`）；選配 ruleset `main` 只禁止刪除與 force push（**不要**設必要檢查或必須經 PR） | **待使用者** | 階段 C 之前（要做 promote／rollback 的 dry-run 時） |
 | 6 | **prod 讀的 cluster-deploy（舊倉庫那一份）的 AppProject `default` 放行 prod 的新網址** | **待使用者** | 階段 D 之前，見 [A2](#a2-prod-讀的-cluster-deploy-先放行新網址) |
-| 7 | ghcr.io 上有 staging 清單引用的映像（應用倉的建置） | 應用倉 `main` 的 `build`（run `46887533232`）已推送七顆，tag 見階段 C 的表；尚待 token 驗證 | 階段 C 之前，見 [C1](#c1-前置檢查) |
+| 7 | ghcr.io 上有 staging 清單引用的映像（應用倉的建置） | 應用倉 `main` 的 `build`（run `46887533232`）已推送七顆，tag 見階段 C 的表；backend、`kc`、`ci-tool` 已由階段 C PR 的 `ci` 驗過，其餘用 C1 確認 | 階段 C 之前，見 [C1](#c1-前置檢查) |
 
 逐項設定的做法與權限見 [github-settings.md](github-settings.md)。確認「已完成」項目：
 
@@ -205,7 +205,7 @@ PR `cutover/github-registry`（#9）**只動 staging**。prod 的映像、base �
 - 讀映像的守門（應用契約、連線標籤、釘 digest 存在性）只驗 ghcr.io 的引用；prod 還在舊 registry 的引用印 warning 並略過，不整體關閉（`ci/scripts/_cutover.py`）。這個略過在階段 E1 清空 `PENDING_CUTOVER` 時自動失效（之後有專案映像不在 ghcr.io 就紅燈）；在那之前，`promote-prod` 的正式晉升會被擋下，dry-run 只警告。
 - 拿掉 `ci.yml` 的 `SKIP_REGISTRY_GATES`、`renovate.jsonc` 加 ghcr.io 的自建映像排除、維運腳本（`scripts/ops/run-*.sh`）依環境選 registry、刪掉不再使用的 Argo CD repository 憑證 SealedSecret（`clusters/*/`；staging 在這支 PR 合併後由 Argo CD prune，prod 要等階段 E 的晉升）。`audit` 的每週排程不在這支 PR：prod 的映像還在舊 registry，掃不起來，排程留到階段 E1。
 
-staging 用的映像（取自應用倉 `main` `4680925` 的 `build` run `46887533232`，全綠；**沒有用有權限的 token 直接問過 GHCR**，下表是從日誌與腳本推出來的，要等 `GHCR_TOKEN` 設好後以 C1 與 `ci` 驗證）：
+staging 用的映像（取自應用倉 `main` `4680925` 的 `build` run `46887533232`，全綠）。下表是從該 run 的日誌與應用倉的 tag 腳本取得的，不是直接問 GHCR 得來的；PR 的 `ci`（`GHCR_TOKEN` 已設）已在 GHCR 上驗過 backend 的 tag（契約 label）與 `kc`、`ci-tool` 的 digest，其餘四張（frontend、embedding、basemap、parse-worker）沒有守門檢查它們的 tag，證據是應用倉 `build` 的推送或「已在 registry」日誌，用 C1 的 `crane` 迴圈確認：
 
 | 映像 | tag（kc、ci-tool 帶 digest） | 取得方式 |
 |------|------------------------------|----------|
@@ -217,7 +217,7 @@ staging 用的映像（取自應用倉 `main` `4680925` 的 `build` run `4688753
 | kc | `26.7.5-events-0.57@sha256:cf41730bb9cb87add0a0a9afdff3d0918ae3712997d2f076d880e2aacc409410` | 日誌：`build-kc` 推送的 manifest digest（固定 tag，每次重建都會換 digest；單平台、無 attestation，digest 就是映像本身） |
 | ci-tool | `ct-8bfd7a2d44e09bea@sha256:8479ecd6e5ccd8b3c8696f7e9240a7a3c38e9cfd4e44ac5a83255bff31edb6db` | tag 重算相同；digest 取自推送它的 run `46860064742`（之後都「已在 registry」而跳過，沒有重推） |
 
-**這支 PR 的 `ci` 在 `GHCR_TOKEN` 設好之前，只有三項讀映像的守門會紅燈**（`Workload Connection Labels`、`App Deploy Contract`、`Pinned Image Digests Exist`：讀不到私有的 ghcr.io 映像，HTTP 403），其餘的渲染、schema、kubeconform、kube-linter、NetworkPolicy 等守門都應該綠。PR 保持 draft；token 設好後重跑 `ci`（`gh run rerun <run-id> --failed`）應全綠，綠燈就代表上表的 tag 與 digest 都在 GHCR、backend 映像帶契約 label 且清單滿足它。
+**`ci` 的三項讀映像守門**（`Workload Connection Labels`、`App Deploy Contract`、`Pinned Image Digests Exist`）需要 `GHCR_TOKEN`：沒設或權限不夠時只有這三項紅燈（讀不到私有的 ghcr.io 映像，HTTP 403／404），渲染、schema、kubeconform、kube-linter、NetworkPolicy 等其餘守門照常綠；設好後重跑（`gh run rerun <run-id> --failed`）。綠燈代表 backend 映像帶契約 label 且清單滿足它，釘 digest 的 `kc`、`ci-tool` 在 GHCR。
 
 ### C1 前置檢查
 

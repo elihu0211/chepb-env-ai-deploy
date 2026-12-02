@@ -561,20 +561,20 @@ replacements:
 # ci-tool 由人維護（Image Updater 不追），`newTag: <tag>@<digest>` 與 prod 的寫法相同。
 images:
   - name: backend
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-8190c300dabaf1c9
+    newName: ghcr.io/kmenv/chepb-env-ai/backend
+    newTag: bk-a40c51215145228d
   - name: frontend
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-4a2f4dad1a7e1d9f
+    newName: ghcr.io/kmenv/chepb-env-ai/frontend
+    newTag: fe-8b4f88f038a72637
   - name: embedding
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-b2f41ea5ef6b2ef8
+    newName: ghcr.io/kmenv/chepb-env-ai/embedding
+    newTag: emb-70a142e3b0b48800
   - name: basemap
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
-    newTag: bm-3dbc0ac32cbdd69f
+    newName: ghcr.io/kmenv/chepb-env-ai/basemap
+    newTag: bm-69ae02e52bfb4c8f
   - name: parse-worker
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-34cdd29cee075d38
+    newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
+    newTag: pw-00cffd96c8b99628
   - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
     newName: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.7.5-events-0.57

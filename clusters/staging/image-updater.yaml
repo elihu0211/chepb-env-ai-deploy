@@ -81,13 +81,11 @@ spec:
               name: parse-worker
         # Keycloak 的 tag 是版本號（`<KC 版本>-events-<keycloak-events 版本>`），同一個 tag 會隨
         # base 映像重建而換 digest：追這個 tag 的 digest。版本升級（tag 改變）時改這裡的 imageName。
-        # base 已把 `kc` 換成完整路徑，overlay 的 `images:` 以完整路徑（`name:`）覆寫：base 要到階段 E 才搬到
-        # ghcr.io，所以 `name:` 暫時是舊路徑、`newName:` 是 ghcr.io；階段 E 一併把 manifestTargets 的 name 改成
-        # ghcr.io 路徑（ci/scripts/_cutover.py）。
+        # base 已把 `kc` 換成完整路徑，overlay 的 `images:` 以完整路徑（`name:`）覆寫，manifestTargets 的 name 與它一致。
         - alias: kc
           imageName: ghcr.io/kmenv/chepb-env-ai/kc:26.7.5-events-0.57
           commonUpdateSettings:
             updateStrategy: digest
           manifestTargets:
             kustomize:
-              name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
+              name: ghcr.io/kmenv/chepb-env-ai/kc

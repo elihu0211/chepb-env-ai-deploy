@@ -147,7 +147,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: reaper
-              image: registry.gitlab.com/thuaisse-lab/chepb-1150011621/ci-tool:ct-74ccc7a104f0efa6@sha256:f42554235603505956ccb768a449d74f00a9d679e29f81455373a7c9a62d5efc
+              image: ghcr.io/kmenv/chepb-env-ai/ci-tool:ct-8bfd7a2d44e09bea@sha256:8479ecd6e5ccd8b3c8696f7e9240a7a3c38e9cfd4e44ac5a83255bff31edb6db
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

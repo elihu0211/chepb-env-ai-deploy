@@ -575,10 +575,8 @@ images:
   - name: parse-worker
     newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
     newTag: pw-00cffd96c8b99628
-  - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
-    newName: ghcr.io/kmenv/chepb-env-ai/kc
+  - name: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.7.5-events-0.57
     digest: sha256:cf41730bb9cb87add0a0a9afdff3d0918ae3712997d2f076d880e2aacc409410
-  - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/ci-tool
-    newName: ghcr.io/kmenv/chepb-env-ai/ci-tool
+  - name: ghcr.io/kmenv/chepb-env-ai/ci-tool
     newTag: ct-8bfd7a2d44e09bea@sha256:8479ecd6e5ccd8b3c8696f7e9240a7a3c38e9cfd4e44ac5a83255bff31edb6db

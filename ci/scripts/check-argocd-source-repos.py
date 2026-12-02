@@ -13,15 +13,15 @@ Application／ApplicationSet／AppProject.sourceRepos 全由 `components/git-sou
    `sync=Unknown`／`InvalidSpecError`，2026-11-10 prod 事故的 AppProject chepb 那一半）。
    `spec.project: default` 的物件（`chepb-root`）屬於平台層 cluster-deploy 管的 AppProject default，
    本庫看不到它的 sourceRepos，這一項略過，只做 1、3、4。
-3. 同一個倉庫在一個環境內只有一種 URL 形式：`git@gitlab.com:o/r.git`、`ssh://git@altssh.gitlab.com:443/o/r.git`、
-   `https://gitlab.com/o/r.git` 對 Argo CD 是三個不同的來源，各自要有 repo 憑證、各自要被 project 承認。
+3. 同一個倉庫在一個環境內只有一種 URL 形式：`git@github.com:o/r.git`、`ssh://git@ssh.github.com:443/o/r.git`、
+   `https://github.com/o/r.git` 對 Argo CD 是三個不同的來源，各自要有 repo 憑證、各自要被 project 承認。
    Application 的 repoURL 與 AppProject.sourceRepos 的列舉項一起比：project 留著舊形式也算分岔。
 4. 「一處」：本庫 URL 的倉庫路徑（取自 `chepb-root` 的 repoURL）只准出現在各環境的
    `clusters/<env>/git-source.yaml`；清單樹其他 YAML 出現就失敗，並要求渲染出的 `chepb-root` repoURL
    等於該檔宣告的值。這條擋的是「有人又在 base 或 component 手寫一份」。
 
 涵蓋判定取最嚴格的解讀（逐字相等，或 `*`／`?` 萬用字元；`!` 開頭是排除）。Argo CD 比對前會做 URL
-正規化，但不能指望它：憑證要用 url 精確對得上，正規化不會把 altssh 與 gitlab.com 變成同一個來源。
+正規化，但不能指望它：憑證要用 url 精確對得上，正規化不會把 ssh.github.com:443 與 github.com 變成同一個來源。
 
 這支守門**看不到**叢集與平台層：repo 憑證 Secret 的 url、AppProject default 的 sourceRepos、
 `argocd-ssh-known-hosts-cm` 有沒有這個 host 的 key，都不在本庫。跨倉契約的缺口與建議見 D17。
@@ -268,13 +268,13 @@ def main() -> int:
 
 
 def _selftest() -> int:
-    alt = "ssh://git@altssh.gitlab.com:443/thuaisse-lab/chepb-deploy.git"
-    scp = "git@gitlab.com:thuaisse-lab/chepb-deploy.git"
+    alt = "ssh://git@ssh.github.com:443/elihu0211/chepb-env-ai-deploy.git"
+    scp = "git@github.com:elihu0211/chepb-env-ai-deploy.git"
     helm = "https://langfuse.github.io/langfuse-k8s"
 
     # URL 解析：各種形式指向同一個倉庫路徑；Helm 與壞值。
-    assert repo_identity(alt) == repo_identity(scp) == "thuaisse-lab/chepb-deploy"
-    assert repo_identity("https://GitLab.com/Thuaisse-Lab/chepb-deploy") == "thuaisse-lab/chepb-deploy"
+    assert repo_identity(alt) == repo_identity(scp) == "elihu0211/chepb-env-ai-deploy"
+    assert repo_identity("https://GitHub.com/Elihu0211/chepb-env-ai-deploy") == "elihu0211/chepb-env-ai-deploy"
     assert repo_identity(helm) == "langfuse-k8s"
     assert repo_identity("") is None and repo_identity("not a url") is None
 
@@ -347,8 +347,8 @@ def _selftest() -> int:
         "clusters/base/appset-chepb-apps.yaml": f"repoURL: {alt.upper()}",
         "apps/base/x.yaml": "name: other",
     }
-    assert literal_hits(files, "thuaisse-lab/chepb-deploy", {"clusters/prod/git-source.yaml"}) == ["clusters/base/appset-chepb-apps.yaml"]
-    assert literal_hits({"clusters/prod/git-source.yaml": scp}, "thuaisse-lab/chepb-deploy", {"clusters/prod/git-source.yaml"}) == []
+    assert literal_hits(files, "elihu0211/chepb-env-ai-deploy", {"clusters/prod/git-source.yaml"}) == ["clusters/base/appset-chepb-apps.yaml"]
+    assert literal_hits({"clusters/prod/git-source.yaml": scp}, "elihu0211/chepb-env-ai-deploy", {"clusters/prod/git-source.yaml"}) == []
 
     print(f"{SCRIPT_NAME} selftest OK")
     return 0

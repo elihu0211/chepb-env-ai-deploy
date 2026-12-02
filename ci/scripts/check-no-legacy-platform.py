@@ -31,23 +31,18 @@ _OLD = "git" "lab"
 PATTERN = re.compile(f"{_OLD}|g" "lab", re.IGNORECASE)
 
 PENDING_CUTOVER: tuple[str, ...] = (
-    # cutover/github-repo：Argo CD 讀本庫的網址與憑證
-    "ci/scripts/check-argocd-source-repos.py",
-    "clusters/README.md",
-    "clusters/prod/git-source.yaml",
-    f"clusters/prod/{_OLD}-chepb-repo-sealedsecret.yaml",
-    "clusters/prod/kustomization.yaml",
-    "clusters/staging/git-source.yaml",
-    f"clusters/staging/{_OLD}-chepb-repo-sealedsecret.yaml",
-    "clusters/staging/kustomization.yaml",
-    "docs/argocd-repository.md",
-    # cutover/github-registry：映像路徑與拉取憑證
+    # cutover/github-registry：映像路徑、拉取憑證與不再使用的 Argo CD 憑證
     "apps/base/kustomization.yaml",
     "apps/base/stale-job-reaper/cronjob.yaml",
     "apps/overlays/prod/kustomization.yaml",
     "apps/overlays/prod/sealed-secrets/chepb-registry-secret.yaml",
     "apps/overlays/staging/kustomization.yaml",
     "apps/overlays/staging/sealed-secrets/chepb-registry-secret.yaml",
+    "clusters/README.md",
+    f"clusters/prod/{_OLD}-chepb-repo-sealedsecret.yaml",
+    "clusters/prod/kustomization.yaml",
+    f"clusters/staging/{_OLD}-chepb-repo-sealedsecret.yaml",
+    "clusters/staging/kustomization.yaml",
     "clusters/staging/image-updater.yaml",
     "renovate.jsonc",
     "scripts/ops/run-force-sync-moj.sh",

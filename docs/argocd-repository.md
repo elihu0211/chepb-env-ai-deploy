@@ -5,7 +5,7 @@ applies-to: staging, prod
 
 # Argo CD 倉庫與 registry 憑證
 
-各環境的 Argo CD 從 GitHub 讀取本庫。Secret 不進 git，由人在叢集端建立；私鑰與 token 只留在叢集。切換日的完整順序見 [cutover-github.md](cutover-github.md)；這份是各項憑證怎麼建、輪替與疑難排解。
+各環境的 Argo CD 從 GitHub 讀取本庫。Secret 不進 git，由人在叢集端建立；私鑰與 token 只留在叢集。這份是各項憑證怎麼建、輪替與疑難排解。
 
 **`url` 逐字等於該環境的 `clusters/<env>/git-source.yaml` 的 `git-repo-url`**（[staging](../clusters/staging/git-source.yaml)、[prod](../clusters/prod/git-source.yaml)）。兩個環境的形式不同——它們各自的叢集認得什麼就寫什麼——所以下面的指令一律從那個檔案讀值，不要手抄：它是本庫唯一寫出 URL 的地方，Application、ApplicationSet、AppProject 的 `sourceRepos` 全由它灌入（[decisions.md](decisions.md) D17）。
 
@@ -34,7 +34,7 @@ prod 的另一種做法是 SSH＋**唯讀** deploy key（形式 `git@github.com:
 
 2. GitHub → 本庫 → Settings → Deploy keys → Add deploy key：貼上 `chepb-deploy-key.pub`，**勾選 Allow write access**。
 3. 不需要任何 ruleset 繞過設定：`main` 不設「必須經 PR」或「必要檢查」，這把 key 可以直接推（[github-settings.md](github-settings.md)）。它能推 `main` 與 tag，而 prod 只追 `prod/v*` tag、`prod/*` 的建立不限身分（只禁止更新與刪除），所以保護依賴這把 key 只存在 staging 叢集（[decisions.md](decisions.md) D2、D22）。
-4. 建立 repository Secret（名稱與舊 host 的 `repo-chepb-deploy` 不同，兩個並存直到切換完成）：
+4. 建立 repository Secret：
 
    ```bash
    kubectl --context envcite-staging -n argocd create secret generic repo-chepb-deploy-github \
@@ -72,7 +72,7 @@ kubectl --context envcite-staging -n argocd logs deploy/argocd-image-updater-con
 
 ### 映像拉取憑證 `chepb-registry-secret`
 
-這是另一件事：kubelet 拉映像用的 Secret，不是 Image Updater 的 `chepb-registry-ghcr`。所有工作負載（Deployment、CronJob、Job，含 `scripts/ops/` 的一次性 Job）的 `imagePullSecrets` 都引用同一個名稱 `chepb-registry-secret`；它是每個環境各一份的 SealedSecret（`apps/overlays/<env>/sealed-secrets/chepb-registry-secret.yaml`，docker-registry 型、伺服器 `ghcr.io`，namespace 分別是 `chepb-staging` 與 `chepb`），加密內容綁名稱與 namespace，兩區要各自封裝，且 staging 與 prod 是兩台獨立的 sealed-secrets controller。封裝與輪替的指令見 [cutover-github.md](cutover-github.md) 階段 C2（staging）與 E1（prod）；切換完成、該文件刪除後，照同樣的 `kubectl create secret docker-registry … --dry-run=client -o yaml | kubeseal …` 做，PAT 同樣只勾 `read:packages`。
+這是另一件事：kubelet 拉映像用的 Secret，不是 Image Updater 的 `chepb-registry-ghcr`。所有工作負載（Deployment、CronJob、Job，含 `scripts/ops/` 的一次性 Job）的 `imagePullSecrets` 都引用同一個名稱 `chepb-registry-secret`；它是每個環境各一份的 SealedSecret（`apps/overlays/<env>/sealed-secrets/chepb-registry-secret.yaml`，docker-registry 型、伺服器 `ghcr.io`，namespace 分別是 `chepb-staging` 與 `chepb`），加密內容綁名稱與 namespace，兩區要各自封裝，且 staging 與 prod 是兩台獨立的 sealed-secrets controller。封裝與輪替：`kubectl create secret docker-registry … --dry-run=client -o yaml | kubeseal …`，PAT 只勾 `read:packages`。
 
 ## prod
 

@@ -6,11 +6,7 @@
 
 字樣用 "git" "lab" 拼接寫成，本檔自己才不會命中。
 
-切換未完成前仍待處理的檔案列在 _cutover.PENDING_CUTOVER（附理由）：prod 還在舊 registry 的映像，要到
-docs/cutover-github.md 階段 E 才換，引用它們的檔案暫時放行。列在那裡的檔案若已不含字樣，守門會要求把它移除，
-所以清單只會縮短；階段 E 完成後應為空——清單一空，讀映像的守門對舊 registry 的略過也一併失效（_cutover.py）。
-
-結束碼：0 乾淨；1 有命中（或 PENDING_CUTOVER 有過期項目）。
+結束碼：0 乾淨；1 有命中。
 
 Usage:
   python3 ci/scripts/check-no-legacy-platform.py
@@ -22,11 +18,9 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from collections.abc import Collection
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _cutover import PENDING_CUTOVER
 from _paths import REPO_ROOT
 
 SCRIPT_NAME = "check-no-legacy-platform"
@@ -43,14 +37,10 @@ def hits(path: str, text: str) -> list[str]:
     return found
 
 
-def check(files: dict[str, str], pending: Collection[str]) -> list[str]:
+def check(files: dict[str, str]) -> list[str]:
     problems: list[str] = []
     for path, text in sorted(files.items()):
-        if path not in pending:
-            problems.extend(hits(path, text))
-    for path in pending:
-        if path not in files or not hits(path, files[path]):
-            problems.append(f"{path}: 已不含舊託管平台字樣（或檔案不存在），請從 PENDING_CUTOVER 移除")
+        problems.extend(hits(path, text))
     return problems
 
 
@@ -67,23 +57,17 @@ def tracked_files() -> dict[str, str]:
 def _selftest() -> int:
     word = _OLD
     clean = {"a.md": "沒有舊平台\n", "b/c.yaml": "image: ghcr.io/x/y\n"}
-    assert check(clean, ()) == []
-    assert check({**clean, "d.md": f"see {word.upper()}.com\n"}, ()) == [f"d.md:1: see {word.upper()}.com"]
-    assert check({**clean, f"{word}-ci.yml": ""}, ()) == [f"{word}-ci.yml:0: （檔名）"], "檔名也要查"
-    assert check({**clean, "g.sh": "g" "lab auth login\n"}, ()) == ["g.sh:1: g" "lab auth login"]
-    assert check({**clean, "global.md": "globally unique\n"}, ()) == [], "global 不是舊平台，不能誤報"
-    # 待切換的檔案：命中不報；已乾淨或不存在就要求移除
-    pending = {**clean, "p.yaml": f"url: {word}.com/x\n"}
-    assert check(pending, ("p.yaml",)) == []
-    stale = check(clean, ("a.md",))
-    assert len(stale) == 1 and "PENDING_CUTOVER" in stale[0], stale
-    assert len(check(clean, ("missing.md",))) == 1
+    assert check(clean) == []
+    assert check({**clean, "d.md": f"see {word.upper()}.com\n"}) == [f"d.md:1: see {word.upper()}.com"]
+    assert check({**clean, f"{word}-ci.yml": ""}) == [f"{word}-ci.yml:0: （檔名）"], "檔名也要查"
+    assert check({**clean, "g.sh": "g" "lab auth login\n"}) == ["g.sh:1: g" "lab auth login"]
+    assert check({**clean, "global.md": "globally unique\n"}) == [], "global 不是舊平台，不能誤報"
     print(f"{SCRIPT_NAME} selftest OK")
     return 0
 
 
 def main() -> int:
-    problems = check(tracked_files(), PENDING_CUTOVER)
+    problems = check(tracked_files())
     for line in problems:
         print(f"[{SCRIPT_NAME}] ERROR: {line}", file=sys.stderr)
     if problems:

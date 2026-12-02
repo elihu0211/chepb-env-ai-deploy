@@ -553,11 +553,10 @@ replacements:
           name: chepb-keycloak-realm-env
         fieldPaths:
           - data.KC_POST_LOGOUT_URIS
-# 映像在 ghcr.io（應用倉的 build 工作流推送；tag 內容定址，staging 的 tag 之後由 Image Updater 寫回，
-# clusters/staging/image-updater.yaml）。切換到 ghcr.io 時取的 tag 與 digest 見 docs/cutover-github.md 階段 C。
+# 映像在 ghcr.io（應用倉的 build 工作流推送；tag 內容定址，staging 的 tag 由 Image Updater 寫回，
+# clusters/staging/image-updater.yaml）。
 #
-# kc、ci-tool 的 `name:` 是 base 目前引用的完整舊路徑，newName 把它換成 ghcr.io；base 與 prod 要到階段 E 才搬到 ghcr.io，
-# 屆時 `name:` 一併改成 ghcr.io 路徑（ci/scripts/_cutover.py 的 PENDING_CUTOVER 列了要清的檔案）。
+# kc、ci-tool 的 `name:` 是完整的 ghcr.io 路徑（與 base 引用的一致）。
 # ci-tool 由人維護（Image Updater 不追），`newTag: <tag>@<digest>` 與 prod 的寫法相同。
 images:
   - name: backend

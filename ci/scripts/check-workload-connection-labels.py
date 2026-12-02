@@ -53,7 +53,6 @@ import re
 import sys
 
 import _app_contract
-import _cutover
 from _np_manifest_lib import all_containers, literal_text
 from _np_manifest_lib import kustomize_build as _kustomize_build
 from _np_manifest_lib import pod_template
@@ -217,21 +216,14 @@ def main() -> int:
     overlays = sys.argv[1:] or DEFAULT_OVERLAYS
     all_violations: list[str] = []
     contract_missing = False
-    checked = 0
     for overlay in overlays:
         print(f"Checking workload connection labels in {overlay} ...")
         try:
-            # 切換期間（_cutover.py）：backend 映像還在舊 registry 的 overlay（prod）明示略過，其餘照驗。
-            skip = _cutover.legacy_registry_skip(overlay)
-            if skip:
-                _cutover.warn("check-workload-connection-labels", skip)
-                continue
             v = check_overlay(overlay)
         except _app_contract.ContractError as exc:
             print(f"ERROR: {overlay}: {exc}")
             contract_missing = True
             continue
-        checked += 1
         if v:
             for line in v:
                 print(line)
@@ -242,9 +234,6 @@ def main() -> int:
     print()
     if contract_missing:
         print("FAIL: 取不到 overlay 所引用映像的應用契約，CLI 入口的連線能力無從判斷。")
-        return 1
-    if not checked:
-        print("FAIL: 沒有任何 overlay 實際被檢查（全被略過等於沒有在驗）。")
         return 1
     if all_violations:
         print(f"FAIL: {len(all_violations)} workload(s) dial a capability service "

@@ -12,8 +12,7 @@ check-pinned-image-digests-exist.py
 本專案映像。第三方映像（docker.io、其他組織的 ghcr.io 等）不在這裡驗：它們不是我們推的，也不會被我們的清理刪掉。
 `images:` 的 `newTag: <tag>@<digest>` 與 `digest:` 兩種寫法渲染後都會變成完整 ref，所以驗渲染而不是驗原始檔。
 
-只驗 ghcr.io 的引用。切換期間（_cutover.py）prod 還引用舊 registry 的專案映像：這些印 warning 並略過，不靠整體
-關閉守門；例外隨 _cutover.PENDING_CUTOVER 清空而失效，之後任何非 ghcr.io 的專案映像釘 digest 引用都會紅燈。
+只驗 ghcr.io 的引用；任何非 ghcr.io 的專案映像釘 digest 引用直接紅燈。
 
 結束碼：0 全部在；1 有 digest 不在 registry；2 讀不到 registry（認證／連線，無法確認不算通過）。
 認證見 _registry.py。
@@ -32,7 +31,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import _cutover
 import _registry
 from _np_manifest_lib import APP_OVERLAYS, INFRA_OVERLAYS
 from _paths import REPO_ROOT
@@ -52,7 +50,7 @@ def pinned_refs(text: str) -> set[str]:
 
 
 def other_registry_project_refs(text: str) -> set[str]:
-    """釘 digest、名稱是本專案自建映像、但不在 PROJECT_REGISTRY 的引用（切換期間的舊 registry）。"""
+    """釘 digest、名稱是本專案自建映像、但不在 PROJECT_REGISTRY 的引用。"""
     out = set()
     for ref in _ANY_PINNED.findall(text):
         repo = ref.partition("@")[0]
@@ -66,19 +64,10 @@ def other_registry_project_refs(text: str) -> set[str]:
 
 
 def report_other_registry(refs: set[str]) -> int:
-    """非 ghcr.io 的專案映像引用：切換例外有效時 warning 並略過（0），否則報錯（1）。"""
-    if not refs:
-        return 0
-    if _cutover.legacy_registry_skips_allowed():
-        _cutover.warn(
-            SCRIPT_NAME,
-            f"略過 {len(refs)} 個不在 {PROJECT_REGISTRY} 的專案映像引用（prod 要到 docs/cutover-github.md 階段 E 才換）："
-            + "、".join(sorted(refs)),
-        )
-        return 0
+    """非 ghcr.io 的專案映像引用一律報錯（1）；沒有就是 0。"""
     for ref in sorted(refs):
         print(f"[{SCRIPT_NAME}] ERROR: 專案映像不在 {PROJECT_REGISTRY}：{ref}", file=sys.stderr)
-    return 1
+    return 1 if refs else 0
 
 
 def _rendered_text() -> str:
@@ -173,17 +162,10 @@ def _selftest() -> int:
         assert run(refs, fake(broken_refs=(gone,))) == 2
         # 有一張不存在、另一張讀不到：不存在優先（確定的壞比不確定的壞更該先看）
         assert run(refs, fake(missing_refs=(gone,), broken_refs=(f"{base}/backend@sha256:{d2}",))) == 1
-        # 其他 registry 的專案映像：例外有效是 warning、例外失效（PENDING_CUTOVER 清空）是錯誤
+        # 其他 registry 的專案映像一律是錯誤
         others = other_registry_project_refs(other_text)
-        saved = _cutover.PENDING_CUTOVER
-        try:
-            _cutover.PENDING_CUTOVER = {"x": "例外有效"}
-            assert report_other_registry(others) == 0
-            _cutover.PENDING_CUTOVER = {}
-            assert report_other_registry(others) == 1
-            assert report_other_registry(set()) == 0
-        finally:
-            _cutover.PENDING_CUTOVER = saved
+        assert report_other_registry(others) == 1
+        assert report_other_registry(set()) == 0
     finally:
         sys.stdout, sys.stderr = old_out, old_err
     print(f"{SCRIPT_NAME} selftest OK")

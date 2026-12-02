@@ -9,7 +9,7 @@
 # - environment production 設 required reviewers 與只允許 main（docs/promote-prod.md）；
 # - 建 prod/* tag 只有 CI App 的權杖做得到（tag ruleset）；
 # - CI App 的權杖一小時過期，每個階段各換一次。
-# secrets：CI_APP_ID／CI_APP_PRIVATE_KEY（CI App：contents、pull requests 寫入）、GHCR_TOKEN（讀 ghcr.io 映像）、
+# secrets：CI_APP_ID／CI_APP_PRIVATE_KEY（CI App：contents、pull requests 寫入，checks、statuses 唯讀）、GHCR_TOKEN（讀 ghcr.io 映像）、
 # APP_REPO_TOKEN（讀程式碼庫的掃描豁免檔）。選填 repo variables：SMOKE_QA_QUESTION、SMOKE_QA_TIMEOUT。
 name: promote-prod
 run-name: ${{ inputs.dry_run && 'promote-prod（dry-run）' || 'promote-prod' }}
@@ -113,6 +113,8 @@ jobs:
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+          permission-checks: read
+          permission-statuses: read
 
       - name: 設定 git 身分與認證
         env:

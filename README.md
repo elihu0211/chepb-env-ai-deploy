@@ -83,7 +83,7 @@ apps/
 
 | 本庫 | 依賴 | 取得方式 |
 |------|------|----------|
-| `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用 backend 映像的 OCI label `tw.gov.chepb.deploy-contract`，經 ghcr.io 的 OCI API 讀取：CI 用 secret `GHCR_TOKEN`（`read:packages`），本機用已登入 gh 的 token。實檢的 overlay 列在 `_app_contract.CONTRACT_OVERLAYS` |
+| `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用 backend 映像的 OCI label `tw.gov.chepb.deploy-contract`，經 ghcr.io 的 OCI API 讀取：CI 用 secret `GHCR_TOKEN`（`read:packages`），本機用已登入 gh 的 token。實檢的 overlay 列在 `_app_contract.CONTRACT_OVERLAYS`；映像搬到 ghcr.io 的切換期間（[`docs/cutover-github.md`](docs/cutover-github.md)），backend 映像還在舊 registry 的 overlay 會印 warning 並略過，到期條件見 `ci/scripts/_cutover.py` |
 | `scripts/ops/run-golden-eval.sh` | 程式碼庫的 `backend/src/chepb/cli/golden_sets/` | 需在程式碼庫 checkout 中執行 |
 
 ## Secrets

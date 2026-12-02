@@ -145,6 +145,7 @@ CI 在 pull 模式下沒有叢集存取，看不到 live 上其他管理者寫�
 
 | 症狀 | 處置 |
 |------|------|
+| 「映像切換未完成」（`_cutover.py --require-complete`） | staging 的映像已在 ghcr.io，但 prod 的拉取憑證與 base 的映像路徑還在舊 registry，晉升會讓 prod 拉不到映像：先做 [cutover-github.md](cutover-github.md) 階段 E1（清空 `ci/scripts/_cutover.py` 的 `PENDING_CUTOVER`），再晉升。dry-run 只警告 |
 | 契約實檢紅 | 清單不滿足新 backend 映像的契約：先合併修清單的 PR（staging 的 `ci` 應已同樣紅），再從新的 `main` 晉升 |
 | 解析 digest 失敗 | staging 的 tag 在 registry 不存在（被刪），或 `GHCR_TOKEN` 沒有該套件的讀取權；等 Image Updater 換成存在的 tag 再晉升 |
 | 晉升 commit 的建置或部署門禁紅 | 看 run log 的 `run-deploy-gates` 輸出：多半是 `main` 上的清單與要發的 digest 不相容（契約、digest 存在性）。修好清單合併後再晉升；沒有東西被推送，prod 不變 |

@@ -70,7 +70,9 @@ unset GH_USER GH_PAT
 kubectl --context envcite-staging -n argocd logs deploy/argocd-image-updater-controller --since=10m | grep chepb-staging
 ```
 
-各 namespace 拉映像用的 `chepb-registry-secret` 是另一件事（SealedSecret，`apps/overlays/<env>/sealed-secrets/`），見 [cutover-github.md](cutover-github.md)。
+### 映像拉取憑證 `chepb-registry-secret`
+
+這是另一件事：kubelet 拉映像用的 Secret，不是 Image Updater 的 `chepb-registry-ghcr`。所有工作負載（Deployment、CronJob、Job，含 `scripts/ops/` 的一次性 Job）的 `imagePullSecrets` 都引用同一個名稱 `chepb-registry-secret`；它是每個環境各一份的 SealedSecret（`apps/overlays/<env>/sealed-secrets/chepb-registry-secret.yaml`，docker-registry 型、伺服器 `ghcr.io`，namespace 分別是 `chepb-staging` 與 `chepb`），加密內容綁名稱與 namespace，兩區要各自封裝，且 staging 與 prod 是兩台獨立的 sealed-secrets controller。封裝與輪替的指令見 [cutover-github.md](cutover-github.md) 階段 C2（staging）與 E1（prod）；切換完成、該文件刪除後，照同樣的 `kubectl create secret docker-registry … --dry-run=client -o yaml | kubeseal …` 做，PAT 同樣只勾 `read:packages`。
 
 ## prod
 
@@ -106,7 +108,7 @@ kubectl --context twcc-prod -n argocd label secret repo-chepb-deploy-github argo
 3. 驗證 `repo list` 為 `Successful`。
 4. 在 GitHub 移除舊公鑰，刪除本機金鑰檔。
 
-registry 憑證：在 GitHub 建立新 PAT，以同樣方式改寫 `chepb-registry-ghcr`，驗證 log 後撤銷舊 token。
+registry 憑證：在 GitHub 建立新 PAT，以同樣方式改寫 `chepb-registry-ghcr`（Image Updater），再重新封裝兩區的 `chepb-registry-secret`（kubelet；上面「映像拉取憑證」），驗證 Image Updater 的 log 與 pod 都拉得到映像後撤銷舊 token。
 
 ## 更換 URL 形式
 

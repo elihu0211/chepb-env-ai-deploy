@@ -98,7 +98,7 @@ if [ -n "$TYPE_CHANGES" ]; then
   echo "$TYPE_CHANGES"
 fi
 git push -q origin "HEAD:refs/heads/${BRANCH}"
-pr_url="$(gh pr create --base main --head "$BRANCH" --title "$title" "${draft[@]}" --body "由 promote-prod 自動開立並合併（${RUN_URL}）。ci 全綠即 squash auto-merge，合併後在 merge commit 建 prod tag。")"
+pr_url="$(gh pr create --base main --head "$BRANCH" --title "$title" ${draft[@]+"${draft[@]}"} --body "由 promote-prod 自動開立並合併（${RUN_URL}）。ci 全綠即 squash auto-merge，合併後在 merge commit 建 prod tag。")"
 pr="${pr_url##*/}"
 echo "${BRANCH}：$(git rev-parse --short HEAD)（base $(git rev-parse --short "$base")）；PR：${pr_url}"
 

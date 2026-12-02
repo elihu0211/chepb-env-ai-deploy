@@ -333,20 +333,23 @@ replacements:
 # 必須是本檔最後一個頂層鍵。晉升與回退見 docs/promote-prod.md。
 images:
   - name: backend
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/backend
-    newTag: bk-63df0d997d4fb776@sha256:1f4bbc311066f5917af9537fd4c6eb69040d3d0fb1fdd7e0fb6862df19c123fc
+    newName: ghcr.io/kmenv/chepb-env-ai/backend
+    newTag: bk-a40c51215145228d@sha256:56681e2e517d3b63387d698402aefaf97da19ad84ea83938381d7201411de9ba
   - name: frontend
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/frontend
-    newTag: fe-4a2f4dad1a7e1d9f@sha256:54a326a4501199d2e4e361042c1a97d4782e31b4e2333a5878428ba06f0eb6b7
+    newName: ghcr.io/kmenv/chepb-env-ai/frontend
+    newTag: fe-8b4f88f038a72637@sha256:badf5f2042e0c05185a5ba4c24b43b8542bfc08aa5f71e5e6f8b5284e8c5954c
   - name: embedding
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/embedding
-    newTag: emb-354ac99e9308bef2@sha256:bff2519aeb1e051de2bf916e4cb67a9f3c2021328e2be98f0fbca49671683c80
+    newName: ghcr.io/kmenv/chepb-env-ai/embedding
+    newTag: emb-70a142e3b0b48800@sha256:aea794769247e104534ef4bc03f7e735e4d2bc2ad0ea996211cb7c3586e352eb
   - name: basemap
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/basemap
-    newTag: bm-3dbc0ac32cbdd69f@sha256:bf5c32633f0688c567be84b0f3ee82f757e77457307aa7e9a0ca9d97fd9467d7
+    newName: ghcr.io/kmenv/chepb-env-ai/basemap
+    newTag: bm-69ae02e52bfb4c8f@sha256:925d02993bc1d0edde77495a256a018f06fa37d2f0e85b6f9aead21d789f7a6f
   - name: parse-worker
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/parse-worker
-    newTag: pw-0d9a1b06776f35a2@sha256:c275b84ff2e875d5838109a939567b553b05b849a25cd19fed22720c50a0141d
-  - name: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
-    newName: registry.gitlab.com/thuaisse-lab/chepb-1150011621/kc
-    newTag: 26.7.5-events-0.57@sha256:a7fd4fd9007f254ac86e0780fba7205b0af45b6553b1e8e9ce5856b3bb163d06
+    newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
+    newTag: pw-00cffd96c8b99628@sha256:87599c7a25fdcdddd1a694f1b22cadd284e63801ca8f761362a436534efb12ce
+  - name: ghcr.io/kmenv/chepb-env-ai/kc
+    newName: ghcr.io/kmenv/chepb-env-ai/kc
+    newTag: 26.7.5-events-0.57@sha256:cf41730bb9cb87add0a0a9afdff3d0918ae3712997d2f076d880e2aacc409410
+  - name: ghcr.io/kmenv/chepb-env-ai/ci-tool
+    newName: ghcr.io/kmenv/chepb-env-ai/ci-tool
+    newTag: ct-8bfd7a2d44e09bea@sha256:8479ecd6e5ccd8b3c8696f7e9240a7a3c38e9cfd4e44ac5a83255bff31edb6db

@@ -5,11 +5,12 @@
 # 阻斷性：有可修復的 CRITICAL/HIGH（exit 1）→ 只出 warning annotation，run 維持綠燈；有映像掃不起來（exit 2）→ 紅燈，
 # 因為「掃不到」比「掃出問題」更該處理。第三方映像的修復要等 Renovate 升版 PR，不該讓排程 run 一直紅。
 #
-# 觸發：手動（workflow_dispatch）。映像搬到 ghcr.io 後在 cutover PR 加上每週排程；之前 kc／ci-tool 還在舊 registry，
-# 掃不起來會讓排程 run 紅燈。只由 schedule／workflow_dispatch 觸發，fork 的 PR 拿不到 secrets 也不會跑。
+# 觸發：每週一台北 02:17（schedule）與手動（workflow_dispatch）。只由這兩種觸發，fork 的 PR 拿不到 secrets 也不會跑。
 name: audit
 
 on:
+  schedule:
+    - cron: '17 18 * * 0'
   workflow_dispatch:
 
 permissions:

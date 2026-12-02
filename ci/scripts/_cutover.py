@@ -22,17 +22,7 @@ from __future__ import annotations
 import sys
 
 # 路徑 → 為什麼還在、階段 E1（docs/cutover-github.md）要做什麼。
-PENDING_CUTOVER: dict[str, str] = {
-    "apps/base/kustomization.yaml": "kc 的 newName 仍是舊路徑（prod 引用它）；E1 改成 ghcr.io，newTag／digest 與 staging 目前的相同",
-    "apps/base/stale-job-reaper/cronjob.yaml": "ci-tool 映像仍是舊路徑（prod 引用它）；E1 改成 ghcr.io，tag@digest 與 staging 目前的相同",
-    "apps/overlays/prod/kustomization.yaml": "prod 的 images: 仍是舊 registry 的 digest；E1 以 promote-images.py 寫成 ghcr.io 的 digest，並清掉檔內的舊路徑",
-    "apps/overlays/prod/sealed-secrets/chepb-registry-secret.yaml": "拉取憑證仍是舊 registry 的；E1 以 ghcr.io 的 PAT 重新封裝",
-    "apps/overlays/staging/kustomization.yaml": "kc、ci-tool 的 `name:` 要與 base 目前的舊路徑對上；E1 與 base 一起改成 ghcr.io 路徑（拿掉 newName）",
-    "clusters/staging/image-updater.yaml": "kc 的 manifestTargets name 要與 staging overlay 的 `name:` 一致；E1 一起改成 ghcr.io 路徑",
-    "renovate.jsonc": "自建映像的排除規則還要涵蓋 base／prod 的舊路徑；E1 拿掉舊路徑那行",
-    "scripts/ops/run-force-sync-moj.sh": "prod 的 backend 映像仍在舊 registry；E1 後兩區都只用 ghcr.io",
-    "scripts/ops/run-rename-kb-escaped-documents.sh": "prod 的 backend 映像仍在舊 registry；E1 後兩區都只用 ghcr.io",
-}
+PENDING_CUTOVER: dict[str, str] = {}
 
 
 def legacy_registry_skips_allowed() -> bool:

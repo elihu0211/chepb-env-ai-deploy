@@ -45,17 +45,17 @@ approved := [
 ]
 
 # ── 過渡列舉（既有、未經審查，原本只是被全域 ID 豁免順手蓋掉）──────────────────
-# 不是核准：列在這裡只為了不讓 trivy-config 立刻對所有 MR 全紅。每筆掛追蹤 issue，
+# 不是核准：列在這裡只為了不讓 trivy-config 立刻對所有 PR 全紅。每筆掛追蹤 issue，
 # 補完 securityContext（或審查後確認為誤判、搬到 approved 並寫 why）就刪掉該行。
 # 新增的工作負載不在這份清單裡，會被照常擋下——不要把新資源加進這裡。
 transitional := [
 	# KSV-0014 readOnlyRootFilesystem 未設（待補 securityContext）
-	{"id": "KSV-0014", "msg": `^Container 'keycloak-config-cli' of Job 'chepb-keycloak-config-cli' `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/11"},
-	{"id": "KSV-0014", "msg": `^Container 'litellm-proxy' of Deployment 'litellm-proxy' `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/11"},
-	{"id": "KSV-0014", "msg": `^Container 'run-prisma-migrate' of Deployment 'litellm-proxy' `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/11"},
-	{"id": "KSV-0014", "msg": `^Container 'modsecurity-crs' of Deployment 'chepb-waf' `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/11"},
+	{"id": "KSV-0014", "msg": `^Container 'keycloak-config-cli' of Job 'chepb-keycloak-config-cli' `, "issue": "https://github.com/KMENV/chepb-env-ai/issues/11"},
+	{"id": "KSV-0014", "msg": `^Container 'litellm-proxy' of Deployment 'litellm-proxy' `, "issue": "https://github.com/KMENV/chepb-env-ai/issues/11"},
+	{"id": "KSV-0014", "msg": `^Container 'run-prisma-migrate' of Deployment 'litellm-proxy' `, "issue": "https://github.com/KMENV/chepb-env-ai/issues/11"},
+	{"id": "KSV-0014", "msg": `^Container 'modsecurity-crs' of Deployment 'chepb-waf' `, "issue": "https://github.com/KMENV/chepb-env-ai/issues/11"},
 
 	# KSV-0109 ConfigMap 疑似存放 secret（待審查；目前看來皆為字樣誤判）
-	{"id": "KSV-0109", "msg": `^ConfigMap 'chepb-regulations-flags(-[a-z0-9]{10})?' in '(chepb|chepb-staging)' namespace `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/13"},
-	{"id": "KSV-0109", "msg": `^ConfigMap 'litellm-config(-[a-z0-9]{10})?' in '(chepb|chepb-staging)' namespace `, "issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/13"},
+	{"id": "KSV-0109", "msg": `^ConfigMap 'chepb-regulations-flags(-[a-z0-9]{10})?' in '(chepb|chepb-staging)' namespace `, "issue": "https://github.com/KMENV/chepb-env-ai/issues/13"},
+	{"id": "KSV-0109", "msg": `^ConfigMap 'litellm-config(-[a-z0-9]{10})?' in '(chepb|chepb-staging)' namespace `, "issue": "https://github.com/KMENV/chepb-env-ai/issues/13"},
 ]

@@ -13403,65 +13403,6 @@
                               "type": "object",
                               "additionalProperties": false
                             },
-                            "gitlab": {
-                              "properties": {
-                                "api": {
-                                  "type": "string"
-                                },
-                                "caRef": {
-                                  "properties": {
-                                    "configMapName": {
-                                      "type": "string"
-                                    },
-                                    "key": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "configMapName",
-                                    "key"
-                                  ],
-                                  "type": "object",
-                                  "additionalProperties": false
-                                },
-                                "insecure": {
-                                  "type": "boolean"
-                                },
-                                "labels": {
-                                  "items": {
-                                    "type": "string"
-                                  },
-                                  "type": "array"
-                                },
-                                "project": {
-                                  "type": "string"
-                                },
-                                "pullRequestState": {
-                                  "type": "string"
-                                },
-                                "tokenRef": {
-                                  "properties": {
-                                    "key": {
-                                      "type": "string"
-                                    },
-                                    "secretName": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "key",
-                                    "secretName"
-                                  ],
-                                  "type": "object",
-                                  "additionalProperties": false
-                                }
-                              },
-                              "required": [
-                                "project"
-                              ],
-                              "type": "object",
-                              "additionalProperties": false
-                            },
                             "requeueAfterSeconds": {
                               "format": "int64",
                               "type": "integer"
@@ -15189,71 +15130,6 @@
                               },
                               "required": [
                                 "organization"
-                              ],
-                              "type": "object",
-                              "additionalProperties": false
-                            },
-                            "gitlab": {
-                              "properties": {
-                                "allBranches": {
-                                  "type": "boolean"
-                                },
-                                "api": {
-                                  "type": "string"
-                                },
-                                "caRef": {
-                                  "properties": {
-                                    "configMapName": {
-                                      "type": "string"
-                                    },
-                                    "key": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "configMapName",
-                                    "key"
-                                  ],
-                                  "type": "object",
-                                  "additionalProperties": false
-                                },
-                                "group": {
-                                  "type": "string"
-                                },
-                                "includeArchivedRepos": {
-                                  "type": "boolean"
-                                },
-                                "includeSharedProjects": {
-                                  "type": "boolean"
-                                },
-                                "includeSubgroups": {
-                                  "type": "boolean"
-                                },
-                                "insecure": {
-                                  "type": "boolean"
-                                },
-                                "tokenRef": {
-                                  "properties": {
-                                    "key": {
-                                      "type": "string"
-                                    },
-                                    "secretName": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "key",
-                                    "secretName"
-                                  ],
-                                  "type": "object",
-                                  "additionalProperties": false
-                                },
-                                "topic": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "group"
                               ],
                               "type": "object",
                               "additionalProperties": false
@@ -25709,65 +25585,6 @@
                               "type": "object",
                               "additionalProperties": false
                             },
-                            "gitlab": {
-                              "properties": {
-                                "api": {
-                                  "type": "string"
-                                },
-                                "caRef": {
-                                  "properties": {
-                                    "configMapName": {
-                                      "type": "string"
-                                    },
-                                    "key": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "configMapName",
-                                    "key"
-                                  ],
-                                  "type": "object",
-                                  "additionalProperties": false
-                                },
-                                "insecure": {
-                                  "type": "boolean"
-                                },
-                                "labels": {
-                                  "items": {
-                                    "type": "string"
-                                  },
-                                  "type": "array"
-                                },
-                                "project": {
-                                  "type": "string"
-                                },
-                                "pullRequestState": {
-                                  "type": "string"
-                                },
-                                "tokenRef": {
-                                  "properties": {
-                                    "key": {
-                                      "type": "string"
-                                    },
-                                    "secretName": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "key",
-                                    "secretName"
-                                  ],
-                                  "type": "object",
-                                  "additionalProperties": false
-                                }
-                              },
-                              "required": [
-                                "project"
-                              ],
-                              "type": "object",
-                              "additionalProperties": false
-                            },
                             "requeueAfterSeconds": {
                               "format": "int64",
                               "type": "integer"
@@ -27495,71 +27312,6 @@
                               },
                               "required": [
                                 "organization"
-                              ],
-                              "type": "object",
-                              "additionalProperties": false
-                            },
-                            "gitlab": {
-                              "properties": {
-                                "allBranches": {
-                                  "type": "boolean"
-                                },
-                                "api": {
-                                  "type": "string"
-                                },
-                                "caRef": {
-                                  "properties": {
-                                    "configMapName": {
-                                      "type": "string"
-                                    },
-                                    "key": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "configMapName",
-                                    "key"
-                                  ],
-                                  "type": "object",
-                                  "additionalProperties": false
-                                },
-                                "group": {
-                                  "type": "string"
-                                },
-                                "includeArchivedRepos": {
-                                  "type": "boolean"
-                                },
-                                "includeSharedProjects": {
-                                  "type": "boolean"
-                                },
-                                "includeSubgroups": {
-                                  "type": "boolean"
-                                },
-                                "insecure": {
-                                  "type": "boolean"
-                                },
-                                "tokenRef": {
-                                  "properties": {
-                                    "key": {
-                                      "type": "string"
-                                    },
-                                    "secretName": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "key",
-                                    "secretName"
-                                  ],
-                                  "type": "object",
-                                  "additionalProperties": false
-                                },
-                                "topic": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "group"
                               ],
                               "type": "object",
                               "additionalProperties": false
@@ -32207,65 +31959,6 @@
                     "type": "object",
                     "additionalProperties": false
                   },
-                  "gitlab": {
-                    "properties": {
-                      "api": {
-                        "type": "string"
-                      },
-                      "caRef": {
-                        "properties": {
-                          "configMapName": {
-                            "type": "string"
-                          },
-                          "key": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "configMapName",
-                          "key"
-                        ],
-                        "type": "object",
-                        "additionalProperties": false
-                      },
-                      "insecure": {
-                        "type": "boolean"
-                      },
-                      "labels": {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      "project": {
-                        "type": "string"
-                      },
-                      "pullRequestState": {
-                        "type": "string"
-                      },
-                      "tokenRef": {
-                        "properties": {
-                          "key": {
-                            "type": "string"
-                          },
-                          "secretName": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "key",
-                          "secretName"
-                        ],
-                        "type": "object",
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": [
-                      "project"
-                    ],
-                    "type": "object",
-                    "additionalProperties": false
-                  },
                   "requeueAfterSeconds": {
                     "format": "int64",
                     "type": "integer"
@@ -33993,71 +33686,6 @@
                     },
                     "required": [
                       "organization"
-                    ],
-                    "type": "object",
-                    "additionalProperties": false
-                  },
-                  "gitlab": {
-                    "properties": {
-                      "allBranches": {
-                        "type": "boolean"
-                      },
-                      "api": {
-                        "type": "string"
-                      },
-                      "caRef": {
-                        "properties": {
-                          "configMapName": {
-                            "type": "string"
-                          },
-                          "key": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "configMapName",
-                          "key"
-                        ],
-                        "type": "object",
-                        "additionalProperties": false
-                      },
-                      "group": {
-                        "type": "string"
-                      },
-                      "includeArchivedRepos": {
-                        "type": "boolean"
-                      },
-                      "includeSharedProjects": {
-                        "type": "boolean"
-                      },
-                      "includeSubgroups": {
-                        "type": "boolean"
-                      },
-                      "insecure": {
-                        "type": "boolean"
-                      },
-                      "tokenRef": {
-                        "properties": {
-                          "key": {
-                            "type": "string"
-                          },
-                          "secretName": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "key",
-                          "secretName"
-                        ],
-                        "type": "object",
-                        "additionalProperties": false
-                      },
-                      "topic": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "group"
                     ],
                     "type": "object",
                     "additionalProperties": false

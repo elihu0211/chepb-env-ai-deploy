@@ -19,7 +19,7 @@
 #     其餘不相容工作負載列 P2 backlog 處理
 #   - warn=restricted 保留,持續顯示朝 restricted 改進方向
 #
-# 例外:gitlab-ci / etcd-backup / shared-ai 自有 enforce=privileged 標籤
+# 例外:CI runner / etcd-backup / shared-ai 的 namespace 自有 enforce=privileged 標籤
 # (各自需特權容器),不受本 patch 影響。
 #
 # 官方依據:

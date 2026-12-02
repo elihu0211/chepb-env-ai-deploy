@@ -35,7 +35,7 @@ spec:
       restartPolicy: OnFailure
       serviceAccountName: default
       automountServiceAccountToken: false
-      # KC image 在私有 GitLab registry → 需與 StatefulSet 同一把 pull secret（兩 ns 皆有此 secret）。
+      # KC image 在私有 registry → 需與 StatefulSet 同一把 pull secret（兩 ns 皆有此 secret）。
       imagePullSecrets:
         - name: chepb-registry-secret
       securityContext:

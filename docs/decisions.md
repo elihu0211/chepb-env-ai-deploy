@@ -21,9 +21,9 @@ applies-to: staging, prod
 
 ## D2 staging Image Updater 的寫入權與 prod 隔離
 
-- 狀態：已採用（2026-11-04）
-- 背景：Image Updater 以有寫入權、被 `main` 保護放行的 deploy key 直接 push `main`；GitLab 的分支保護不分路徑。
-- 決定：prod 的一切（`chepb-root` 與工作負載）只追 `prod/v*` tag（D5），`main` 上的 commit 進不了 prod。`prod/*` 是 protected tag，只有 Maintainer 能建立，deploy key 不能。隔離由 Argo CD 的 tag tracking 與 GitLab 的 protected tag 從結構上成立，不靠事後檢查。
+- 狀態：已採用（2026-11-04）；平台機制由 D21 取代
+- 背景：Image Updater 以有寫入權、被 `main` 保護放行的 deploy key 直接 push `main`；分支保護不分路徑。
+- 決定：prod 的一切（`chepb-root` 與工作負載）只追 `prod/v*` tag（D5），`main` 上的 commit 進不了 prod。`prod/*` 是受保護的 tag，只有指定身分能建立，deploy key 不能。隔離由 Argo CD 的 tag tracking 與 tag 保護從結構上成立，不靠事後檢查。
 - 被否決：在 `main` 加 CI 守門檢查 Image Updater 的 commit 路徑（事後偵測、可被偽造作者繞過；在 tag 追蹤之下已不需要）；Image Updater 寫回到獨立分支再開 MR（staging 就不再自動上線）。
 
 ## D3 prod 的映像以 digest 釘選
@@ -48,10 +48,10 @@ applies-to: staging, prod
 
 ## D6 prod 採 continuous delivery：人決定何時晉升，晉升本身全自動
 
-- 狀態：已採用（2026-11-04）
-- 決定：prod 不自動晉升。`promote-prod` 是 `when: manual` 的 job，宣告 `environment: production`（部署紀錄；GitLab 的 protected environment 是 Premium 功能，不用），由人在專案驗收、版本發佈時按下；之後 digest 解析、契約實檢、container scan、映像 MR、`prod/v*` tag 全部自動（D1）。GitLab Environments 保留每次晉升與回退（`rollback-prod`）的部署紀錄，每個 `prod/vX.Y.Z` 另有 GitLab Release（description 列出映像的 tag@digest 與來源 staging commit）作為原生的晉升紀錄與 changelog。
+- 狀態：已採用（2026-11-04）；平台機制由 D21 取代
+- 決定：prod 不自動晉升。`promote-prod` 是 `when: manual` 的 job，宣告 `environment: production`（部署紀錄；原託管平台的 protected environment 是付費功能，不用），由人在專案驗收、版本發佈時按下；之後 digest 解析、契約實檢、container scan、映像 MR、`prod/v*` tag 全部自動（D1）。Environments 保留每次晉升與回退（`rollback-prod`）的部署紀錄，每個 `prod/vX.Y.Z` 另有 Release（description 列出映像的 tag@digest 與來源 staging commit）作為原生的晉升紀錄與 changelog。
 - 權限只用 Free 功能：protected branch `main`（只有 Maintainers 能 merge）決定誰能執行 main pipeline 上的手動 job，protected tag `prod/*`（只有 Maintainers 能建立）決定誰能發 tag。專案的合併方式是 merge commit：Image Updater 頻繁推 `main` 時，fast-forward 會讓 auto-merge 一直被「目標分支已更新」打斷；merge commit 不需要 rebase，晉升只改 prod overlay、Image Updater 只改 staging overlay，不衝突。
-- 名稱：環境之間的晉升叫 promote（job、stage）；release 只指版本 tag 與 GitLab Release。目錄與 tag 用 `prod`，GitLab environment 用官方 tier 名稱 `production`（[promote-prod.md](promote-prod.md)）。
+- 名稱：環境之間的晉升叫 promote（job、stage）；release 只指版本 tag 與 Release。目錄與 tag 用 `prod`，environment 用官方 tier 名稱 `production`（[promote-prod.md](promote-prod.md)）。
 - 對照：staging 是 continuous deployment（Image Updater 偵測到新映像就上線）；prod 是 continuous delivery（隨時可發，發不發由人決定）。
 - 被否決：prod 也用 Image Updater 自動上線（繞過晉升時機的決定，也繞過只在晉升時跑的 container scan）。
 
@@ -76,7 +76,7 @@ applies-to: staging, prod
 - 背景：prod 追 `prod/v*` tag（D5），但 Argo CD UI 只顯示解析後的 commit SHA，看不出上線的是哪一版。對 v3.5.3 與 `twcc-prod` 唯讀查證（`kubectl get application -o yaml`）：
   - `status.sync.revision`、`status.history[].revision`、`status.operationState.syncResult.revision` 都只存 commit SHA；解析出的 tag 名不寫進任何 status 欄位，UI 的 Application 詳情與 History and rollback 因此只有 SHA。`spec.source` 顯示的是模式（`tagPrefix` ＋ `targetRevision: v*`），不是解析結果。
   - `spec.info`（UI 的 Info 區塊）是 spec 裡的靜態鍵值；ApplicationSet 的 template 只能代入 generator 的參數，generator 拿不到「Argo CD 此刻解析出的 tag」，所以無法動態帶入。
-  - GitLab Release 與 Environments 已記錄每次晉升，但只在 GitLab；在 Argo CD 這邊看不到，回答不了「叢集上現在跑的是哪一版」。
+  - Release 與 Environments 已記錄每次晉升，但只在託管平台；在 Argo CD 這邊看不到，回答不了「叢集上現在跑的是哪一版」。
   - 結論：Argo CD 沒有原生方式在 Application 層顯示 tag 名。
 - 決定：用 Kubernetes 標準 label `app.kubernetes.io/version`。`apps/overlays/prod/version/`（一個只有 `labels:` 的 Kustomize Component）以 `includeSelectors` 與 `includeTemplates` 皆 false 的 `labels` 轉換器，只把版本寫在每個資源自己的 `metadata.labels`，不進 Pod 模板與 selector；Argo CD 資源樹的每個資源（Deployment、CronJob……）的 Summary／Live Manifest 就看得到。值只由 `promote-prod` 在算出下一個版號（`prod_tags.py next`）之後，用 `kustomize edit add label` 寫入，與 tag 名、MR 標題由同一個變數而來；人不手寫。
 - 不重啟 Pod：渲染前後逐資源比對（`apps/overlays/prod`，174 個資源全部標到；staging 渲染不變），差異只有 `metadata.labels` 多一個 `app.kubernetes.io/version`；`spec.template`、`spec.selector`、`jobTemplate`、ConfigMap 內容與名稱的 hash 全部相同。
@@ -165,17 +165,17 @@ applies-to: staging, prod
 ## D17 本庫的 git URL 每個環境只宣告一處，其餘由它灌入；叢集端承認什麼是跨倉契約
 
 - 狀態：已採用（2026-11-10）
-- 背景（2026-11-10 prod 事故）：`7a7fc38` 把 staging 專用的 `ssh://git@altssh.gitlab.com:443/…`（測試區出口不放行 port 22）寫進兩個環境共用的 `components/git-source`，經 `clusters/base` 的 replacements 灌進 `chepb-root`、兩個 ApplicationSet、兩個 Langfuse Application；AppProject `chepb` 的 `sourceRepos` 又手寫了同一個 URL。下一次 `promote-prod` 建出的 `prod/v0.60.0` 因此帶進 prod（`prod/v0.59.0` 沒有）。prod 叢集認得的是 `git@gitlab.com:…`，於是三處同時壞：
-  1. repository Secret `repo-chepb-deploy` 的 `url` 是 `git@gitlab.com:…`，altssh 形式找不到憑證（`SSH agent requested but SSH_AUTH_SOCK not-specified`）；
+- 背景（2026-11-10 prod 事故）：`7a7fc38` 把 staging 專用的 `ssh://git@altssh.<舊託管 host>:443/…`（測試區出口不放行 port 22）寫進兩個環境共用的 `components/git-source`，經 `clusters/base` 的 replacements 灌進 `chepb-root`、兩個 ApplicationSet、兩個 Langfuse Application；AppProject `chepb` 的 `sourceRepos` 又手寫了同一個 URL。下一次 `promote-prod` 建出的 `prod/v0.60.0` 因此帶進 prod（`prod/v0.59.0` 沒有）。prod 叢集認得的是 `git@<舊託管 host>:…`，於是三處同時壞：
+  1. repository Secret `repo-chepb-deploy` 的 `url` 是 `git@<舊託管 host>:…`，altssh 形式找不到憑證（`SSH agent requested but SSH_AUTH_SOCK not-specified`）；
   2. 平台層（cluster-deploy）管的 AppProject `default` 不認 altssh，`chepb-root`（屬 `default` project）`InvalidSpecError`；
-  3. `chepb` 的 `sourceRepos` 在 v0.60.0 只剩 altssh，仍以 `git@gitlab.com:…` 運行的 `langfuse-prod-helm` 被拒。
+  3. `chepb` 的 `sourceRepos` 在 v0.60.0 只剩 altssh，仍以 `git@<舊託管 host>:…` 運行的 `langfuse-prod-helm` 被拒。
   `chepb-root`、`chepb-apps-prod`、`chepb-infrastructure-prod`、`langfuse-prod-helm` 全壞；staging 沒事，因為它的 repository Secret 本來就是 altssh 形式。晉升的 59 項門禁全綠。
 - 為什麼門禁沒攔到：
   - `check-argocd-appproject-allowlist.py` 讀**原始檔**。Application 與 AppProject 的 URL 都是同一個 replacement 灌進去的，原始檔裡兩邊必然一致，這道檢查在這種來源上只會綠。
   - 另外兩個承認 URL 的地方（repository Secret、AppProject `default`）和 host key 都不在本庫，門禁看不到叢集。
 - 根因：一個值（託管形式）描述的是**另一個系統認得什麼**，卻寫在兩個環境共用的檔案裡；兩個環境的叢集認得的東西不同，共用一個值就必然有一邊錯。再加一個手寫的第二份（`sourceRepos`）。
 - 決定：同一個事實只有一個來源，每個環境一份：
-  1. 每個環境在 `clusters/<env>/git-source.yaml`（`local-config` ConfigMap，不輸出成叢集物件）宣告 `git-repo-url`，這是整個庫唯一寫出本庫 URL 的地方。staging 是 `ssh://git@altssh.gitlab.com:443/…`；prod 是 `git@gitlab.com:…`，與 prod 的 repository Secret 和 AppProject `default` 一致。
+  1. 每個環境在 `clusters/<env>/git-source.yaml`（`local-config` ConfigMap，不輸出成叢集物件）宣告 `git-repo-url`，這是整個庫唯一寫出本庫 URL 的地方。staging 是 `ssh://git@altssh.<舊託管 host>:443/…`；prod 是 `git@<舊託管 host>:…`，與 prod 的 repository Secret 和 AppProject `default` 一致。
   2. `clusters/base` 對應欄位（`chepb-root`、兩個 ApplicationSet 的 `repoURL`，AppProject `chepb` 的 `sourceRepos.0`）一律留空字串，base 不寫任何託管形式；各環境的 Langfuse Application 同樣留空。
   3. `components/git-source` 只剩 replacements（消費端清單只寫一次），由環境 overlay 套用，把該環境的值灌進上述欄位。AppProject 的 `sourceRepos.0` 與同環境所有 `repoURL` 因此同值，是推導出來的，不是兩份。
   4. 新守門 `check-argocd-source-repos.py` 驗渲染結果：每個 `repoURL` 非空且被該環境渲染出的 AppProject 涵蓋；同一倉庫在一個環境內只有一種 URL 形式（含 AppProject 的列舉項）；本庫的倉庫路徑只准出現在各環境的 `git-source.yaml`。`check-argocd-appproject-allowlist.py` 不再檢查 repoURL（原始檔是空字串，檢查會變成空轉）。
@@ -191,7 +191,7 @@ applies-to: staging, prod
 - 被否決：
   - base 保留一個預設 URL、prod 再用 patch 覆寫（base 仍寫著託管形式，兩個環境不對稱；JSON patch 的值要手寫，又多一個地方）；
   - 在本庫寫一份「各環境平台承認的來源」清單給門禁比對（手寫的第二份，與 cluster-deploy 分歧）；
-  - 讓新門禁寫死「prod 必須是 `git@gitlab.com:…`」（把一次事故的答案當成規則；下次合法換 URL 時要改守門，而且守門的值也是第二份）；
+  - 讓新門禁寫死「prod 必須是 `git@<舊託管 host>:…`」（把一次事故的答案當成規則；下次合法換 URL 時要改守門，而且守門的值也是第二份）；
   - 每個環境各抄一份 replacements 清單（消費端清單與環境無關，抄兩份必然分歧；環境只該提供值）。
 
 ## D18 晉升後 smoke test，退步自動回退；公網沒有版本訊號，所以固定等待後驗證
@@ -239,3 +239,24 @@ applies-to: staging, prod
   - 沒設帳號就跳過這三項（靜默跳過與「帳號被鎖、登入真的壞了」無法區分，且留下永遠不會跑到的程式）；
   - 檢查留著、把失敗改成不影響 exit code（pipeline 的警告變成常態，之後真的有既有故障時也沒人看）；
   - 為取得版本訊號重開公網 `/api/v1/health`（理由同 D18）。
+
+## D21 本庫由 GitHub 託管，CI 與晉升改用 GitHub Actions
+
+- 狀態：已採用（2026-12-02）；取代 D2、D6 中與託管平台綁定的機制（權限、手動 job、受保護的 tag 與 environment、Release），其餘決定不變
+- 背景：本庫與程式碼庫改由 GitHub 託管，映像改放 ghcr.io。原本的 CI 用的是原託管平台的 pipeline、job token、push option 與 protected 設定，全部要換成 GitHub 的對應物；且倉庫公開，workflow 的權限要比私有倉庫收得更緊。
+- 決定：
+  1. **CI**：`.github/workflows/`。`ci` 在 PR 與 `main` 驗證清單，工具以釘 digest 的映像執行（`ci/tool-images.env`）；`ci-ok` 是匯總，ruleset 的必要檢查只設它。`audit` 每週重掃已部署的映像。
+  2. **只剩一個平台，不留平台中性的抽象**：腳本直接用 `gh` 與 GitHub 的環境變數，不為了「可搬回去」保留 adapter 或舊 registry 的繞路。
+  3. **誰能晉升**：`promote-prod`、`rollback-prod` 只能手動、只能從 `main`、執行者限擁有者或 `PROMOTERS`、綁 environment `production`（required reviewers）；建 `prod/*` tag 只有 CI App 的權杖做得到（tag ruleset）。D2「隔離由 tag tracking 與 tag 保護成立」不變，只是保護機制換成 ruleset。
+  4. **晉升 PR**：用 CI App 的權杖開、設 squash auto-merge；PR 合併的判準是 PR 狀態，tag 建在 GitHub 回報的合併 commit。ruleset 不要求「分支需為最新」，Image Updater 推 `main` 不會打斷 auto-merge。
+  5. **權杖**：寫入一律用 CI App 的權杖（`GITHUB_TOKEN` 推的 commit、tag、PR 不會觸發其他 workflow）；App 權杖一小時過期，晉升的每個階段各換一次。`GITHUB_TOKEN` 維持唯讀。
+  6. **公開倉庫的防護**：不用 `pull_request_target`；用到 secrets 或寫入的 workflow 不接受 fork 的 PR；artifact 不放 SBOM 與掃描豁免檔。
+  7. 本次遷移同時把 D2、D6、D9、D17 內的舊平台名稱與網址改寫成中性說法（只改字，不改決定的內容），因為 repo 內不再留舊平台的字樣（`ci/scripts/check-no-legacy-platform.py`）。
+- 取捨：
+  - 晉升多了 environment 的核准點擊；換來 `prod` 的觸發權不再只靠「誰能 push `main`」。D1 的「不設人工核准」指的是映像內容不經人看過，不是不確認「現在要不要發」。
+  - 公開倉庫的 run log 任何人可讀：container scan 失敗時 CVE 清單會公開。
+  - dry-run 會真的開一個 draft PR 並跑 `ci`，結束後關閉；比只印計畫的 dry-run 更貼近真實流程，多花一次 `ci`。
+- 被否決：
+  - 用個人 PAT 取代 CI App 寫回（綁個人、離職即失效、權限過大）；
+  - 沿用平台中性的 `scripts/ci/lib/` 式分層（本庫只在一個平台上跑，分層只增加間接層）；
+  - 用 `GITHUB_TOKEN` 寫回並以 `workflow_run` 補觸發 `ci`（多一層觸發鏈，晉升 PR 的必要檢查仍然不會自動出現）。

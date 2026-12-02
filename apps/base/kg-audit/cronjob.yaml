@@ -4,8 +4,8 @@ metadata:
   name: chepb-kg-audit
 spec:
   # harden-concept-extraction-integrity（kg-audit-scheduled-monitoring）：唯讀完整性
-  # 稽核，自排程執行（不透過 GitLab CI 觸發 kubectl，見 design.md D4 修正說明——
-  # .gitlab-ci.yml 明確禁止對叢集下 mutation 指令，CI 觸發 kubectl create job 的
+  # 稽核，自排程執行（不透過 CI 觸發 kubectl，見 design.md D4 修正說明——
+  # CI 明確禁止對叢集下 mutation 指令，CI 觸發 kubectl create job 的
   # 原始設計本身無法通過既有 gitops-purity 檢查）。
   #
   # 排程時機：chepb-kg-extraction 本身週日 18:00 UTC 開始、activeDeadlineSeconds=28800

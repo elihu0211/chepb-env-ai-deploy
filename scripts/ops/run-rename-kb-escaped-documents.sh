@@ -20,7 +20,7 @@
 #
 # 環境對照（kubectl current-context 是共用狀態，會被其他 session 切走，所以一律明指 --context）：
 #   prod     context twcc-prod  namespace chepb
-#   staging  context default    namespace chepb-staging
+#   staging  context envcite-staging    namespace chepb-staging
 #   以環境變數 KUBE_CONTEXT 覆寫 context。
 #
 # 前後的 SELECT 驗證與回退說明見 docs/rename-kb-escaped-documents.md。

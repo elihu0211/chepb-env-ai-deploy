@@ -36,7 +36,7 @@ _REGO_ENTRY = re.compile(
     r'^\{"id": "(?P<id>KSV-\d{4})", "msg": `(?P<msg>[^`]+)`, '
     r'"(?P<key>why|issue)": "(?P<val>[^"]*)"\},$'
 )
-_ISSUE_URL = re.compile(r"^https://gitlab\.com/thuaisse-lab/chepb-1150011621/-/issues/\d+$")
+_ISSUE_URL = re.compile(r"^https://github\.com/KMENV/chepb-env-ai/issues/\d+$")
 _CANONICAL_IGNORE = (
     "ignore if {\n"
     '\tinput.Type == "misconfiguration"\n'
@@ -111,9 +111,9 @@ def _selftest() -> int:
         "msg 含 .+": ("`^Role 'chepb-developer' `", "`^Role .+`"),
         "msg 不以 ^ 開頭": ("`^Role 'chepb-developer' `", "`Role 'chepb-developer' `"),
         "approved 的 why 空白": ('"why": "pods/exec', '"why": "", "x": "pods/exec'),
-        "approved 缺 why 改用 issue": ('"why": "pods/exec 刻意開放給工程師 debug；roles.yaml 的 SECURITY NOTE 記錄決策與補償（k8s audit log）"', '"issue": "https://gitlab.com/thuaisse-lab/chepb-1150011621/-/issues/1"'),
-        "transitional 的 issue 不是本專案 URL": ("/-/issues/13", "/-/issues/x"),
-        "transitional 的 issue 指到別的專案": ("thuaisse-lab/chepb-1150011621/-/issues/13", "elsewhere/other/-/issues/13"),
+        "approved 缺 why 改用 issue": ('"why": "pods/exec 刻意開放給工程師 debug；roles.yaml 的 SECURITY NOTE 記錄決策與補償（k8s audit log）"', '"issue": "https://github.com/KMENV/chepb-env-ai/issues/1"'),
+        "transitional 的 issue 不是本專案 URL": ("/issues/13", "/issues/x"),
+        "transitional 的 issue 指到別的專案": ("KMENV/chepb-env-ai/issues/13", "elsewhere/other/issues/13"),
         "第三條 ignore if（無條件豁免）": ("default ignore := false\n", "default ignore := false\n\nignore if {\n\ttrue\n}\n"),
         "拿掉 default": ("default ignore := false\n", ""),
         "標準 ignore 本體被改動": ('\tinput.ID == e.id\n\tregex.match(e.msg, input.Message)\n}\n\nignore if {\n\tinput.Type == "misconfiguration"\n\tsome e in transitional', '\tregex.match(e.msg, input.Message)\n}\n\nignore if {\n\tinput.Type == "misconfiguration"\n\tsome e in transitional'),

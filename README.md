@@ -14,7 +14,7 @@ chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於
 | 路徑 | 內容 |
 |------|------|
 | `apps/` | 應用工作負載（Backend、Frontend、Keycloak、LiteLLM、Embedding、Parse Worker 等）與各區 Langfuse 的 infra prereqs；Kustomize base／components／overlays |
-| `infrastructure/` | 租戶自管的平台層：資料儲存、namespace、RBAC、網路；叢集共用的儲存類別、監控堆疊與平台告警在 `cluster-deploy`，節點與 CI runner 的主機層設定在 `cluster-deploy` 的 `hosts/` |
+| `infrastructure/` | 租戶自管的平台層：資料儲存、namespace、RBAC、網路；叢集共用的儲存類別、監控堆疊與平台告警在 `cluster-deploy`，節點的主機層設定在 `cluster-deploy` 的 `hosts/k8s-node/` |
 | `clusters/` | 本庫在各叢集的 Argo CD 物件，見 [clusters/README.md](clusters/README.md) |
 | `docs/` | 操作文件，索引見 [docs/README.md](docs/README.md) |
 | `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |

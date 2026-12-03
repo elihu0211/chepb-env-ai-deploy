@@ -1,7 +1,4 @@
 # 正式區節點容量 SSOT：capacity/twcc-prod.yaml（垂直擴展只改該檔）。
-# 2026-08-21：自架 k8s CI runner／BuildKit 基礎設施已整組退役（chepb-ci／
-# ci-runner Application 連同 ci/ 一併刪除），故本檔不再需要
-# $patch delete 剝除這兩個 Application。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # prod 環境的 overlay：跑在 TWCC 的正式區叢集，只跑 chepb prod（含 langfuse-prod）。

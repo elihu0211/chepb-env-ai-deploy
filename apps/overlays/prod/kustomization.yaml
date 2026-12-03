@@ -88,7 +88,7 @@ patches:
   # KC_HOSTNAME_BACKCHANNEL_DYNAMIC（backend 內部呼叫仍可動態解析，issuer 不受
   # 影響）與 KC_HOSTNAME_ADMIN（admin console 走獨立 hostname）兩個 hostname:v2
   # 官方選項——admin console 瀏覽器 UI 仍有已知限制（session 檢查 iframe 不受
-  # KC_HOSTNAME_ADMIN 影響），已記載於 handbook README，日常維運改用 kcadm.sh。
+  # KC_HOSTNAME_ADMIN 影響），日常維運改用 kcadm.sh，詳見下方 patch 檔的註解。
   - path: keycloak/patch-kc-hostname.yaml
     target:
       group: apps
@@ -121,7 +121,7 @@ patches:
       version: v1
       kind: Deployment
       name: chepb-backend
-  # Embedding：TWCC 8 核容量下壓回 replicas=1 + 釘死執行緒預算，見 patch 檔內註解 / handbook A05
+  # Embedding：TWCC 8 核容量下壓回 replicas=1 + 釘死執行緒預算，見 patch 檔內註解
   - path: patches/patch-embedding-deployment.yaml
     target:
       group: apps

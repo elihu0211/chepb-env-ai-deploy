@@ -96,8 +96,9 @@ spec:
           - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
             value: "true"
           # admin console 對外一律 404（見 gateway/httproute-keycloak.yaml），僅供
-          # kubectl port-forward svc/chepb-keycloak 8280:8080 存取（見 handbook
-          # README）。KC_HOSTNAME_STRICT=true 後這個獨立路徑需要自己的固定
+          # kubectl port-forward svc/chepb-keycloak 8280:8080 存取
+          # （原指的 docs repo handbook/ 已退役，見 gateway/httproute-keycloak.yaml 同款註解）。
+          # KC_HOSTNAME_STRICT=true 後這個獨立路徑需要自己的固定
           # hostname，否則會被導去跟前端一樣的固定 KC_HOSTNAME，port-forward 進來
           # 的 localhost 存取會撞 CORS/CSP。
           - name: KC_HOSTNAME_ADMIN

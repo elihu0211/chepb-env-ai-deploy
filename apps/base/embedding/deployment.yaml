@@ -55,8 +55,8 @@ spec:
               value: "8000"
             # 這段 wiring 本身就是修復：2026-08-24 TEI 移除當下漏接，chepb-embedding-config
             # 裡設了 RERANKER_ONNX_FILE 但從未接進本 Deployment，服務讀不到即回退
-            # 當時的舊預設 model_quantized.onnx（該檔已於 2026-11-12 不再隨映像出貨），實際上仍在跑 int8（詳見 openspec
-            # remove-tei-reranker-backend 的部署後驗證發現）。該模組的預設值已於 2026-09-01
+            # 當時的舊預設 model_quantized.onnx（該檔已於 2026-11-12 不再隨映像出貨），實際上仍在跑 int8
+            # （詳見 remove-tei-reranker-backend 變更的部署後驗證發現）。該模組的預設值已於 2026-09-01
             # 改為 fp32 model.onnx（現由 chepb.embedding.settings 定義），漏接時最壞只是慢、不會靜默換掉分數尺度；但 wiring 仍是
             # 唯一讓部署值真正生效的地方，不要因為預設變安全就把它拿掉。
             - name: RERANKER_ONNX_FILE

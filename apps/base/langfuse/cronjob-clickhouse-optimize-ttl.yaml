@@ -2,7 +2,6 @@
 # 資料。此 CronJob 週期性對「剛好完全跨過保留期的單一月份 partition」強制執行
 # OPTIMIZE ... PARTITION FINAL，確保 TTL 實際生效。刻意不對整表 FINAL（避免重寫
 # 未過期 partition，ClickHouse 僅 6Gi memory limit 有 OOM 風險）。
-# 設計見 openspec/changes/langfuse-clickhouse-retention/design.md D3。
 apiVersion: batch/v1
 kind: CronJob
 metadata:

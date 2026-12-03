@@ -788,8 +788,8 @@ spec:
               優先權，batch 正在被 interactive 持續擠掉。KG extraction／同義詞生成／裁罰
               案例 embedding 這類背景工作會停止前進。
               先確認是否有異常的 interactive 流量來源（golden eval 以 batch tier 執行，
-              不會造成這個症狀）；若屬持續狀態，這是重新引入加權公平排程的依據，見
-              openspec/changes/archive 的 remove-drr-accept-strict-priority。
+              不會造成這個症狀）；若屬持續狀態，這是重新引入加權公平排程的依據（先前決策
+              remove-drr-accept-strict-priority 的理由需要重新檢視）。
 
     - name: chepb.valkey
       rules:

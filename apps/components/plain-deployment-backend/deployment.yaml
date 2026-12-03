@@ -259,7 +259,7 @@ spec:
               value: "chepb-backend"
             # LLM observability data sovereignty — explicit deny by default.
             # ⚠ MUST stay in sync with staging deployment.yaml.
-            # See runbooks/01-Engineering-工程建置/01-5-Decisions-架構決策/01-5-01-ADR-001.
+            # Decision history: see this repo's git log (the ADR doc this once pointed to has retired).
             - name: LANGSMITH_TRACING
               value: "false"
             - name: LANGCHAIN_TRACING_V2

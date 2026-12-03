@@ -10,7 +10,6 @@
 # 展開，靠它塞 api_key 整批失效。改由 admin 直接在「系統設定」頁面填入 primary/backup
 # 表單並儲存，backend（llm_provider_service.update_provider）判斷群組不存在就自動
 # POST /model/new 建立（帶明文金鑰），已存在則 PATCH，同一份表單完成初次設定與後續變更。
-# 詳見 openspec/changes/add-litellm-provider-settings/design.md Decision 3／3b。
 model_list: []
 
 litellm_settings:
@@ -78,11 +77,10 @@ general_settings:
   database_url: os.environ/DATABASE_URL
   # 既有、已掛在本 Deployment 但先前從未被 config 消費的 litellm-master-key-secret。
   master_key: os.environ/LITELLM_MASTER_KEY
-  # openspec/changes/litellm-production-scaling：官方 production checklist 建議值
-  # （10-20），限制 Prisma client 對 chepb-postgres 的連線池上限，避免未設定時吃套件
-  # 內部預設、無明確依據。
+  # 官方 production checklist 建議值（10-20），限制 Prisma client 對 chepb-postgres
+  # 的連線池上限，避免未設定時吃套件內部預設、無明確依據。
   database_connection_pool_limit: 15
-  # 同上 openspec 變更：chepb 已有 Langfuse 涵蓋 LLM 呼叫觀測（見
+  # 同上決策：chepb 已有 Langfuse 涵蓋 LLM 呼叫觀測（見
   # langfuse-llm-observability 既有能力），litellm 自身的 spend/error log 落地
   # litellm 資料庫屬冗餘紀錄、無過期清理機制，長期會讓對應資料表無界增長。
   disable_spend_logs: true
@@ -109,7 +107,7 @@ router_settings:
   # 那個」的場景。改用官方預設、效能建議的 simple-shuffle，行為對我們現況完全等價
   # （只有一個候選就直接選它），且不依賴用量追蹤，不會踩到這個邊界案例。
   #
-  # openspec/changes/litellm-production-scaling（2026-08-12）：上面這段決策維持不變
+  # 2026-08-12：上面這段決策維持不變
   # （不切換 usage-based-routing-v2——每個群組仍只有單一候選 deployment，動態選擇無用
   # 武之地，且過去的 assert 失敗前例是否因接 Redis 而根治尚未驗證，效益不明確不划算）。
   # 這裡新增的 redis_host/redis_port/redis_password 解決的是另一件事：rpm/tpm 的
@@ -118,8 +116,7 @@ router_settings:
   # 才觸發限流（`batch` 群組 429 事故的放大因子之一）。復用既有 chepb-valkey（app 自身
   # session/cache 也在用同一顆），LiteLLM 對其 Redis key 已有自帶的 `litellm.` 前綴
   # 命名慣例（見官方 caching 文件範例 key 格式），與 app 自身 key 空間天然不衝突，不需要
-  # 額外指定獨立 db index。Redis 不可用時 SHALL fail-open（見
-  # openspec/specs/litellm-concurrency-capacity/spec.md），staging 上線後須實測驗證
+  # 額外指定獨立 db index。Redis 不可用時 SHALL fail-open，staging 上線後須實測驗證
   # 這是官方預設行為、非字面假設。
   routing_strategy: simple-shuffle
   # 同一個 order 等級內的重試次數；等級用完才升到下一個 order（備援）。每個等級各自重試，所以

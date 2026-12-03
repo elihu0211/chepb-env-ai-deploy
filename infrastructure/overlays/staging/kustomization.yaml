@@ -1,6 +1,12 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: chepb-staging
+# 拆成 cnpg/valkey/valkey-cache/seaweedfs 各自獨立目錄，不像 prod 整包引用
+# ../../base/datastores：這裡 valkey/valkey-cache/seaweedfs 各自維護完整獨立的
+# Deployment/Service（規模、resources 跟 prod 不同，非 patch base），cnpg/ 另外要對
+# Cluster/Pooler/Pooler-session 3 個資源各自 patch（原因見 cnpg/kustomization.yaml
+# 開頭註解）。prod 的每個 datastore 都只需要單一 blanket/name-scoped patch，不需要
+# 拆目錄。
 resources:
   - cnpg/
   - valkey/

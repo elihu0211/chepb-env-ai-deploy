@@ -1,5 +1,10 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# datastores 引用 base 整包、不像 staging 拆成 cnpg/valkey/valkey-cache/seaweedfs
+# 各自獨立目錄：prod 這裡每個 datastore 都只需要下面的 blanket／name-scoped JSON6902
+# patch，沒有任何元件需要完整覆寫自己的資源定義，所以不需要拆目錄；staging 的
+# valkey/valkey-cache/seaweedfs 各自維護完整獨立的 Deployment/Service（非 patch base），
+# cnpg/ 則是另外 3 個欄位各自要 patch，才需要各自一個目錄（見該檔開頭註解）。
 resources:
   - ../../base/namespace
   - ../../base/rbac

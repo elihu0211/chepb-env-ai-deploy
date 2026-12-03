@@ -2,12 +2,12 @@
 
 本目錄維護叢集內 ArgoCD 核心應用程式、專案邊界（AppProjects）與租戶標準。
 
-## 一、新專案租戶隔離標準（Tenant Isolation Baseline）
+## 一、AppProject 權限邊界（Tenant Isolation Baseline）
 
-在單節點 k3s 平台上，為新專案建立 ArgoCD AppProject 時，必須遵循以下安全基線：
+在單節點 k3s 平台上，為租戶建立 ArgoCD AppProject 時，遵循最小權限原則——範圍跟著實際職責走，不是無條件清空：
 
-1. **嚴格禁止全域權限**：`spec.clusterResourceWhitelist: []` 必須留空，新專案不得擁有宣告 ClusterRole、StorageClass、CRD 或全域資源的權限。
-2. **目的命名空間鎖定**：`spec.destinations` 僅能宣告該專案專屬命名空間（如 `<proj>-staging`）。
+1. **`spec.clusterResourceWhitelist`：逐項列名，每項都要能回答「哪個 Application 用它、為什麼」**。不是必須留空——`appproject-chepb.yaml` 的 StorageClass／Namespace／PriorityClass 都是 chepb 自己工作負載的實際職責所需，逐項列名並附註解說明用途；新增項目前先確認真的需要，不要整組放行。
+2. **`spec.destinations`：列出租戶實際使用的所有 namespace，逐項列名**。不限於租戶自己的 `<proj>`／`<proj>-staging`——`appproject-chepb.yaml` 另外還有 `nginx-gateway`（自帶 Gateway 資源）、`langfuse`／`langfuse-prod`（自管的 LLM observability）、`monitoring`（自帶的告警規則）等有明確理由的跨 namespace 項目，同樣逐項附理由，不是整個叢集放行。
 3. **安全標準（PSS）**：專屬命名空間必須標註 `pod-security.kubernetes.io/enforce: baseline`，禁止特權容器與 hostPath 掛載。
 4. **網路邊界**：必須具備獨立 CiliumNetworkPolicy 宣告預設阻斷（Default-Deny），嚴禁跨專案橫向互連既有資料層（如 PostgreSQL/Valkey）。
 

@@ -25,7 +25,7 @@
 #
 # staging 走公鑰憑證的公開 URL（`kubeseal --cert <URL>`，sealed-secrets 官方
 # README「Use Certificate from URL」記載的離線用法），不再嘗試 kubectl context
-# 或 in-cluster service account——CI runner 不在 chepb-staging 叢集內，「in-cluster
+# 或 in-cluster service account——CI 不在 chepb-staging 叢集內，「in-cluster
 # 免 --context」這條路徑打的會是別的叢集自己另一套不相干的
 # sealed-secrets（長得像 RBAC 403，實際是打錯叢集）。公鑰憑證本身不是機密
 # （只用來加密，私鑰仍只在 controller 內），公開曝露這份憑證是官方預期用法，

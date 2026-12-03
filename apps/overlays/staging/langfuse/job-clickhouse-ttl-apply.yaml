@@ -1,7 +1,6 @@
 # ALTER TABLE ... MODIFY TTL 是 schema DDL，冪等（重複套用相同值不報錯），故用
 # PostSync hook 每次 Helm sync 後自動套用，避免設定漂移。不需要每日重跑（跟
 # cronjob-clickhouse-optimize-ttl.yaml 的「強制觸發清除」是不同關注點）。
-# 設計見 openspec/changes/langfuse-clickhouse-retention/design.md D1/D2。
 #
 # 2026-08-25：加入 script 內重試（見下方 run_with_retry）+ 放寬
 # backoffLimit/activeDeadlineSeconds。根因：ClickHouse 背景 merge 尖峰造成

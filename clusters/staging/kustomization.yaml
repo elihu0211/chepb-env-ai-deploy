@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # staging 環境的 overlay（叢集 staging-server）：長期只跑 chepb-staging，正式區（chepb prod、langfuse-prod）
-# 移到 TWCC（各自獨立本地 ArgoCD，不跨叢集部署，見 handbook A05-TWCC-Production-Cutover）。
+# 移到 TWCC（各自獨立本地 ArgoCD，不跨叢集部署；遷移歷程見本倉 git log 或 docs 倉）。
 #
 # 放在 clusters/<站>/ 而不是 clusters/base/overlays/：kustomize 的
 # root-cycle 偵測不允許 overlay 是自己 base 的子目錄（../.. 指回 base 會被判定成

@@ -42,7 +42,7 @@ spec:
         app: litellm-proxy
         embedding-access: "true"
         postgres-access: "true"
-        # openspec/changes/litellm-production-scaling：router_settings 新增 Redis
+        # router_settings 新增 Redis
         # 接線（rpm/tpm 跨副本一致），復用既有 allow-valkey-access-egress
         # NetworkPolicy（podSelector 依此 label，見該 policy），不需要新增
         # litellm 專屬 egress 規則。

@@ -34,13 +34,13 @@ spec:
             - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
               value: "true"
             # admin console 對外一律 404（見 gateway/httproute-keycloak.yaml），僅供
-            # internal-access-proxy 內網直連存取（見 handbook README）。
+            # internal-access-proxy 內網直連存取。
             # ⚠ 已知限制：KC_HOSTNAME_STRICT=true 後，admin console 瀏覽器 UI 的
             # session 檢查 iframe（check_session_iframe，Keycloak 寫死用上面的
             # KC_HOSTNAME 組出來，不受這個 KC_HOSTNAME_ADMIN 影響）會因為存取路徑
             # 跟正式網域不同源而卡在 3rd-party cookie 逾時——這是 Keycloak admin
             # console 目前 upstream 尚未修的已知限制（未加 checkLoginIframe:false），
             # 不是這裡少設定什麼。日常維運改用 kcadm.sh CLI（REST API 直連，已實測
-            # 不受影響），詳見 handbook README「Keycloak Admin console UI 已知限制」。
+            # 不受影響）——這是 Keycloak admin console 目前 upstream 尚未修的已知限制。
             - name: KC_HOSTNAME_ADMIN
               value: "http://localhost:8180"

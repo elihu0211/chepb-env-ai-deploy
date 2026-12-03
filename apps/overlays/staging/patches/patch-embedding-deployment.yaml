@@ -62,8 +62,7 @@ spec:
             # ——這正是 2026-08-05 當天原本的算法，這次記憶體風險是真實存在的，不是像
             # limits.cpu 那次「只補硬上限、容量沒真的變」的風險中性變更。
             #
-            # limits.cpu 是那次事故後補上的缺口（openspec/changes/
-            # embedding-gate-adaptive-concurrency design.md 決策 2 的 Phase 2）：以前
+            # limits.cpu 是那次事故後補上的缺口（當時設計決策 Phase 2 的一部分）：以前
             # 刻意不設，靠「容量=1、單次 forward pass 執行緒數封頂
             # EMBEDDING_THREAD_BUDGET」這個隱性假設頂著。2026-08-06 從 12→14，同時
             # EMBEDDING_THREAD_BUDGET 從 10→6、EMBEDDING_GATE_CAPACITY_MAX 開到 2（見

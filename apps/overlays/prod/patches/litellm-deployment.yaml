@@ -3,7 +3,7 @@
 # container 各自獨立的 env block，兩處都要覆寫，否則 prod 的 migrate initContainer 會用
 # 不存在的 staging 密鑰名稱連線失敗（Init:Error）。
 #
-# openspec/changes/litellm-production-scaling：同一份覆寫邏輯延伸到 Redis——base 預設
+# 同一份覆寫邏輯延伸到 Redis——base 預設
 # staging-valkey／staging-valkey-secret，這裡覆寫成 prod 專屬的 chepb-valkey／
 # chepb-infra-secret（VALKEY_PASSWORD 鍵）——沿用這顆既有密鑰，避免
 # prod 的 VALKEY_PASSWORD 出現多份不同步的來源）。

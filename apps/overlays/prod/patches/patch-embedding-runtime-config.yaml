@@ -33,8 +33,7 @@ data:
   # 24 小時監控（非 kubectl 單點量測）顯示節點 CPU 持續維持在 35-65%，`kubectl top
   # pod` 逐一核對同時段其餘服務（postgres 等）合計穩定用量僅 ~2-3 核，遠低於「留 8 核」這個保守假設。
   # 留 4 核給其他服務（12/16）仍有 ~1-2 核緩衝空間應付觀測到的瞬時尖峰。這一步只動執行緒預算，EMBEDDING_GATE_CAPACITY
-  # 恆為 1 未變——不引入併發 forward pass，因此不觸及 openspec/changes/
-  # embedding-gate-adaptive-concurrency/design.md decision 2 記錄的 OOM 風險
+  # 恆為 1 未變——不引入併發 forward pass，因此不觸及先前設計決策記錄的 OOM 風險
   # （併發 forward pass 疊加 6Gi memory limit；prod 目前無 resources.limits.cpu，
   # capacity>1 前必須先加這道防線，見 check-embedding-gate-capacity-cpu-budget.py）。
   # 12→4（2026-08-19，開 EMBEDDING_GATE_CAPACITY_MAX 見下）：moenv-penalty-data-floor-2018

@@ -3,7 +3,7 @@ kind: CronJob
 metadata:
   name: chepb-run-golden-eval
 spec:
-  # openspec: regulations-golden-eval-cronjob、golden-eval-industry-automation。本檔的 schedule 是佔位值，
+  # 本檔的 schedule 是佔位值，
   # 與 suspend: true 雙重保險：兩區預設都是手動觸發。staging 的 nightly 排程由 staging overlay 的
   # patches/patch-run-golden-eval-cronjob.yaml 覆蓋（時間、時區、startingDeadlineSeconds，並把 suspend 改為
   # false——2026-10-02 起 staging 每夜自動跑）；prod 維持 suspended 手動。2026-08-19 直接 kubectl exec 進正在服務流量的 chepb-backend
@@ -17,7 +17,7 @@ spec:
   # 題庫隨映像出貨（backend/src/chepb/cli/golden_sets/），與判分程式碼同一個 commit、同一個映像，
   # Job 不需要任何另外送進去的檔案：CLI 的 --golden-set 用映像內預設的 dev 集，另有 age 加密的
   # held-out 封存集一併評測（私鑰來自 SealedSecret，見下方主容器的註解與 golden-eval-overrides.yaml）。
-  # 早期設計（openspec regulations-golden-eval-cronjob Decision 4）是「題庫在私人 docs repo、
+  # 早期設計（先前決策）是「題庫在私人 docs repo、
   # 觸發者 kubectl cp 進 Job」，前提是偶發的手動執行；改為無人值守的排程後題庫必須在叢集內自帶，
   # 那條路徑（wait-for-golden-set init container、GOLDEN_SET_EXPECTED_SIZE 位元組比對）已整段移除。
   #

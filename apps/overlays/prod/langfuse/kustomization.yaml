@@ -60,8 +60,8 @@ patches:
 # 存取（svc/langfuse-web:3000）。等正式網域到位後在此加回。
 
 # 2026-08-24：configmap-retention.yaml 起共 4 個檔案是從 base/langfuse/（測試區）
-# 補齊過來的——測試區在 openspec/changes/archive/2026-07-08-langfuse-clickhouse-retention/
-# 已建好 ClickHouse TTL／S3 lifecycle 保留機制，但正式區 base 目錄當初漏了同步，
+# 補齊過來的——測試區已建好 ClickHouse TTL／S3 lifecycle 保留機制，但正式區 base
+# 目錄當初漏了同步，
 # 導致 langfuse-prod 的 default.traces/observations/scores 完全沒有 TTL、也沒有
 # 對應 Job/CronJob（已用 kubectl 直查證實：SHOW CREATE TABLE 無 TTL 子句、
 # langfuse-prod namespace 下 job/cronjob 皆為空）。

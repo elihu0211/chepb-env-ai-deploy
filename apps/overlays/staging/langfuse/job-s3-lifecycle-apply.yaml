@@ -1,7 +1,6 @@
 # S3 bucket lifecycle policy 清除過期 media assets（避免 ClickHouse TTL 只清
 # blob_storage_file_log 索引、SeaweedFS 上的實體物件變孤兒）。已用 spike 驗證
-# staging SeaweedFS 完整支援 S3 PutBucketLifecycleConfiguration API，見
-# openspec/changes/langfuse-clickhouse-retention/tasks.md 任務 1 / design.md D4。
+# staging SeaweedFS 完整支援 S3 PutBucketLifecycleConfiguration API。
 # 冪等：put-bucket-lifecycle-configuration 每次都是全量覆蓋，重複套用同值安全。
 apiVersion: batch/v1
 kind: Job

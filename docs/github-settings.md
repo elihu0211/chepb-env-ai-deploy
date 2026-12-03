@@ -49,7 +49,7 @@ Settings → Environments。
 
 | environment | 設定 |
 |-------------|------|
-| `production` | Required reviewers（至少一位）；Deployment branches 限 `main`。`promote-prod` 與 `rollback-prod` 的實際執行都綁它，部署紀錄也在這裡 |
+| `production` | Required reviewers（至少一位；現為倉庫擁有者）；Prevent self-review 關閉（唯一晉升者，開了就無法核准自己觸發的 run）；Allow administrators to bypass 維持預設（[decisions.md](decisions.md) D24）；Deployment branches 限 `main`。`promote-prod` 與 `rollback-prod` 的實際執行都綁它，部署紀錄也在這裡 |
 | `production-dry-run` | 不設審核；Deployment branches 限 `main`。dry-run 用它，不在 `production` 留假的部署紀錄 |
 
 ## Argo CD 與叢集端

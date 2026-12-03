@@ -288,3 +288,14 @@ applies-to: staging, prod
   - 保留 `reseal-secrets`，改以 `GITHUB_TOKEN` 推（age 私鑰仍要進 CI，封裝結果也不會觸發 `ci`）；
   - 晉升維持 PR 流程，再以 `workflow_run` 或另一個 workflow 補觸發 `ci`（多一層觸發鏈，晉升 PR 的必要檢查仍不會自動出現）；
   - 保留晉升時的 container scan，改以 `GITHUB_TOKEN` 讀豁免檔（`GITHUB_TOKEN` 讀不到另一個倉庫的私有內容，仍需要 PAT）。
+
+## D23 `automerge` 標籤補上實際的合併 job
+
+- 狀態：已採用（2026-12-03）
+- 背景：`AGENTS.md` 早就寫著「PR 帶 automerge 標籤，CI 全綠後自動 squash 合併」，但 `ci.yml` 裡沒有任何 job 認這個標籤——純粹是個手貼的標記，不會真的自動合併。PR #17、#18、#19 都是 `ci-ok` 早就全綠卻一直卡在 `OPEN`，最後都靠手動 `gh pr merge`。
+- 決定：照 `envcite-deploy` 已驗證在用的寫法補上同名 `automerge` job：只在 PR 帶 `automerge` 標籤、且 `needs: [ci-ok]` 全綠時跑；只用內建 `GITHUB_TOKEN`（`contents`／`pull-requests: write`），不加額外 secret；`gh pr merge --squash --match-head-commit "$SHA"` 避免合併到跟審核時不同的 commit；bot 合併不會觸發「自動刪除已合併分支」，改走 `gh api -X DELETE` 刪遠端分支。改 `.github/workflows/` 的 PR 依本庫既有慣例不帶這個標籤、手動合併，這個 job 不會對它們動作。
+- 取捨：
+  - **沒有照搬 envcite 的「合併後補跑一次 main」那一步**：envcite 的 `ci.yml` 有 `push: branches: [main]` + `workflow_dispatch:`，合併後想重跑一次 staging 冒煙，bot 合併不發 `push` 事件才需要手動 `workflow_dispatch` 補跑。本庫 `ci.yml` 檔頭本來就寫明「只在 PR 跑，合併後不重跑」，這一步的前提不成立，硬搬過來反而會因為本庫 `ci.yml` 沒有 `workflow_dispatch` trigger 而以 422 失敗——PR #21 是這個 job 上線後第一次實戰，正好撞上這個問題：合併本身成功了，但 `bash -e` 讓整個 job 在補跑失敗後立刻中止，連後面刪分支那一步都沒跑到，留了一條已合併卻沒清掉的分支，發現後手動補刪。第二個 PR（#22）拿掉這一步後修正。
+  - 標籤是意圖記號、不是授權閘：本庫不設必要檢查、不用 branch protection（見 `docs/github-settings.md`），`main` 本就能被任何有寫入權的人直接推。
+- 被否決：
+  - 幫本庫 `ci.yml` 補一個 `workflow_dispatch:` trigger 來讓「補跑 main」這一步能跑——這會跟檔頭「只在 PR 跑、合併後不重跑」的既有設計相牴觸，問題不在缺 trigger，而在這一步本身對本庫就是多餘的。

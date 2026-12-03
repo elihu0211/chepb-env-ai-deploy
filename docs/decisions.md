@@ -299,3 +299,65 @@ applies-to: staging, prod
   - 標籤是意圖記號、不是授權閘：本庫不設必要檢查、不用 branch protection（見 `docs/github-settings.md`），`main` 本就能被任何有寫入權的人直接推。
 - 被否決：
   - 幫本庫 `ci.yml` 補一個 `workflow_dispatch:` trigger 來讓「補跑 main」這一步能跑——這會跟檔頭「只在 PR 跑、合併後不重跑」的既有設計相牴觸，問題不在缺 trigger，而在這一步本身對本庫就是多餘的。
+
+## D24 prod 晉升引擎維持自建，不遷 Kargo；只補實際缺口
+
+- 狀態：提議（2026-12-04，待使用者確認）
+- 背景：專案原則是走主流、不重複造輪子。現行晉升引擎（`ci/release/` 約 1,180 行，加兩個 workflow 約 180 行）是否該換成主流的晉升工具 Kargo，值得一次評估。下表是盤點：
+
+  | 部分 | 規模 | 是別人已解決的通用問題？ |
+  |------|------|--------------------------|
+  | digest 釘版（`promote-images.py`、`ci/scripts/_registry.py`） | 144＋178 行 | 是（取 digest）；但 `_registry.py` 也服務契約實檢與其他守門 |
+  | 版號與 tag（`prod_tags.py`） | 147 行 | 否：minor＋1、回退 patch＋1、tag 不移動不刪除是本專案的規則 |
+  | 晉升 commit、atomic push 與重試（`prepare-`、`publish-prod-promotion.sh`） | 58＋160 行 | 一半是（commit＋tag＋push），一半否（欄位型態提醒、部署門禁） |
+  | smoke test 與自動回退（`verify-prod-promotion.sh`、`smoke_prod.py`、`rollback-prod.sh`） | 140＋384＋52 行 | 否：AG-UI 問答檢查與「退步」判定是本專案的 |
+  | git 推送憑證（`ci-git-auth.sh`） | 24 行 | 是 |
+
+  已經用原生功能、不算造輪子的部分：Argo CD semver tag tracking（D5）、GitHub environment 與 required reviewers、Release、Image Updater。
+- 查證（官方文件，來源列在文末）：
+  - Kargo 能做：`git-tag`＋`git-push` 建 tag（tag 已存在即失敗）、`git-open-pr`、`wait-for-approval`、以 Argo Rollouts 的 `AnalysisTemplate`／`AnalysisRun` 做驗證、`autoRollback`（`onVerification` 預設 `Failed`，`onPromotion` 預設不回退）、`argocd-update`（等 Application 同步到指定 revision）。
+  - Kargo 需要：cert-manager（預設安裝）、controller、CRD 與 ClusterRole；要用驗證功能就要在叢集裝 Argo Rollouts；每個被它改的 Argo CD Application 要加 `kargo.akuity.io/authorized-stage` 註記；`argocd-update` 只在 `updateTargetRevision: true` 時才改 Application 的 `targetRevision`。
+  - Kargo 的 git 憑證是叢集內的 Secret，型態只有 PAT（username／password）或 GitHub App；SSH 私鑰在棄用表列為 v2.0.0 移除（v2.0.0 尚未發布，現行為 v1.12.x，Apache-2.0，每季一個 minor，v1.9 到 v1.12 同時有修補版）。staging 的 Image Updater 用的 deploy key 因此帶不過去。
+  - GitHub environment 的 `can_admins_bypass`：admin 可在 job 處於 pending 時另外按「強制通過」，與 required reviewers 的核准是兩個動作，不會自動略過核准。
+- 與現行設計的衝突：
+  - **D22 的前提**：D22 否決 PAT 與 GitHub App、CI 只用 `GITHUB_TOKEN`。現行引擎是在這個前提下長出來的，不是沒注意到主流工具。Kargo 的寫回憑證只剩 PAT 或 App，採用等於推翻 D22、回到 D21 的 App 設計。「不造輪子」與「不加 secret」在這裡只能選一個。
+  - **平台邊界**（推論）：cert-manager、CRD、ClusterRole 屬叢集範圍的共用物件，依本庫職責邊界放在 `cluster-deploy`，不是本庫能裝的；Kargo 與 Argo Rollouts 要先在平台倉安裝並放行 AppProject 的資源種類。
+  - **專屬部分不會消失**（推測，依行數粗估）：smoke、自動回退的判定、版本標籤、欄位型態提醒、契約實檢與部署門禁都要改寫成 Kargo 的 step 或 `AnalysisTemplate` 並重新驗證；能刪的主要是 digest 釘版、atomic push 與 git 憑證，約四分之一（`promote-images.py`、`publish-prod-promotion.sh`、`ci-git-auth.sh` 共 328 行，佔 1,352 行）。
+- 可得的好處（官方文件）：晉升經 PR（補上「晉升直推 `main`」的缺口，且 PAT 或 App 推的 PR 會觸發 `ci`）；`argocd-update` 等 Application 實際同步到指定 revision，可取代 D18 的固定等待；`autoRollback` 內建。
+- 選項比較：
+
+  | | A 維持現狀、補實際缺口 | B 只換最像輪子的幾段 | C Kargo 全面遷移 |
+  |--|--|--|--|
+  | 新增叢集元件 | 無 | 無 | Kargo、cert-manager（若未裝）、Argo Rollouts（用驗證時） |
+  | 新增憑證 | 無 | 無 | PAT 或 GitHub App（推翻 D22） |
+  | 程式量 | 不變 | 約少 100～200 行（粗估；digest 解析改用現成 CLI） | 約少四分之一，其餘改寫 |
+  | prod 風險 | 無 | 低 | 高：改 prod 上線路徑，需雙軌 |
+  | 補上「直推 `main`」缺口 | 否（接受 D22 取捨） | 否 | 是 |
+  | 取代固定等待 | 否 | 否 | 是 |
+  | 回頭路 | — | 容易 | 可行：prod 追 `prod/v*` tag 且 tag 不刪，停用 Kargo Stage、重新啟用 `promote-prod` 即可 |
+
+- 決定（建議）：**選 A，不遷 Kargo。**
+  - 擋路的是 D22，不是缺工具；未放寬 D22 就沒有可行的寫回憑證。
+  - 專屬部分占多數，換引擎只是搬家，不是變少。
+  - 規模是兩個環境、一個租戶、一位晉升者，Kargo 擅長的多階段、多團隊編排用不太到。
+  - B 的收益小：`_registry.py` 另有其他用途，只換 digest 解析省不了多少，且要驗證現成 CLI 在 CI 的工具映像內可用，目前沒有足夠收益，暫不做。
+- 重新評估的條件：D22 放寬（允許 GitHub App）；環境多於兩個、或多個租戶要共用晉升流程；Kargo v2 穩定且 GitHub App 憑證流程簡單；晉升腳本的維護成本明顯上升。
+- 本次已做的修正：`production` environment 原本**沒有** required reviewers（與 [github-settings.md](github-settings.md) 不符，晉升不會停下來等核准）。2026-12-04 以 API 補上，審核人是倉庫擁有者；`prevent_self_review` 關閉（唯一晉升者，開了就無法核准自己觸發的 run）。`can_admins_bypass` 維持預設的 `true`（依上面的官方文件，它只多一個明確的「強制通過」動作，對只有一位 admin 的倉庫沒有額外權力；要拿掉這個按鈕就關掉）。
+- 若日後遷移：
+  1. 先決：決議放寬 D22；平台倉安裝 Kargo（要驗證功能則含 Argo Rollouts）並放行 AppProject；建只對本庫有 contents 與 pull-requests 寫入的 GitHub App。
+  2. 影子期：Kargo 的 prod Stage 只做到 `git-push` 到專用分支、不 `argocd-update`，與 `promote-prod` 的結果逐位元組比對 `images:`，確認一致再切。
+  3. 切換：Application 加 `authorized-stage`；`promote-prod`、`rollback-prod` 保留但停用；Kargo 建的 tag 必須是 `prod/vX.Y.Z`，版號仍由 `prod_tags.py` 從 git 上的 tag 算。
+  4. 回退：停用 Kargo Stage、重新啟用兩個 workflow；tag 不移動不刪除，所以回頭不會有版號衝突。
+- 未驗證（以上凡標「推論」「推測」「粗估」的，加上這些）：
+  - Application 是 `targetRevision: v*`＋`tagPrefix: prod/`（D5）時，Kargo 的 `argocd-update` 怎麼運作；
+  - `chepb-root` 是 app-of-apps 且 `prune: true`，會不會把 Kargo 改的欄位蓋回去；
+  - 兩個叢集是否已有 cert-manager、Argo Rollouts，以及 Argo CD 與 Kargo 的版本相容性；
+  - Kargo 的叢集資源占用（沒找到官方數字）；
+  - Kargo `git-push` 對 tag 與分支的原子性與衝突重試（文件只說 tag 已存在即失敗）；
+  - `can_admins_bypass` 的行為是讀官方文件，沒有在本庫實測；
+  - SSH 在 Kargo v1.12 的支援程度（棄用表只說 v2.0.0 移除）。
+- 被否決：現在就遷 Kargo；為了晉升 PR 化而回到 D21 的 GitHub App（D22 的否決理由仍在，也沒有新事實推翻）。
+- 來源：
+  - Kargo：[argocd-update](https://github.com/akuity/kargo/blob/main/docs/docs/50-user-guide/60-reference-docs/30-promotion-steps/argocd-update.md)、[git-push](https://github.com/akuity/kargo/blob/main/docs/docs/50-user-guide/60-reference-docs/30-promotion-steps/git-push.md)、[安裝前置](https://github.com/akuity/kargo/blob/main/docs/docs/40-operator-guide/10-basic-installation.md)、[憑證 Secret](https://github.com/akuity/kargo/blob/main/docs/docs/40-operator-guide/40-security/40-managing-secrets.md)、[棄用表](https://github.com/akuity/kargo/blob/main/docs/docs/80-release-notes/100-deprecations.md)、[autoRollback](https://github.com/akuity/kargo/blob/main/docs/docs/50-user-guide/20-how-to-guides/20-working-with-projects.md)
+  - Argo CD：[tracking strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
+  - GitHub：[Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)

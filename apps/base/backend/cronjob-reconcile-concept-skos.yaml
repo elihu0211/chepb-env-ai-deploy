@@ -4,8 +4,8 @@ metadata:
   name: chepb-reconcile-concept-skos
 spec:
   # 概念層 SKOS 結構違規（冗餘上位邊、S27 衝突的 RELATED、階層循環）的候選對帳，**只有 dry-run**：
-  # 程式本身沒有 --apply（見 chepb.cli.reconcile_concept_skos 模組 docstring 與 OpenSpec change
-  # cleanup-concept-layer-skos-integrity）。產出的是結構化日誌的候選計數，讓 chepb-kg-audit 量到的
+  # 程式本身沒有 --apply（見 chepb.cli.reconcile_concept_skos 模組 docstring）。產出的是結構化
+  # 日誌的候選計數，讓 chepb-kg-audit 量到的
   # skos_* 四項指標有一份可逐邊比對的清單，而不是只剩一個數字。
   #
   # 排在 chepb-kg-audit（週一 06:00 UTC）之後 30 分鐘，讀的是同一批資料；兩者都是唯讀，

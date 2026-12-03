@@ -164,3 +164,39 @@ jobs:
         run: |
           echo "validate / renovate-config: $RESULTS"
           [ "$RESULTS" = "success success" ]
+
+  # ci-ok 全綠後讀 automerge 標籤自動合併：本庫不設必要檢查、不用 branch protection
+  # （見 docs/github-settings.md），標籤是意圖記號不是授權閘。只用內建 GITHUB_TOKEN，
+  # 不加額外 secret。用 --match-head-commit 避免合併到跟審核時不同的 commit；GITHUB_TOKEN
+  # 觸發的合併不會發 push 事件，手動 workflow_dispatch 讓 main 的 ci 補跑一次；bot 合併也不會
+  # 觸發「自動刪除已合併分支」，改走 API 刪。改 .github/workflows/ 的 PR 依本庫慣例不帶
+  # automerge 標籤、手動合併，這個 job 不會對它們動作。
+  automerge:
+    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'automerge') }}
+    needs: [ci-ok]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.html_url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          state=$(gh pr view "$PR" --json state --jq .state)
+          if [ "$state" != OPEN ]; then
+            echo "PR 已是 $state，略過"
+            exit 0
+          fi
+          gh pr merge "$PR" --squash --match-head-commit "$SHA"
+          gh workflow run ci.yml --ref main
+          if [ "$HEAD_REPO" = "$GH_REPO" ] && [ "$HEAD_REF" != main ]; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$HEAD_REF" || echo "遠端分支沒刪成，請手動刪：$HEAD_REF"
+          fi

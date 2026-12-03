@@ -7,7 +7,7 @@ spec:
   # max_concurrent≥2。
   # prod 本來就是 replicas=1（TWCC 核數限制）；共機 64Gi 的瓶頸是 RAM 不是核。
   # 禁止為「善用 28 核」加回第二副本（常駐第二副本＝永久多 ~5Gi steady request）——
-  # 核應用垂直並行吃，見 OpenSpec。
+  # 核應用垂直並行吃。
   replicas: 1
   # base 的 maxSurge:0/maxUnavailable:1（deployment.yaml:15-19）是配合 base 原本
   # replicas:2 設計的：「同時不超過 2 個 pod、滾動時至少留 1 個」，2026-06-19 那次

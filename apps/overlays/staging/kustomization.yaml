@@ -573,7 +573,7 @@ images:
     newTag: bm-69ae02e52bfb4c8f
   - name: parse-worker
     newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
-    newTag: pw-00cffd96c8b99628
+    newTag: pw-8480c39a862d211f
   - name: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.7.5-events-0.57
     digest: sha256:cf41730bb9cb87add0a0a9afdff3d0918ae3712997d2f076d880e2aacc409410

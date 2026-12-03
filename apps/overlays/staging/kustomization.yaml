@@ -576,7 +576,7 @@ images:
     newTag: pw-8480c39a862d211f
   - name: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.7.5-events-0.57
-    digest: sha256:cf41730bb9cb87add0a0a9afdff3d0918ae3712997d2f076d880e2aacc409410
+    digest: sha256:7703ef9b97a951c2f19030e7716fce5f0cd286c32aeb371d6d2d8bff8b777092
     newName: ghcr.io/kmenv/chepb-env-ai/kc
   - name: ghcr.io/kmenv/chepb-env-ai/ci-tool
     newTag: ct-8bfd7a2d44e09bea@sha256:8479ecd6e5ccd8b3c8696f7e9240a7a3c38e9cfd4e44ac5a83255bff31edb6db

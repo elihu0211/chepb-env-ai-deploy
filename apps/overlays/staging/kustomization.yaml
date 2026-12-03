@@ -567,7 +567,7 @@ images:
     newTag: fe-dcf0051d344e5852
   - name: embedding
     newName: ghcr.io/kmenv/chepb-env-ai/embedding
-    newTag: emb-05981a22a6a2cbaf
+    newTag: emb-4003f15e88b14c5b
   - name: basemap
     newName: ghcr.io/kmenv/chepb-env-ai/basemap
     newTag: bm-69ae02e52bfb4c8f

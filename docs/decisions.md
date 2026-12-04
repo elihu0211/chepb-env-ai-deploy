@@ -48,7 +48,7 @@ applies-to: staging, prod
 
 ## D6 prod 採 continuous delivery：人決定何時晉升，晉升本身全自動
 
-- 狀態：已採用（2026-11-04）；平台機制由 D21 取代；staging 自動上線的條件（只收 `ci` 全綠的 `main`）由 D25 補充
+- 狀態：已採用（2026-11-04）；平台機制由 D21 取代；staging 自動上線的條件（只收 `ci` 全綠、掃描通過的 `main`）由 D25 補充
 - 決定：prod 不自動晉升。`promote-prod` 是 `when: manual` 的 job，宣告 `environment: production`（部署紀錄；原託管平台的 protected environment 是付費功能，不用），由人在專案驗收、版本發佈時按下；之後 digest 解析、契約實檢、container scan、映像 MR、`prod/v*` tag 全部自動（D1）。Environments 保留每次晉升與回退（`rollback-prod`）的部署紀錄，每個 `prod/vX.Y.Z` 另有 Release（description 列出映像的 tag@digest 與來源 staging commit）作為原生的晉升紀錄與 changelog。
 - 權限只用 Free 功能：protected branch `main`（只有 Maintainers 能 merge）決定誰能執行 main pipeline 上的手動 job，protected tag `prod/*`（只有 Maintainers 能建立）決定誰能發 tag。專案的合併方式是 merge commit：Image Updater 頻繁推 `main` 時，fast-forward 會讓 auto-merge 一直被「目標分支已更新」打斷；merge commit 不需要 rebase，晉升只改 prod overlay、Image Updater 只改 staging overlay，不衝突。
 - 名稱：環境之間的晉升叫 promote（job、stage）；release 只指版本 tag 與 Release。目錄與 tag 用 `prod`，environment 用官方 tier 名稱 `production`（[promote-prod.md](promote-prod.md)）。
@@ -362,20 +362,22 @@ applies-to: staging, prod
   - Argo CD：[tracking strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
   - GitHub：[Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 
-## D25 staging 只上線 ci 通過的 main：app 倉 build 接在 ci 之後，本庫不另設閘門
+## D25 staging 只上線 ci 與掃描都通過的 main：app 倉 build 接在 ci 之後、映像掃過才加 tag，本庫不另設閘門
 
-- 狀態：已採用（2026-12-04）；補充 D6（staging 自動上線的條件）與 D22 第 4 點（程式碼庫 `build` 的位置）
-- 背景：程式碼庫（`KMENV/chepb-env-ai`）原本在 `main` push 時，`ci` 與 `build` 兩個 workflow 並行，`build` 不看 `ci` 的結果就把映像推上 ghcr.io。Image Updater（`clusters/staging/image-updater.yaml`）看到 registry 上最新的 tag 就寫回 staging overlay，Argo CD 同步，所以 `main` 上 `ci` 紅燈的 commit 也會上線 staging。Image Updater 只看得到 registry，看不到任何 CI 結果。
+- 狀態：已採用（2026-12-04）；補充 D6（staging 自動上線的條件）與 D22 第 4 點（程式碼庫 `build` 的位置，以及掃描在發布之前）
+- 背景：程式碼庫（`KMENV/chepb-env-ai`）原本在 `main` push 時，`ci` 與 `build` 兩個 workflow 並行，`build` 不看 `ci` 的結果就把帶 tag 的映像推上 ghcr.io，掃描又在推送之後。Image Updater（`clusters/staging/image-updater.yaml`）看到 registry 上最新的 tag 就寫回 staging overlay，Argo CD 同步，所以 `main` 上 `ci` 紅燈的 commit 也會上線 staging。Image Updater 只看得到 registry，看不到任何 CI 結果。
 - 決定：閘門放在映像進 registry 之前，由程式碼庫負責，本庫不加任何東西：
   1. 程式碼庫 `ci.yml` 在 `main` push 時，`ci-ok` 通過後才以 reusable workflow 呼叫 `build`（`needs: ci-ok`、`if: github.event_name == 'push'`）。`build.yml` 不再有 `push` 觸發，只剩 `pull_request`（只建不推）、`schedule`（每週日 18:00 UTC 重建 base 映像）、`workflow_dispatch`（手動）與 `workflow_call`。
-  2. 結果：registry 上新出現的 tag，來自 `ci` 全綠的 `main` commit（例外見下），staging 只會收到這些。`main` 上的 `build` 不再是獨立的 workflow run，而是 `ci` run 裡名為 `build / …` 的 job 群（含 `container-scan`、`verify-deploy-contract-label`、`build-ok`）。
-  3. 本庫的 Image Updater 設定與 `promote-prod` 都不改；晉升前人要看的那一眼，改成程式碼庫 `main` 最新的 `ci` run 全綠（[promote-prod.md](promote-prod.md)）。
+  2. 自建五張映像「掃過才發布」：`build-*` 在非 PR 時以 digest 推（`push-by-digest`，沒有 tag），`verify-deploy-contract-label` 與 `container-scan` 對 `<repo>@sha256:…` 驗證與掃描，都過了 `publish` job 才用 `docker buildx imagetools create` 加內容 tag。Image Updater 的 `allowTags` 只認內容 tag，所以沒有 tag 的映像它看不到；掃描或契約不過的映像不會上線，下次因 tag 不存在而重建。
+  3. 結果：registry 上新出現的內容 tag，來自 `ci` 全綠、且掃描與契約實檢都過的 `main` commit（例外見下），staging 只會收到這些。`main` 上的 `build` 不再是獨立的 workflow run，而是 `ci` run 裡名為 `build / …` 的 job 群（含 `publish`、`container-scan`、`verify-deploy-contract-label`、`build-ok`）。
+  4. 本庫的 Image Updater 設定與 `promote-prod` 都不改；晉升前人要看的那一眼，改成程式碼庫 `main` 最新的 `ci` run 全綠（[promote-prod.md](promote-prod.md)）。
 - 取捨：
   - **`main` 的發布變成依序**：`main` 的 `ci` 有 concurrency group（`ci-<ref>`，不取消進行中的 run），同組只保留一個排隊中的 run。排隊中的中間 commit 可能被較新的取代而不建映像；Image Updater 只要最新的，所以無妨。
-  - **staging 上線延遲變長**：從並行變成串接，延遲＝`ci` 時間＋建置時間。
-  - **掃描仍在推送之後**：`build / container-scan` 對已推出的映像掃描，紅燈不會撤回映像，也不擋 staging（既有行為，本次不變；改成先掃後推是另一個決定）。
+  - **staging 上線延遲變長**：從並行變成串接，再加上掃描排在發布之前，延遲＝`ci` 時間＋建置時間＋掃描時間（大映像約 20 分鐘；掃描必須循序，trivy 的 cache 同時只允許一個 process）。
+  - **kc 與 base 映像不在「掃過才發布」內**：kc 的 tag 是固定的版本號、Image Updater 以 `digest` 策略追它；base 映像鏈由 content hash 決定 tag，兩者原本就不經 `container-scan`。
+  - **沒有 tag 的 digest 會留在 registry**：掃描不過的映像只是沒有 tag 的 manifest，不會被 Image Updater 看到；清理交給 GHCR 的保留政策，不另做。
 - 例外（不經 `ci` 閘門）：每週排程的 base 重建與手動觸發的 `build` 仍會推映像。base 的 digest 折進 backend、embedding 的內容 tag，所以會產生新 tag；程式碼是 `main` 當下的 HEAD，但這兩種觸發不等 `ci`，不保證它已綠。接受這個缺口：base 重建的目的是刷新 OS 套件，手動觸發由人決定。
 - 被否決：
   - 以 `workflow_run` 串接 `ci` 與 `build`：D21、D22 已否決同類的多一層觸發鏈；且 `workflow_run` 事件的 `GITHUB_SHA` 是預設分支最新的 commit（[GitHub 文件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)），不是被 `ci` 驗證的那個 commit，要另外從事件內容取回。
   - 在本庫或 Image Updater 端加閘門：Image Updater 看不到 CI 結果，得靠 `ci` 通過後補打 tag 或重新標記、讓它改追那個 tag；多一個會移動的 tag 與一個重新標記步驟，比把建置接在 `ci` 後面更重。
-  - 先推映像、事後以規則擋：映像已在 registry，Image Updater 取最新的，擋不住。
+  - 先推帶 tag 的映像、事後以規則擋：映像已在 registry，Image Updater 取最新的，擋不住。改成先推沒有 tag 的 digest、掃過才加 tag，閘門就在 Image Updater 看得到映像之前。

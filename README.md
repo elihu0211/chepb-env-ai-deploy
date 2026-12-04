@@ -55,7 +55,7 @@ apps/
 ```
 
 - staging 追本庫 `main`；prod（`chepb-root` 與工作負載）追最高版本的 `prod/v*` tag，`main` 上的清單改動要等晉升才進 prod。清單變更走 PR。
-- staging 只會收到程式碼庫 `main` 上 `ci` 全綠後建出的映像；每週 base 重建與手動觸發的 `build` 不等 `ci`（理由與取捨見 [`docs/decisions.md`](docs/decisions.md) D25）。
+- staging 只會收到程式碼庫 `main` 上 `ci` 全綠、且映像掃描與契約實檢都過才加 tag 的映像；每週 base 重建與手動觸發的 `build` 不等 `ci`（理由與取捨見 [`docs/decisions.md`](docs/decisions.md) D25）。
 - 追溯某次部署：staging 看本庫 `main` 的 commit（Image Updater 的 commit 訊息列出映像與 tag）；prod 看 GitHub 的 Deployments（environment `production`）、Releases 與 `prod/v*` tag 的訊息。
 - 晉升、回退、dry-run見 [`docs/promote-prod.md`](docs/promote-prod.md)，理由見 [`docs/decisions.md`](docs/decisions.md)。
 - Image Updater 的設定、tag 規則與限制見 [`clusters/staging/image-updater.yaml`](clusters/staging/image-updater.yaml)；憑證見 [`docs/argocd-repository.md`](docs/argocd-repository.md)。

@@ -16,7 +16,7 @@ repoURL 對 `sourceRepos` 的涵蓋**不在這支檢查**：本庫的 git URL �
 
 這個問題 kubeconform / kustomize build 完全測不出來——manifest 本身語法
 正確，只有 ArgoCD 實際 reconcile 才會浮現（Reloader !3513 合併後才發現
-的真實案例）。這支檢查在 MR 階段就攔下來。
+的真實案例）。這支檢查在 PR 階段就攔下來。
 
 AppProject 有三道平行的閘門，三道都會讓 sync 整批失敗：
 1. `sourceRepos`——repoURL（症狀 `sync=Unknown`）；由 `check-argocd-source-repos.py` 驗。

@@ -386,7 +386,7 @@ def main() -> int:
     if failures:
         print(f"FAIL: {len(failures)} connection(s) would be lost mid-transition.")
         print("NetworkPolicies apply to running pods immediately; pod-template labels")
-        print("only arrive with a rollout. Split this into two merge requests:")
+        print("only arrive with a rollout. Split this into two pull requests:")
         print("  1. expand   -- add the label and the new rule, KEEP the old rule")
         print("  2. contract -- once every pod carries the label, remove the old rule")
         return 1

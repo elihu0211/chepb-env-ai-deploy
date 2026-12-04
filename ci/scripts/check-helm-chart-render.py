@@ -2,12 +2,12 @@
 """Argo CD Application 引用的 Helm chart，要能用該 Application 自己的 values 渲染出來。
 
 ── 為什麼要有這支 ─────────────────────────────────────────────────────────────
-Renovate 升 chart 版本時，MR 只改 `targetRevision`。validate-kustomize／kubeconform 只看
+Renovate 升 chart 版本時，PR 只改 `targetRevision`。validate-kustomize／kubeconform 只看
 本庫的 kustomize 輸出，Application 裡 `chart:` 來源是 Argo CD 的 repo-server 在叢集上才渲染，
-所以升版 MR 的 CI 永遠是綠燈。合併後渲染失敗，Argo 回報 ComparisonError、同步狀態變 Unknown
+所以升版 PR 的 CI 永遠是綠燈。合併後渲染失敗，Argo 回報 ComparisonError、同步狀態變 Unknown
 （2026-11-16：langfuse chart v1→v2 要求叢集有 ClickHouse operator CRD，staging 因此失去同步）。
 
-這支守門在 MR 階段做 repo-server 會做的事：`helm template`，用 Application 的 releaseName、
+這支守門在 PR 階段做 repo-server 會做的事：`helm template`，用 Application 的 releaseName、
 namespace、valuesObject 與釘住的版本。渲染失敗就擋下合併。
 
 不傳 `--api-versions`：叢集沒有的 CRD，chart 的 CRD 檢查就該在這裡失敗，不是上線後才失敗。

@@ -40,7 +40,7 @@ or a CronJob that forgets them escapes every check, as housekeeping-frequent did
 3. `concurrencyPolicy: Forbid` requires `jobTemplate.spec.activeDeadlineSeconds`,
    unless `spec.suspend: true`. Without a deadline, a hung command runs forever;
    combined with Forbid, every future scheduled run is silently skipped
-   (node-image-prune / pod-cleanup, fixed in the same MR). A suspended CronJob
+   (node-image-prune / pod-cleanup, fixed in the same PR). A suspended CronJob
    never auto-schedules, so a missing wall clock cannot skip future runs;
    stall handling stays inside the container (`--stall-seconds`).
 

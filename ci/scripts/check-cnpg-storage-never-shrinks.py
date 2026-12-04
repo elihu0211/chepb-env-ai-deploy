@@ -15,7 +15,7 @@ CNPG Cluster 的 `spec.storage.size` 有兩條線，這支都擋（檔名沿用�
    Postgres 停機約 14 分鐘（2026-10-29 13:40～13:55Z），LiteLLM 閘道與 run-migrations 跟著告警。
    local-path 不強制容量，PVC 宣告值只是帳面數字（見 check-prod-pvc-capacity.py），放大沒有實質收益、
    只有風險；真的需要更大的碟要走搬遷，不是改這個欄位。判定用渲染出的 StorageClass：基準樹與目前樹
-   **都**宣告 `allowVolumeExpansion: true` 才放行，所以「同一個 MR 一邊翻旗標一邊放大」也會被擋（要兩段上線）；
+   **都**宣告 `allowVolumeExpansion: true` 才放行，所以「同一個 PR 一邊翻旗標一邊放大」也會被擋（要兩段上線）；
    Cluster 指名的 class 不在渲染結果裡、或沒指名 class（用叢集預設）都算證明不了可擴，保守擋下。
 
 這支比對**渲染結果**：目前樹的 staging／prod 兩份 infrastructure overlay，對上基準樹（預設 origin/main）
@@ -217,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_render = _build(Path(tmp), overlay)
                 head = cluster_sizes(head_render)
                 problems += [f"{overlay}: {line}" for line in shrunk(cluster_sizes(base_render), head)]
-                # 基準樹與目前樹都宣告可擴才放行（交集），避免同一個 MR 翻旗標又放大。
+                # 基準樹與目前樹都宣告可擴才放行（交集），避免同一個 PR 翻旗標又放大。
                 expandable = expandable_classes(base_render) & expandable_classes(head_render)
                 problems += [
                     f"{overlay}: {line}"

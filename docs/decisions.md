@@ -394,17 +394,20 @@ applies-to: staging, prod
 
 ## D27 Keycloak 升 26.8：Admin API 受眾檢查的過渡
 
-- 狀態：已採用（2026-12-04，同日修正：撤回受眾檢查旗標，見下）；staging 先行，prod 於晉升 kc 時另做
+- 狀態：已採用（2026-12-04，同日兩度修正：撤回受眾檢查旗標；手動補 scope 改為 seed Job 自動補，見下）；staging 先行，prod 於晉升 kc 時另做
 - 背景：程式碼庫的 kc 映像因 CVE gate 擋下（D26），只能從 26.7.5 升到 26.8.2。26.8.2 的 Admin REST API 改為驗證 token 受眾：token 必須帶 `kc-admin-api` scope 才收，否則 401。升版時 Keycloak 只替內建的 `admin-cli`、`security-admin-console` 補上；本專案有兩個 client_credentials 呼叫端要自己補：master realm 的 `keycloak-config-cli`（seed Job 與 config-cli 用），與後端的 admin client（`chepb-admin`／`chepb-staging-admin`）。
 - 決定：
-  1. **升版後手動補一個 scope**：staging 的 kc 換成 26.8.2、第一次 sync 的 seed Job 會因 401 失敗（Argo 依 `retry` 重試）。此時在管理主控台（`security-admin-console` 自帶受眾，不受影響）打開 master realm 的 client `keycloak-config-cli` → Client scopes → Add client scope → `kc-admin-api` → Default；補完 seed Job 的下一次重試就能通過。
-  2. **seed Job 補另一個 scope**：每次 sync（PostSync）對 `keycloak-config-cli` 與後端 admin client 做加性、冪等的 default scope 指派；`keycloak-config-cli` 已帶 scope 後，後端 admin client 由它自動補上，不必再手動。26.8 以前沒有這個 scope、或 realm／client 還沒建（首次與 DR，config-cli 在後一個 wave 才建）就略過，下一次 sync 補上。
+  1. **seed Job 自動補 scope**：升版後 `keycloak-config-cli` 取得到 token 但 Admin API 回 401（client 還沒帶 `kc-admin-api`）。seed Job 在取到 client_credentials token 後先探一個 Admin API 呼叫，被拒就退回 master bootstrap 管理員密碼（`admin-cli` 自帶受眾）登入，替 `keycloak-config-cli` 補上 scope；補完之後每次都走 client_credentials。密碼登不進去（密碼已改、或 admin 開了 TOTP）時 Job 明確失敗，訊息裡附手動補的主控台步驟。
+  2. **同一次補另一個 client**：每次 sync（PostSync）對 `keycloak-config-cli` 與後端 admin client 做加性、冪等的 default scope 指派，補完回頭讀一次確認真的帶上，沒有就讓 Job 失敗，不信任指令的 exit code。26.8 以前沒有這個 scope、或 realm／client 還沒建（首次與 DR，config-cli 在後一個 wave 才建）就略過，下一次 sync 補上。kc 映像沒有 `awk`，解析用 bash 內建。
   3. **config-cli 不刪 client scope**：`IMPORT_MANAGED_CLIENT_SCOPE=no-delete`。匯入檔的 `clientScopes` 只列自己宣告的幾個，預設的 `full` 會連 Keycloak 內建的 `kc-admin-api` 一起刪掉。不在匯入檔替 admin client 寫 `defaultClientScopes`：config-cli 對這個欄位是「列了就只留列的」，會把 `roles` 等現有的 scope 移掉。
-  4. **prod**：晉升 kc 到 26.8 的同一天要有人在場做第 1 點；在 scope 補上之前，後端的建立／停用使用者與重設密碼會回 `IDP_AUTH_FAILED`（502），seed Job 與 config-cli 紅燈，其餘登入流程不受影響。
+  4. **prod**：晉升 kc 到 26.8 前先確認 master 的 bootstrap 管理員沒開 TOTP、密碼與 `chepb-infra-secret` 一致（staging 在 2026-12-05 實測：master 的 `admin` 只有 password 憑證）；不成立時第 1 點的自動補會失敗，要照 Job 訊息手動補一次。升版到 seed Job 補完之間（約一次 sync），後端的帳號管理會回 `IDP_AUTH_FAILED`（502），登入不受影響。
 - 取捨：
-  - 升版到補完 scope 之間，管理類操作（後端的帳號管理、seed、realm 匯入）不可用；登入與 token 簽發不受影響。這段空窗是手動步驟的代價，換來的是不關掉官方的受眾檢查、也不用在映像裡燒進安全降級。
-  - `kcadm update … default-client-scopes` 的語法只能在 staging 實測；失敗的後果是 seed Job 紅燈，不是上線中斷。
+  - 自動補依賴 bootstrap 管理員密碼可用；這與 seed 原本「client 不存在時用 bootstrap 密碼建立」的前提相同，沒有新增憑證。
+  - 升版到 seed Job 補完之間，管理類操作（後端的帳號管理、realm 匯入）不可用；登入與 token 簽發不受影響。
+  - 這條路徑已在本機用 26.8.2 映像完整驗證：client 沒 scope 時 401 → 退回 bootstrap → 兩個 client 補上 → client_credentials 打 Admin API 回 200；第二次執行直接走 client_credentials（冪等）；bootstrap 密碼錯時 exit 1 並印出手動步驟。驗證時才發現 #29 的 `awk` 在映像裡不存在，補 scope 被靜默略過。
 - 被否決：
   - **`--spi-admin--audience-check-enabled=false`（本決定的初版採用，同日撤回）**：它是建置期選項。StatefulSet 以 `--optimized` 啟動，啟動時發現該值與映像內記錄的不同就 exit 2，staging 的 kc 因此 CrashLoopBackOff（映像仍是 26.7.5 的那一刻，Argo 的 sync 也卡在等它健康）。要讓它生效只能在 `kc.sh build` 帶上，等於所有環境的映像（含 prod 晉升的同一份）都燒進關掉受眾檢查；StatefulSet 另有唯讀根檔案系統，也不能改成非 `--optimized` 在啟動時重建。
+  - **升版後請人手動在主控台補 scope（本決定的第二版）**：能自動就不該留人工步驟；自動補失敗時才退回人工，Job 訊息已列步驟。
+  - 直接對 Keycloak 資料庫寫 `client_scope_client`：繞過 Keycloak 的快取，要重啟才生效，且 seed Job 的網路政策不連 Postgres。
   - 把 `kc-admin-api` 寫進匯入檔的 `clientScopes`：要複製 Keycloak 內建 scope 的受眾 mapper 定義，之後內建版本一變就分岔；
   - seed Job 在 client_credentials 被 401 時退回 bootstrap 密碼：human admin 開了 TOTP 就走不通（這正是 seed 用 client_credentials 的理由）。

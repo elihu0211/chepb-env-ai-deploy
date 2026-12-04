@@ -17,7 +17,7 @@
 #   kubectl --context twcc-prod -n chepb get vpa
 #   kubectl --context twcc-prod -n chepb get vpa <name> -o yaml   # status.recommendation.containerRecommendations
 # lowerBound／target／upperBound 對照 manifest 的 requests：requests 應落在 target 到 upperBound 之間，
-# 遠高於 upperBound 的才是可調降的對象。調降走一般 MR 改 manifest 並過容量門禁，不由 VPA 自動套用。
+# 遠高於 upperBound 的才是可調降的對象。調降走一般 PR 改 manifest 並過容量門禁，不由 VPA 自動套用。
 #
 # 不納入：
 # - chepb-postgres（CNPG Cluster 的 pod，由 operator 擁有並以 Cluster.spec.resources 設定資源，

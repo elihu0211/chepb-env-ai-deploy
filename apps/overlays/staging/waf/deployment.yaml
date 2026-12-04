@@ -209,7 +209,7 @@ spec:
               # script 追蹤到的 3Gi 保留後，全節點真實餘裕約 0.87Gi，這裡加進
               # 去後只剩約 0.6Gi）。加大 requests.memory hard 是另一個需要人工
               # 明確決策的動作（牽動 capacity/staging-server.yaml 這份
-              # SSOT），不在這次 MR 範圍內擅自調整。
+              # SSOT），不在這次 PR 範圍內擅自調整。
               cpu: 150m
               memory: 256Mi
             # 不設 cpu limit：延遲敏感的 proxy 設 CPU limit 會 CFS 節流，業界

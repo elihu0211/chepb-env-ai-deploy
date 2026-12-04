@@ -39,7 +39,7 @@ resources:
   # CronJob（每週一 03:00 台北，真的排程）：跑 chepb.cli.run_intent_classifier_eval。
   # 與上面那支刻意不排程的差別見該檔頭註解——題庫隨映像出貨、單輪數分鐘，不需要
   # kubectl cp 也撐得過部署節奏。它守的是上游模型／prompt 漂移，那種變化不會出現在
-  # 任何 MR 的 diff 裡，沒有定期執行就沒有人會發現。
+  # 任何 PR 的 diff 裡，沒有定期執行就沒有人會發現。
   - cronjob-run-intent-classifier-eval.yaml
   # CronJob（每週一 03:30 台北）：離線 ALCE Critic 分欄報表（fixture 隨映像）。
   - cronjob-report-citation-alce.yaml
@@ -561,22 +561,22 @@ replacements:
 images:
   - name: backend
     newName: ghcr.io/kmenv/chepb-env-ai/backend
-    newTag: bk-a40c51215145228d
+    newTag: bk-a2444d1d244cd8e0
   - name: frontend
     newName: ghcr.io/kmenv/chepb-env-ai/frontend
-    newTag: fe-c02390a2f0f7e5c0
+    newTag: fe-4257cfbee3d56790
   - name: embedding
     newName: ghcr.io/kmenv/chepb-env-ai/embedding
-    newTag: emb-70a142e3b0b48800
+    newTag: emb-7e4ae257a51c7e29
   - name: basemap
     newName: ghcr.io/kmenv/chepb-env-ai/basemap
     newTag: bm-69ae02e52bfb4c8f
   - name: parse-worker
     newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
-    newTag: pw-00cffd96c8b99628
+    newTag: pw-118d92d60d714b0d
   - name: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.7.5-events-0.57
-    digest: sha256:cf41730bb9cb87add0a0a9afdff3d0918ae3712997d2f076d880e2aacc409410
+    digest: sha256:d5e9a5ea605857170d6fdbc40f60875ff04e2b08a4fa930159cf4d12753116ce
     newName: ghcr.io/kmenv/chepb-env-ai/kc
   - name: ghcr.io/kmenv/chepb-env-ai/ci-tool
     newTag: ct-8bfd7a2d44e09bea@sha256:8479ecd6e5ccd8b3c8696f7e9240a7a3c38e9cfd4e44ac5a83255bff31edb6db

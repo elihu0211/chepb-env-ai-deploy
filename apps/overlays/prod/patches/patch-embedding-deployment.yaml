@@ -66,7 +66,7 @@ spec:
             # pod 的 requests 合計約 8.2 核，搶核時權重偏向它們（CPU 可壓縮）。requests 與
             # ResourceQuota 不變（quota 不設 limits.cpu，見 check-prod-quota-headroom.py）。
             # 評估數字（7 天：其他容器尖峰 3.9 核／p99 2.5 核、非容器系統負載尖峰 2.1 核）
-            # 見該次 MR 描述。
+            # 見該次 PR 描述。
             #
             # limits.memory：沿用 staging 同一條公式（capacity_max×4GB 單次最壞情況 +
             # ~4GB 模型常駐與緩衝）：3×4+4=16Gi。記憶體風險由 capacity_max 本身決定（每個

@@ -42,7 +42,7 @@ HOOK_VALUES = {"Sync", "PreSync", "SyncFail"}
 
 # Reviewed, accepted Sync/PreSync/SyncFail hook Jobs (metadata.name).
 # PostSync Jobs are NOT listed here — they are not the anti-pattern (see policy above).
-# Adding a new Sync/PreSync/SyncFail hook: append here in the SAME MR + justify.
+# Adding a new Sync/PreSync/SyncFail hook: append here in the SAME PR + justify.
 # Do NOT add a Job that mutates Secrets (rule 1 blocks it anyway).
 ALLOWLIST = Exemptions("check-argocd-sync-hook-jobs", {})
 # apps/overlays/staging/tei/job-seed-weights.yaml was briefly allowlisted here as a
@@ -108,7 +108,7 @@ def main(argv: list[str]) -> int:
                     f"❌ UNREVIEWED: Sync-hook Job '{name}' ({rel})\n"
                     f"   Imperative Sync-hook Jobs run on every reconcile, outside ArgoCD's diff.\n"
                     f"   Prefer a declarative resource. If genuinely needed, add '{name}' to\n"
-                    f"   ALLOWLIST in ci/scripts/check-argocd-sync-hook-jobs.py and justify it in the MR."
+                    f"   ALLOWLIST in ci/scripts/check-argocd-sync-hook-jobs.py and justify it in the PR."
                 )
 
     if violations:

@@ -9,7 +9,7 @@ workflow 依賴、但只能由人在倉庫設定的項目。workflow 不假設�
 
 CI 只需要**一個 secret（`GHCR_TOKEN`）**，不需要 GitHub App、組織 owner 設定或其他自訂 secret（[decisions.md](decisions.md) D22）：需要寫入的 `promote-prod`、`rollback-prod` 以內建 `GITHUB_TOKEN` 在 job 內提升為 `contents: write`。
 
-倉庫是公開的，所以 workflow 只由 push 到 `main`、手動（`workflow_dispatch`）觸發，`ci` 另外接受 `pull_request`；不使用 `pull_request_target`；用到寫入權限的 workflow（`promote-prod`、`rollback-prod`）只能手動觸發，預設權限是 `contents: read`。
+倉庫是公開的，所以 workflow 的觸發只有：`ci` 的 `pull_request`（另有 `workflow_call`，由 `promote-prod` 呼叫）、`audit` 的每週排程與手動（`workflow_dispatch`）、`promote-prod` 與 `rollback-prod` 的手動；沒有 workflow 因 push 觸發，也不使用 `pull_request_target`。用到寫入權限的 workflow（`promote-prod`、`rollback-prod`）只能手動觸發，預設權限是 `contents: read`。
 
 ## Secrets
 
@@ -36,7 +36,7 @@ Settings → Rules → Rulesets。
 
 - 只設「Restrict deletions」「Block force pushes」。
 - **不要**設「Require a pull request before merging」或「Require status checks to pass」（含 `ci-ok`）：`promote-prod` 與 Image Updater 都是直接推送 `main`，`GITHUB_TOKEN` 不能列入繞過清單，設了 `promote-prod` 會在推送時被拒（run log 印「推送被拒，但 main 沒有前進」，git 的訊息是 `GH013 Repository rule violations`）。
-- 代價：沒有必要檢查，Renovate 的 platformAutomerge（`renovate.jsonc` 開頭註解的前提不再成立）可能在 `ci` 跑完前就把 PR 自動合併；合併後 `main` 的 `ci` 仍會跑，紅了再修。不接受這個風險就把 `renovate.jsonc` 的 `platformAutomerge` 關掉。
+- 代價：沒有必要檢查，Renovate 的 platformAutomerge（`renovate.jsonc` 開頭註解的前提不再成立）可能在 `ci` 跑完前就把 PR 自動合併；合併後 `ci` 不會在 `main` 重跑，`promote-prod` 晉升前才會對要發的 commit 再跑一次。不接受這個風險就把 `renovate.jsonc` 的 `platformAutomerge` 關掉。
 
 ## Repository settings
 
@@ -49,7 +49,7 @@ Settings → Environments。
 
 | environment | 設定 |
 |-------------|------|
-| `production` | Required reviewers（至少一位）；Deployment branches 限 `main`。`promote-prod` 與 `rollback-prod` 的實際執行都綁它，部署紀錄也在這裡 |
+| `production` | Required reviewers（至少一位；現為倉庫擁有者）；Prevent self-review 關閉（唯一晉升者，開了就無法核准自己觸發的 run）；Allow administrators to bypass 維持預設（[decisions.md](decisions.md) D24）；Deployment branches 限 `main`。`promote-prod` 與 `rollback-prod` 的實際執行都綁它，部署紀錄也在這裡 |
 | `production-dry-run` | 不設審核；Deployment branches 限 `main`。dry-run 用它，不在 `production` 留假的部署紀錄 |
 
 ## Argo CD 與叢集端

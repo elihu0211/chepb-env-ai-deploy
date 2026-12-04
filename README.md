@@ -47,7 +47,7 @@ apps/
 
 ```
 程式碼庫 main 合併
-  → 程式碼庫 CI 建置映像（content-addressed tag）並推上 ghcr.io
+  → 程式碼庫 main 上 `ci` 全綠後建置映像（content-addressed tag）並推上 ghcr.io
   → staging：Argo CD Image Updater 偵測新 tag，把 apps/overlays/staging 的 images: commit 進本庫 main
     → Argo CD 依本庫 main 同步 staging
   → prod（驗收、晉升時由人按 promote-prod）：映像釘 digest → 契約實檢 → 晉升 commit 在 job 內過部署門禁
@@ -55,18 +55,19 @@ apps/
 ```
 
 - staging 追本庫 `main`；prod（`chepb-root` 與工作負載）追最高版本的 `prod/v*` tag，`main` 上的清單改動要等晉升才進 prod。清單變更走 PR。
+- staging 只會收到程式碼庫 `main` 上 `ci` 全綠、且映像掃描與契約實檢都過才加 tag 的映像；每週 base 重建與手動觸發的 `build` 不等 `ci`（理由與取捨見 [`docs/decisions.md`](docs/decisions.md) D25）。
 - 追溯某次部署：staging 看本庫 `main` 的 commit（Image Updater 的 commit 訊息列出映像與 tag）；prod 看 GitHub 的 Deployments（environment `production`）、Releases 與 `prod/v*` tag 的訊息。
 - 晉升、回退、dry-run見 [`docs/promote-prod.md`](docs/promote-prod.md)，理由見 [`docs/decisions.md`](docs/decisions.md)。
 - Image Updater 的設定、tag 規則與限制見 [`clusters/staging/image-updater.yaml`](clusters/staging/image-updater.yaml)；憑證見 [`docs/argocd-repository.md`](docs/argocd-repository.md)。
 
 ## CI
 
-`.github/workflows/` 在 PR 與 `main` 上驗證清單，不套用。CI 只用一個 secret（`GHCR_TOKEN`），不依賴 GitHub App。倉庫設定（ruleset、environment、secrets）見 [`docs/github-settings.md`](docs/github-settings.md)：
+`.github/workflows/` 在 PR 驗證清單（`promote-prod` 晉升前對要發的 `main` commit 再驗一次），不套用。CI 只用一個 secret（`GHCR_TOKEN`），不依賴 GitHub App。倉庫設定（ruleset、environment、secrets）見 [`docs/github-settings.md`](docs/github-settings.md)：
 
 | Workflow | 內容 |
 |----------|------|
-| `ci`（PR、push 到 `main`） | `validate`：`ci/scripts/validate-kustomize.sh`（建置每個 build root、輸出 `rendered/`）、`ci/scripts/run-deploy-gates.sh`（部署門禁與各守門 `--selftest`）、抽出 PrometheusRule、`rendered/` 的 kubeconform 嚴格驗證、kube-linter（`.kube-linter.yaml`）、promtool（`promtool check rules` 與 `tests/prometheus-rules/*.test.yaml`）、trivy 的 K8s 設定掃描（CRITICAL/HIGH；豁免只走 `--ignore-policy ci/security/trivy-ignore.rego`，綁規則 ID＋資源，格式由 `check-trivy-ignore-policy.py` 守門，不用全域 `.trivyignore`）；`renovate-config`：動到 `renovate.jsonc` 時驗證；`ci-ok`：匯總，PR 看它一個即可（`main` 不設必要檢查，見 [`docs/github-settings.md`](docs/github-settings.md)）。工具以 `ci/tool-images.env` 釘 digest 的映像執行 |
-| `audit` | 重掃叢集實際在跑的映像（`list-deployed-images`、`scan-deployed-images`；自建五張由程式碼庫 container-scan 負責）。有可修復漏洞只出 warning，有映像掃不起來才紅燈 |
+| `ci`（`pull_request`；`promote-prod` 以 `workflow_call` 呼叫） | `validate`：`ci/scripts/validate-kustomize.sh`（建置每個 build root、輸出 `rendered/`）、`ci/scripts/run-deploy-gates.sh`（部署門禁與各守門 `--selftest`）、抽出 PrometheusRule、`rendered/` 的 kubeconform 嚴格驗證、kube-linter（`.kube-linter.yaml`）、promtool（`promtool check rules` 與 `tests/prometheus-rules/*.test.yaml`）、trivy 的 K8s 設定掃描（CRITICAL/HIGH；豁免只走 `--ignore-policy ci/security/trivy-ignore.rego`，綁規則 ID＋資源，格式由 `check-trivy-ignore-policy.py` 守門，不用全域 `.trivyignore`）；`renovate-config`：動到 `renovate.jsonc` 時驗證；`ci-ok`：匯總，PR 看它一個即可（`main` 不設必要檢查，見 [`docs/github-settings.md`](docs/github-settings.md)）。工具以 `ci/tool-images.env` 釘 digest 的映像執行 |
+| `audit`（每週排程、手動） | 重掃叢集實際在跑的映像（`list-deployed-images`、`scan-deployed-images`；自建五張由程式碼庫 container-scan 負責）。有可修復漏洞只出 warning，有映像掃不起來才紅燈 |
 | `promote-prod`、`rollback-prod` | 手動執行（`workflow_dispatch`，environment `production`，內建 `GITHUB_TOKEN`）：晉升（staging 映像釘 digest、契約實檢、晉升 commit 在 job 內過部署門禁、直接推 `main` 並建 `prod/vX.Y.Z` 與 Release、smoke test；不掃描映像，掃描把關見 [`docs/promote-prod.md`](docs/promote-prod.md)）、回退；兩者都有 dry-run |
 
 ## 前提

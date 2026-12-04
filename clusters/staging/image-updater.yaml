@@ -6,9 +6,11 @@
 # docs/argocd-repository.md）——程式碼庫的 CI 不碰本庫，也不需要任何 token。
 #
 # tag 是 content-addressed（`<前綴>-<16 位內容雜湊>`），沒有版本序，故依建置時間取最新。
-# 只有 main push 會推映像（PR 的 `build` 只建不推），所以 registry 上最新建置的 tag 就是 main 最新的內容。
+# 程式碼庫 main 上 `ci` 全綠後的 `build` 才推映像，且自建五張先以 digest 推（沒有 tag）、掃描與契約實檢都過了
+# 才加內容 tag（PR 只建不推；每週 base 重建與手動觸發不等 `ci`，仍會推，見 docs/decisions.md D25），
+# 所以 allowTags 看得到的最新建置 tag，就是 `ci` 與掃描都通過的 main 最新內容。
 # 限制：內容與既有 tag 相同時（例如 revert 回上一版）不會重建，最新建置仍是被 revert 的那顆，
-# 此時要以 MR 手動把 overlay 的 newTag 改回去。
+# 此時要以 PR 手動把 overlay 的 newTag 改回去。
 #
 # forceUpdate：不依賴 Application 的 status.summary.images 判斷「映像正在執行」（各 CronJob 的
 # 舊 Job 會讓同一映像出現多個 tag），每輪都依 registry 計算目標 tag；檔案沒變就不 commit。

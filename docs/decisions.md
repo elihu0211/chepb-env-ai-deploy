@@ -48,7 +48,7 @@ applies-to: staging, prod
 
 ## D6 prod 採 continuous delivery：人決定何時晉升，晉升本身全自動
 
-- 狀態：已採用（2026-11-04）；平台機制由 D21 取代
+- 狀態：已採用（2026-11-04）；平台機制由 D21 取代；staging 自動上線的條件（只收 `ci` 全綠、掃描通過的 `main`）由 D25 補充
 - 決定：prod 不自動晉升。`promote-prod` 是 `when: manual` 的 job，宣告 `environment: production`（部署紀錄；原託管平台的 protected environment 是付費功能，不用），由人在專案驗收、版本發佈時按下；之後 digest 解析、契約實檢、container scan、映像 MR、`prod/v*` tag 全部自動（D1）。Environments 保留每次晉升與回退（`rollback-prod`）的部署紀錄，每個 `prod/vX.Y.Z` 另有 Release（description 列出映像的 tag@digest 與來源 staging commit）作為原生的晉升紀錄與 changelog。
 - 權限只用 Free 功能：protected branch `main`（只有 Maintainers 能 merge）決定誰能執行 main pipeline 上的手動 job，protected tag `prod/*`（只有 Maintainers 能建立）決定誰能發 tag。專案的合併方式是 merge commit：Image Updater 頻繁推 `main` 時，fast-forward 會讓 auto-merge 一直被「目標分支已更新」打斷；merge commit 不需要 rebase，晉升只改 prod overlay、Image Updater 只改 staging overlay，不衝突。
 - 名稱：環境之間的晉升叫 promote（job、stage）；release 只指版本 tag 與 Release。目錄與 tag 用 `prod`，environment 用官方 tier 名稱 `production`（[promote-prod.md](promote-prod.md)）。
@@ -263,7 +263,7 @@ applies-to: staging, prod
 
 ## D22 CI 收斂到只需要 `GHCR_TOKEN`：不用 GitHub App，機密改手動封裝，晉升直接推 `main`
 
-- 狀態：已採用（2026-12-02）；取代 D21 的第 3 點「建 `prod/*` tag 只有 CI App 做得到」、第 4 點（晉升 PR）、第 5 點（權杖），以及 D1 的第 2、3 點（晉升時掃描、分支 pipeline）
+- 狀態：已採用（2026-12-02）；取代 D21 的第 3 點「建 `prod/*` tag 只有 CI App 做得到」、第 4 點（晉升 PR）、第 5 點（權杖），以及 D1 的第 2、3 點（晉升時掃描、分支 pipeline）；第 4 點與取捨提到的程式碼庫 `build`，現在是程式碼庫 `main` 上 `ci` run 內的 `build / …` job 群，由 D25 補充
 - 背景：D21 的設計靠一個 GitHub App（App 設定、private key、兩個 secrets、兩個 ruleset 的繞過清單）、`SOPS_AGE_KEY`、`SEALED_SECRETS_CERT_PROD`、`APP_REPO_TOKEN`，另加 `GHCR_TOKEN`。方針是走主流、最小化，不依賴 GitHub App、組織 owner 設定或一堆自訂 secrets（程式碼庫的 autofix 也因為需要 App 而整個移除）。逐一核對各項實際用途：
   - CI App：只為了「推出去的東西要能觸發 `ci`」——開晉升 PR、設 auto-merge、建 tag、推機密封裝的 commit。
   - `SOPS_AGE_KEY`、`SEALED_SECRETS_CERT_PROD`：只給 `reseal-secrets`。機密很少改，卻要把 age 私鑰放進 CI。
@@ -299,3 +299,85 @@ applies-to: staging, prod
   - 標籤是意圖記號、不是授權閘：本庫不設必要檢查、不用 branch protection（見 `docs/github-settings.md`），`main` 本就能被任何有寫入權的人直接推。
 - 被否決：
   - 幫本庫 `ci.yml` 補一個 `workflow_dispatch:` trigger 來讓「補跑 main」這一步能跑——這會跟檔頭「只在 PR 跑、合併後不重跑」的既有設計相牴觸，問題不在缺 trigger，而在這一步本身對本庫就是多餘的。
+
+## D24 prod 晉升引擎維持自建，不遷 Kargo；只補實際缺口
+
+- 狀態：提議（2026-12-04，待使用者確認）
+- 背景：專案原則是走主流、不重複造輪子。現行晉升引擎（`ci/release/` 約 1,180 行，加兩個 workflow 約 180 行）是否該換成主流的晉升工具 Kargo，值得一次評估。下表是盤點：
+
+  | 部分 | 規模 | 是別人已解決的通用問題？ |
+  |------|------|--------------------------|
+  | digest 釘版（`promote-images.py`、`ci/scripts/_registry.py`） | 144＋178 行 | 是（取 digest）；但 `_registry.py` 也服務契約實檢與其他守門 |
+  | 版號與 tag（`prod_tags.py`） | 147 行 | 否：minor＋1、回退 patch＋1、tag 不移動不刪除是本專案的規則 |
+  | 晉升 commit、atomic push 與重試（`prepare-`、`publish-prod-promotion.sh`） | 58＋160 行 | 一半是（commit＋tag＋push），一半否（欄位型態提醒、部署門禁） |
+  | smoke test 與自動回退（`verify-prod-promotion.sh`、`smoke_prod.py`、`rollback-prod.sh`） | 140＋384＋52 行 | 否：AG-UI 問答檢查與「退步」判定是本專案的 |
+  | git 推送憑證（`ci-git-auth.sh`） | 24 行 | 是 |
+
+  已經用原生功能、不算造輪子的部分：Argo CD semver tag tracking（D5）、GitHub environment 與 required reviewers、Release、Image Updater。
+- 查證（官方文件，來源列在文末）：
+  - Kargo 能做：`git-tag`＋`git-push` 建 tag（tag 已存在即失敗）、`git-open-pr`、`wait-for-approval`、以 Argo Rollouts 的 `AnalysisTemplate`／`AnalysisRun` 做驗證、`autoRollback`（`onVerification` 預設 `Failed`，`onPromotion` 預設不回退）、`argocd-update`（等 Application 同步到指定 revision）。
+  - Kargo 需要：cert-manager（預設安裝）、controller、CRD 與 ClusterRole；要用驗證功能就要在叢集裝 Argo Rollouts；每個被它改的 Argo CD Application 要加 `kargo.akuity.io/authorized-stage` 註記；`argocd-update` 只在 `updateTargetRevision: true` 時才改 Application 的 `targetRevision`。
+  - Kargo 的 git 憑證是叢集內的 Secret，型態只有 PAT（username／password）或 GitHub App；SSH 私鑰在棄用表列為 v2.0.0 移除（v2.0.0 尚未發布，現行為 v1.12.x，Apache-2.0，每季一個 minor，v1.9 到 v1.12 同時有修補版）。staging 的 Image Updater 用的 deploy key 因此帶不過去。
+  - GitHub environment 的 `can_admins_bypass`：admin 可在 job 處於 pending 時另外按「強制通過」，與 required reviewers 的核准是兩個動作，不會自動略過核准。
+- 與現行設計的衝突：
+  - **D22 的前提**：D22 否決 PAT 與 GitHub App、CI 只用 `GITHUB_TOKEN`。現行引擎是在這個前提下長出來的，不是沒注意到主流工具。Kargo 的寫回憑證只剩 PAT 或 App，採用等於推翻 D22、回到 D21 的 App 設計。「不造輪子」與「不加 secret」在這裡只能選一個。
+  - **平台邊界**（推論）：cert-manager、CRD、ClusterRole 屬叢集範圍的共用物件，依本庫職責邊界放在 `cluster-deploy`，不是本庫能裝的；Kargo 與 Argo Rollouts 要先在平台倉安裝並放行 AppProject 的資源種類。
+  - **專屬部分不會消失**（推測，依行數粗估）：smoke、自動回退的判定、版本標籤、欄位型態提醒、契約實檢與部署門禁都要改寫成 Kargo 的 step 或 `AnalysisTemplate` 並重新驗證；能刪的主要是 digest 釘版、atomic push 與 git 憑證，約四分之一（`promote-images.py`、`publish-prod-promotion.sh`、`ci-git-auth.sh` 共 328 行，佔 1,352 行）。
+- 可得的好處（官方文件）：晉升經 PR（補上「晉升直推 `main`」的缺口，且 PAT 或 App 推的 PR 會觸發 `ci`）；`argocd-update` 等 Application 實際同步到指定 revision，可取代 D18 的固定等待；`autoRollback` 內建。
+- 選項比較：
+
+  | | A 維持現狀、補實際缺口 | B 只換最像輪子的幾段 | C Kargo 全面遷移 |
+  |--|--|--|--|
+  | 新增叢集元件 | 無 | 無 | Kargo、cert-manager（若未裝）、Argo Rollouts（用驗證時） |
+  | 新增憑證 | 無 | 無 | PAT 或 GitHub App（推翻 D22） |
+  | 程式量 | 不變 | 約少 100～200 行（粗估；digest 解析改用現成 CLI） | 約少四分之一，其餘改寫 |
+  | prod 風險 | 無 | 低 | 高：改 prod 上線路徑，需雙軌 |
+  | 補上「直推 `main`」缺口 | 否（接受 D22 取捨） | 否 | 是 |
+  | 取代固定等待 | 否 | 否 | 是 |
+  | 回頭路 | — | 容易 | 可行：prod 追 `prod/v*` tag 且 tag 不刪，停用 Kargo Stage、重新啟用 `promote-prod` 即可 |
+
+- 決定（建議）：**選 A，不遷 Kargo。**
+  - 擋路的是 D22，不是缺工具；未放寬 D22 就沒有可行的寫回憑證。
+  - 專屬部分占多數，換引擎只是搬家，不是變少。
+  - 規模是兩個環境、一個租戶、一位晉升者，Kargo 擅長的多階段、多團隊編排用不太到。
+  - B 的收益小：`_registry.py` 另有其他用途，只換 digest 解析省不了多少，且要驗證現成 CLI 在 CI 的工具映像內可用，目前沒有足夠收益，暫不做。
+- 重新評估的條件：D22 放寬（允許 GitHub App）；環境多於兩個、或多個租戶要共用晉升流程；Kargo v2 穩定且 GitHub App 憑證流程簡單；晉升腳本的維護成本明顯上升。
+- 本次已做的修正：`production` environment 原本**沒有** required reviewers（與 [github-settings.md](github-settings.md) 不符，晉升不會停下來等核准）。2026-12-04 以 API 補上，審核人是倉庫擁有者；`prevent_self_review` 關閉（唯一晉升者，開了就無法核准自己觸發的 run）。`can_admins_bypass` 維持預設的 `true`（依上面的官方文件，它只多一個明確的「強制通過」動作，對只有一位 admin 的倉庫沒有額外權力；要拿掉這個按鈕就關掉）。
+- 若日後遷移：
+  1. 先決：決議放寬 D22；平台倉安裝 Kargo（要驗證功能則含 Argo Rollouts）並放行 AppProject；建只對本庫有 contents 與 pull-requests 寫入的 GitHub App。
+  2. 影子期：Kargo 的 prod Stage 只做到 `git-push` 到專用分支、不 `argocd-update`，與 `promote-prod` 的結果逐位元組比對 `images:`，確認一致再切。
+  3. 切換：Application 加 `authorized-stage`；`promote-prod`、`rollback-prod` 保留但停用；Kargo 建的 tag 必須是 `prod/vX.Y.Z`，版號仍由 `prod_tags.py` 從 git 上的 tag 算。
+  4. 回退：停用 Kargo Stage、重新啟用兩個 workflow；tag 不移動不刪除，所以回頭不會有版號衝突。
+- 未驗證（以上凡標「推論」「推測」「粗估」的，加上這些）：
+  - Application 是 `targetRevision: v*`＋`tagPrefix: prod/`（D5）時，Kargo 的 `argocd-update` 怎麼運作；
+  - `chepb-root` 是 app-of-apps 且 `prune: true`，會不會把 Kargo 改的欄位蓋回去；
+  - 兩個叢集是否已有 cert-manager、Argo Rollouts，以及 Argo CD 與 Kargo 的版本相容性；
+  - Kargo 的叢集資源占用（沒找到官方數字）；
+  - Kargo `git-push` 對 tag 與分支的原子性與衝突重試（文件只說 tag 已存在即失敗）；
+  - `can_admins_bypass` 的行為是讀官方文件，沒有在本庫實測；
+  - SSH 在 Kargo v1.12 的支援程度（棄用表只說 v2.0.0 移除）。
+- 被否決：現在就遷 Kargo；為了晉升 PR 化而回到 D21 的 GitHub App（D22 的否決理由仍在，也沒有新事實推翻）。
+- 來源：
+  - Kargo：[argocd-update](https://github.com/akuity/kargo/blob/main/docs/docs/50-user-guide/60-reference-docs/30-promotion-steps/argocd-update.md)、[git-push](https://github.com/akuity/kargo/blob/main/docs/docs/50-user-guide/60-reference-docs/30-promotion-steps/git-push.md)、[安裝前置](https://github.com/akuity/kargo/blob/main/docs/docs/40-operator-guide/10-basic-installation.md)、[憑證 Secret](https://github.com/akuity/kargo/blob/main/docs/docs/40-operator-guide/40-security/40-managing-secrets.md)、[棄用表](https://github.com/akuity/kargo/blob/main/docs/docs/80-release-notes/100-deprecations.md)、[autoRollback](https://github.com/akuity/kargo/blob/main/docs/docs/50-user-guide/20-how-to-guides/20-working-with-projects.md)
+  - Argo CD：[tracking strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
+  - GitHub：[Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+
+## D25 staging 只上線 ci 與掃描都通過的 main：app 倉 build 接在 ci 之後、映像掃過才加 tag，本庫不另設閘門
+
+- 狀態：已採用（2026-12-04）；補充 D6（staging 自動上線的條件）與 D22 第 4 點（程式碼庫 `build` 的位置，以及掃描在發布之前）
+- 背景：程式碼庫（`KMENV/chepb-env-ai`）原本在 `main` push 時，`ci` 與 `build` 兩個 workflow 並行，`build` 不看 `ci` 的結果就把帶 tag 的映像推上 ghcr.io，掃描又在推送之後。Image Updater（`clusters/staging/image-updater.yaml`）看到 registry 上最新的 tag 就寫回 staging overlay，Argo CD 同步，所以 `main` 上 `ci` 紅燈的 commit 也會上線 staging。Image Updater 只看得到 registry，看不到任何 CI 結果。
+- 決定：閘門放在映像進 registry 之前，由程式碼庫負責，本庫不加任何東西：
+  1. 程式碼庫 `ci.yml` 在 `main` push 時，`ci-ok` 通過後才以 reusable workflow 呼叫 `build`（`needs: ci-ok`、`if: github.event_name == 'push'`）。`build.yml` 不再有 `push` 觸發，只剩 `pull_request`（只建不推）、`schedule`（每週日 18:00 UTC 重建 base 映像）、`workflow_dispatch`（手動）與 `workflow_call`。
+  2. 自建五張映像「掃過才發布」：`build-*` 在非 PR 時以 digest 推（`push-by-digest`，沒有 tag），`verify-deploy-contract-label` 與 `container-scan` 對 `<repo>@sha256:…` 驗證與掃描，都過了 `publish` job 才用 `docker buildx imagetools create` 加內容 tag。Image Updater 的 `allowTags` 只認內容 tag，所以沒有 tag 的映像它看不到；掃描或契約不過的映像不會上線，下次因 tag 不存在而重建。
+  3. 結果：registry 上新出現的內容 tag，來自 `ci` 全綠、且掃描與契約實檢都過的 `main` commit（例外見下），staging 只會收到這些。`main` 上的 `build` 不再是獨立的 workflow run，而是 `ci` run 裡名為 `build / …` 的 job 群（含 `publish`、`container-scan`、`verify-deploy-contract-label`、`build-ok`）。
+  4. 本庫的 Image Updater 設定與 `promote-prod` 都不改；晉升前人要看的那一眼，改成程式碼庫 `main` 最新的 `ci` run 全綠（[promote-prod.md](promote-prod.md)）。
+- 取捨：
+  - **`main` 的發布變成依序**：`main` 的 `ci` 有 concurrency group（`ci-<ref>`，不取消進行中的 run），同組只保留一個排隊中的 run。排隊中的中間 commit 可能被較新的取代而不建映像；Image Updater 只要最新的，所以無妨。
+  - **staging 上線延遲變長**：從並行變成串接，再加上掃描排在發布之前，延遲＝`ci` 時間＋建置時間＋掃描時間（大映像約 20 分鐘；掃描必須循序，trivy 的 cache 同時只允許一個 process）。
+  - **kc 與 base 映像不在「掃過才發布」內**：kc 的 tag 是固定的版本號、Image Updater 以 `digest` 策略追它；base 映像鏈由 content hash 決定 tag，兩者原本就不經 `container-scan`。
+  - **沒有 tag 的 digest 會留在 registry**：掃描不過的映像只是沒有 tag 的 manifest，不會被 Image Updater 看到；清理交給 GHCR 的保留政策，不另做。
+- 例外（不經 `ci` 閘門）：每週排程的 base 重建與手動觸發的 `build` 仍會推映像。base 的 digest 折進 backend、embedding 的內容 tag，所以會產生新 tag；程式碼是 `main` 當下的 HEAD，但這兩種觸發不等 `ci`，不保證它已綠。接受這個缺口：base 重建的目的是刷新 OS 套件，手動觸發由人決定。
+- 被否決：
+  - 以 `workflow_run` 串接 `ci` 與 `build`：D21、D22 已否決同類的多一層觸發鏈；且 `workflow_run` 事件的 `GITHUB_SHA` 是預設分支最新的 commit（[GitHub 文件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)），不是被 `ci` 驗證的那個 commit，要另外從事件內容取回。
+  - 在本庫或 Image Updater 端加閘門：Image Updater 看不到 CI 結果，得靠 `ci` 通過後補打 tag 或重新標記、讓它改追那個 tag；多一個會移動的 tag 與一個重新標記步驟，比把建置接在 `ci` 後面更重。
+  - 先推帶 tag 的映像、事後以規則擋：映像已在 registry，Image Updater 取最新的，擋不住。改成先推沒有 tag 的 digest、掃過才加 tag，閘門就在 Image Updater 看得到映像之前。

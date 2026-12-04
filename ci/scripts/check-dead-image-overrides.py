@@ -5,7 +5,7 @@ check-dead-image-overrides.py
 staging overlay 的 `images:` 裡，沒有任何渲染出來的工作負載在用的條目是「死條目」：kustomize 對沒比到的
 `images:` 條目不報錯、不警告，渲染結果一個字都不變。但 `promote-prod`（ci/release/promote-images.py）會把
 staging 的**每一條** `images:` 都拿去解析 registry digest——死條目的 tag 若已不在 registry，晉升就整支 404
-失敗，晉升 MR 開不出來，而主線 pipeline 只顯示「有警告」（該 job allow_failure）。
+失敗，晉升 PR 開不出來；沒有這支檢查，要到晉升當下才會發現。
 
 實例（2026-11-05）：楷體衍生映像 `gotenberg`（`14c0c22`）被回退（`0fcf3b3`）時，base 的 Deployment 改回上游
 映像，overlay 的 `gotenberg` 條目卻留著、tag `gt-89993af2314e474e` 在 registry 已不存在，之後每一次

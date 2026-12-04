@@ -2,7 +2,7 @@
 # 從 validate-kustomize.sh 渲染出的 rendered/ 抽出「叢集實際會跑的映像」清單，寫到 $1。
 #
 # 排除 backend／frontend／embedding／basemap／parse-worker：這五張是程式碼庫自建、每次建置都由其
-# container-scan 掃過並卡 prod 晉升，這裡重掃只是重複。kc（自建 Keycloak）不在那份掃描內，所以保留。
+# container-scan 掃過才加 tag，這裡重掃只是重複。kc（自建 Keycloak）的 build 時掃描只有一次，之後新揭露的 CVE 要靠這裡每週重掃，所以保留（D26）。
 #
 # 只涵蓋 kustomize 能渲染出的 workload（含 CNPG 的 spec.imageName）；Helm chart 直接部署的
 # 元件（不經 kustomize 渲染）不在清單內，是已知範圍限制。

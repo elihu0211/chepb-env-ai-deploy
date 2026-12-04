@@ -66,7 +66,7 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 
 | 對象 | 誰掃、何時 | 判準與豁免 | 擋什麼 |
 |------|------------|------------|--------|
-| 自建五張（backend、frontend、embedding、basemap、parse-worker） | 程式碼庫 `main` 的 `ci` run 裡的 `build / container-scan`：`ci-ok` 通過後每次新建映像時，對剛以 digest 推出、還沒有 tag 的映像產 SBOM 並套 CVE gate；過了 `publish` 才加內容 tag（tag 已存在而跳過建置的不重掃） | CRITICAL／HIGH、`--ignore-unfixed`；豁免（`.trivyignore`、`security/vex/chepb.openvex.json`）與其治理都在程式碼庫 | 程式碼庫 `main` 的 `ci` run 紅燈（`build / container-scan`）：要在程式碼庫修補、重建；紅燈時映像沒有 tag、不會上線 staging（Image Updater 只認內容 tag）；不擋本庫晉升（晉升只信任已上線到 staging 的映像） |
+| 自建五張（backend、frontend、embedding、basemap、parse-worker）與 kc | 程式碼庫 `main` 的 `ci` run 裡的 `build / container-scan`：`ci-ok` 通過後每次新建映像時，對剛以 digest 推出、還沒有 tag 的映像產 SBOM 並套 CVE gate；過了 `publish` 才加內容 tag（tag 已存在而跳過建置的不重掃；kc 的 tag 固定，動到 `services/keycloak` 才建、建了就掃，D26） | CRITICAL／HIGH、`--ignore-unfixed`；豁免（`.trivyignore`、`security/vex/chepb.openvex.json`）與其治理都在程式碼庫 | 程式碼庫 `main` 的 `ci` run 紅燈（`build / container-scan`）：要在程式碼庫修補、重建；紅燈時映像沒有 tag、不會上線 staging（Image Updater 只認內容 tag）；不擋本庫晉升（晉升只信任已上線到 staging 的映像） |
 | 第三方映像、kc、ci-tool | 本庫 `audit`（每週與手動執行）：重掃叢集實際會跑的映像（`list-deployed-images.sh`、`scan-deployed-images.sh`） | CRITICAL／HIGH、`--ignore-unfixed`；本庫沒有 CVE 豁免 | 有可修復的漏洞只出 warning，run 維持綠燈；掃不起來才紅燈 |
 | 清單設定 | `ci` 的 trivy config（K8s 設定檢查） | CRITICAL／HIGH；豁免只走 `ci/security/trivy-ignore.rego` | PR 與晉升時的 `ci` 紅燈 |
 

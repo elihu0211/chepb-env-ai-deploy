@@ -103,6 +103,17 @@ spec:
             secretKeyRef:
               name: chepb-infra-secret
               key: KC_CONFIG_CLI_CLIENT_SECRET
+        # 後端 admin client 所在的 realm 與 clientId（staging 由 patch 改成 chepb-staging／chepb-staging-admin）。
+        - name: KC_REALM_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: chepb-keycloak-realm-env
+              key: KC_REALM_NAME
+        - name: KC_ADMIN_CLIENT_ID
+          valueFrom:
+            configMapKeyRef:
+              name: chepb-keycloak-realm-env
+              key: KC_ADMIN_CLIENT_ID
         command:
         - /bin/bash
         - -c
@@ -138,6 +149,28 @@ spec:
           "$KCADM" add-roles --config "$CFG" -r master \
             --uusername service-account-keycloak-config-cli --rolename admin \
             || echo "master admin role already assigned (idempotent)"
+          # Keycloak 26.8 起 Admin REST API 驗證 token 受眾，需要 `kc-admin-api` scope（D27）；升版時只替內建的
+          # admin-cli／security-admin-console 補上，本專案兩個 client_credentials 呼叫端要自己加：keycloak-config-cli
+          # 與後端的 admin client。加性、冪等；26.8 以前沒有這個 scope、或 realm／client 還沒建立（首次或 DR，
+          # config-cli 在後一個 wave 才建）就略過，下一次 sync 會補上。
+          ensure_admin_api_scope() {
+            realm="$1"; client_id="$2"
+            sid=$("$KCADM" get client-scopes --config "$CFG" -r "$realm" --fields id,name --format csv --noquotes 2>/dev/null \
+                    | tr -d '\r' | awk -F, '$2=="kc-admin-api"{print $1}') || sid=""
+            if [ -z "$sid" ]; then
+              echo "scope: $realm 沒有 kc-admin-api（Keycloak < 26.8 或 realm 尚未建立）——略過"; return 0
+            fi
+            cid=$("$KCADM" get clients --config "$CFG" -r "$realm" -q clientId="$client_id" \
+                    --fields id --format csv --noquotes 2>/dev/null | tr -d '"\r') || cid=""
+            if [ -z "$cid" ]; then
+              echo "scope: $realm 沒有 client $client_id（尚未建立）——略過"; return 0
+            fi
+            "$KCADM" update clients/"$cid"/default-client-scopes/"$sid" --config "$CFG" -r "$realm" \
+              -s realm="$realm" -s client="$cid" -s clientScopeId="$sid" -n
+            echo "scope: $realm/$client_id 已帶 kc-admin-api"
+          }
+          ensure_admin_api_scope master keycloak-config-cli
+          ensure_admin_api_scope "$KC_REALM_NAME" "$KC_ADMIN_CLIENT_ID"
           echo "seed OK: keycloak-config-cli ready for client_credentials"
         resources:
           requests:

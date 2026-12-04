@@ -364,7 +364,7 @@ applies-to: staging, prod
 
 ## D25 staging 只上線 ci 與掃描都通過的 main：app 倉 build 接在 ci 之後、映像掃過才加 tag，本庫不另設閘門
 
-- 狀態：已採用（2026-12-04）；補充 D6（staging 自動上線的條件）與 D22 第 4 點（程式碼庫 `build` 的位置，以及掃描在發布之前）
+- 狀態：已採用（2026-12-04）；補充 D6（staging 自動上線的條件）與 D22 第 4 點（程式碼庫 `build` 的位置，以及掃描在發布之前）；取捨中的「kc 不在掃過才發布內」由 D26 取代
 - 背景：程式碼庫（`KMENV/chepb-env-ai`）原本在 `main` push 時，`ci` 與 `build` 兩個 workflow 並行，`build` 不看 `ci` 的結果就把帶 tag 的映像推上 ghcr.io，掃描又在推送之後。Image Updater（`clusters/staging/image-updater.yaml`）看到 registry 上最新的 tag 就寫回 staging overlay，Argo CD 同步，所以 `main` 上 `ci` 紅燈的 commit 也會上線 staging。Image Updater 只看得到 registry，看不到任何 CI 結果。
 - 決定：閘門放在映像進 registry 之前，由程式碼庫負責，本庫不加任何東西：
   1. 程式碼庫 `ci.yml` 在 `main` push 時，`ci-ok` 通過後才以 reusable workflow 呼叫 `build`（`needs: ci-ok`、`if: github.event_name == 'push'`）。`build.yml` 不再有 `push` 觸發，只剩 `pull_request`（只建不推）、`schedule`（每週日 18:00 UTC 重建 base 映像）、`workflow_dispatch`（手動）與 `workflow_call`。
@@ -381,3 +381,13 @@ applies-to: staging, prod
   - 以 `workflow_run` 串接 `ci` 與 `build`：D21、D22 已否決同類的多一層觸發鏈；且 `workflow_run` 事件的 `GITHUB_SHA` 是預設分支最新的 commit（[GitHub 文件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)），不是被 `ci` 驗證的那個 commit，要另外從事件內容取回。
   - 在本庫或 Image Updater 端加閘門：Image Updater 看不到 CI 結果，得靠 `ci` 通過後補打 tag 或重新標記、讓它改追那個 tag；多一個會移動的 tag 與一個重新標記步驟，比把建置接在 `ci` 後面更重。
   - 先推帶 tag 的映像、事後以規則擋：映像已在 registry，Image Updater 取最新的，擋不住。改成先推沒有 tag 的 digest、掃過才加 tag，閘門就在 Image Updater 看得到映像之前。
+
+## D26 Keycloak 映像也先掃再發布
+
+- 狀態：已採用（2026-12-04）；取代 D25 取捨中的「kc 不在掃過才發布內」，其餘不變
+- 背景：D25 把 kc 排除在外，理由是它的 tag 是固定版本號、Image Updater 以 `digest` 策略追它。但正因為追 digest，程式碼庫的 `build-kc` 一把映像推上去，staging 就換成它——不看 `ci`，也沒有掃描；而 kc 是認證元件，風險比多數映像高。動到 `services/keycloak` 的頻率低，所以這個缺口很少被碰到，不代表不存在。
+- 決定：程式碼庫的 `build-kc` 改成與其他自建映像一致：以 digest 推（沒有 tag）、`container-scan` 掃那個 digest、`publish` 才把固定 tag（`kc:<Keycloak 版本>-events-<外掛版本>`）移到它。本庫的 Image Updater 設定與 `promote-prod` 都不改：`digest` 策略追的本來就是 tag 指向的 digest，tag 沒移動之前 staging 不會換。沒動 `services/keycloak` 的 commit 不建、不掃、不動 tag。
+- 取捨：
+  - 現行的 kc 映像從未被 `container-scan` 掃過。下一次動 `services/keycloak` 時若過不了 CVE gate，`main` 的 `ci` 紅燈、`publish` 不跑、固定 tag 不動（staging 維持舊 kc）；處理方式是升版或在程式碼庫加豁免，豁免與治理仍都在程式碼庫。
+  - kc 仍留在本庫 `audit` 的重掃清單內（`ci/scripts/list-deployed-images.sh`）：build 時的掃描只發生一次，之後新揭露的 CVE 靠每週重掃發現。
+- 被否決：維持 kc 例外、只靠 `audit` 事後發現——認證元件不該先上線再掃；為 kc 另設內容 tag——tag 與 Keycloak 版本的對應是部署時要看的資訊，改成內容定址要連 `clusters/staging/image-updater.yaml` 與晉升流程一併改，只為了這一個映像不值得。

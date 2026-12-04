@@ -1,6 +1,6 @@
-# CI `kube-linter` job 的設定（blocking：allow_failure: false）。
+# CI `kube-linter` 檢查的設定（失敗即擋合併）。
 # 沿用預設檢查集，只排除對本 repo rendered manifests 結構性誤報的檢查；
-# 新的誤報加在 exclude，不要把 job 改成 allow_failure。
+# 新的誤報加在 exclude，不要把檢查改成不擋合併。
 # 鍵名文件：https://github.com/stackrox/kube-linter/blob/main/docs/configuring-kubelinter.md
 checks:
   exclude:

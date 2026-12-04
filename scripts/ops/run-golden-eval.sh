@@ -108,8 +108,8 @@
 #   再習慣性帶著這個旗標，等於把剛修好的閘門又關掉一次。
 #
 # --overlay-file LOCAL:/容器/絕對路徑（可重複）：用本機檔案覆蓋映像內的單一路徑。
-#   為什麼需要：`--image` 假設每一臂都有已建好的映像，但 **PR pipeline 不建映像**
-#   （`.build-image` extends `.on-main`），未合併分支在叢集內沒有
+#   為什麼需要：`--image` 假設每一臂都有已建好的映像，但 **PR 的 `build` 只建不推**
+#   （映像要等 `main` 上 `ci` 全綠、掃過才加 tag，見 D25），未合併分支在叢集內沒有
 #   任何可跑的映像——要為未合併的改動做對照組，過去只剩「先合併再量」這條把因果顛倒
 #   的路。改成兩臂跑同一個映像、只差被覆蓋的那幾個檔案，對照條件反而比兩個各自建出來
 #   的映像更乾淨（連 base image 與其他層都保證同一份）。
@@ -156,7 +156,7 @@
 #   **一次執行＝一輪＝一個快取鍵**：上游會快取相同請求，多輪必須各建一個 Job 並帶不同的
 #   `--set-env LLM_UPSTREAM_CACHE_NONCE=<新值>`，不要在同一 Job 內重跑（那量到的是快取）。
 #   **兩臂必須釘同一個時間點取得的映像**：先取一次 tag，兩臂各自帶 `--image`（見上方 --image 段）；
-#   對照臂的 tag 要在合併換契約的 PR 之前取好——合併後 staging 自動部署，舊管線就沒有映像可指了。
+#   對照臂的 tag 要在合併換契約的 MR 之前取好——合併後 staging 自動部署，舊管線就沒有映像可指了。
 #   `--arm` 與 `--round` 只是寫進報告的標籤（如 control／experiment、r1／r2／r3）。
 #   `--dump-contexts`：報告多一個 `contexts` 欄，逐題存實際送進生成的候選清單（代號、文件名、頁碼、原文、切句），
 #   供 openspec smart-query-sentence-level-citation 的 4.4 離線配對渲染新舊提示詞量輸入 token；報告體積會明顯變大，平常不開。
@@ -403,8 +403,8 @@ if eval_cli != "chepb.cli.run_golden_eval":
 # 「這一輪跑的是哪個版本」原本要等報告產出才看得到 provenance，對多組對照太晚了。
 # --overlay-file：把單一本機檔案以 ConfigMap subPath 覆蓋映像內的同名路徑。
 #
-# 為什麼需要：`--image` 假設每一臂都有已建好的映像，而 PR pipeline **不建映像**
-# （`.build-image` extends `.on-main`），未合併分支在叢集內因此
+# 為什麼需要：`--image` 假設每一臂都有已建好的映像，而 PR 的 `build` **只建不推**
+# （映像要等 `main` 上 `ci` 全綠、掃過才加 tag，見 D25），未合併分支在叢集內因此
 # 沒有任何可跑的映像。要為未合併的改動做對照組，過去只剩「先合併再量」這條把因果
 # 顛倒的路。覆蓋單一檔案讓兩臂跑同一個映像、只差那個檔案，對照條件反而比兩個各自
 # 建出來的映像更乾淨。
@@ -1518,7 +1518,7 @@ echo ""
 
 # 報告放哪：預設落在**主 checkout 的 .git 底下**，不是 cwd。
 #
-# 這支腳本常在 per-branch worktree 內執行，而 worktree 的壽命比報告短——PR 合併後
+# 這支腳本常在 per-branch worktree 內執行，而 worktree 的壽命比報告短——MR 合併後
 # `wt remove` 會把整棵樹刪掉，連報告一起帶走。2026-09-02 實際弄丟過一份 437KB 的
 # 驗證輪報告，三條救援路徑（腳本 log、Loki 的 pod log、Job/pod）全部失敗：容器端只把
 # 報告 `cat` 進 stdout 夾在 marker 之間，那段從未進到 Loki（單行過長），而 Job 有 TTL。

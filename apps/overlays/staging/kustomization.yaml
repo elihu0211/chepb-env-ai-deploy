@@ -39,7 +39,7 @@ resources:
   # CronJob（每週一 03:00 台北，真的排程）：跑 chepb.cli.run_intent_classifier_eval。
   # 與上面那支刻意不排程的差別見該檔頭註解——題庫隨映像出貨、單輪數分鐘，不需要
   # kubectl cp 也撐得過部署節奏。它守的是上游模型／prompt 漂移，那種變化不會出現在
-  # 任何 MR 的 diff 裡，沒有定期執行就沒有人會發現。
+  # 任何 PR 的 diff 裡，沒有定期執行就沒有人會發現。
   - cronjob-run-intent-classifier-eval.yaml
   # CronJob（每週一 03:30 台北）：離線 ALCE Critic 分欄報表（fixture 隨映像）。
   - cronjob-report-citation-alce.yaml

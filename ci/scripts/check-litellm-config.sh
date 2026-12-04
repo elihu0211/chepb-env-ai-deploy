@@ -23,7 +23,7 @@ if offenders:
         "ERROR: litellm_settings 又出現回應快取設定：" + ", ".join(offenders) + "\n"
         "       這是 2026-09-10 刻意移除的，理由與量測見該檔案內的註解。\n"
         "       要恢復請先拿出「命中率不為零」與「不會把壞回應釘住整個 TTL」的量測，\n"
-        "       並在 MR 說明裡引用。",
+        "       並在 PR 說明裡引用。",
         file=sys.stderr,
     )
     raise SystemExit(1)

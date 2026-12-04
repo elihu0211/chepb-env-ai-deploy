@@ -120,7 +120,7 @@ def main() -> int:
         print()
         print(f"ERROR: {len(violations)} orphaned Gateway listener namespace(s).")
         print(
-            "Gateway listeners must be removed in the same MR as their ArgoCD Application."
+            "Gateway listeners must be removed in the same PR as their ArgoCD Application."
         )
         return 1
 

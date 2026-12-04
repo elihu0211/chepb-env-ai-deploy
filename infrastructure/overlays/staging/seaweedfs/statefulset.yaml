@@ -37,7 +37,7 @@ spec:
       containers:
       - name: seaweedfs
         # 4.39 → 4.52（2026-11-06 審查第 11 項）：只升測試區，正式區（infrastructure/base/datastores/
-        # statefulset-seaweedfs.yaml）仍在 4.39，等測試區驗證後另開 MR、隨 promote-prod 上線。
+        # statefulset-seaweedfs.yaml）仍在 4.39，等測試區驗證後另開 PR、隨 promote-prod 上線。
         image: chrislusf/seaweedfs:4.52@sha256:57877e32bb90073b37dc109b438ba66e84fd5ed9ced5f5c04f56444ef243ce59
         imagePullPolicy: IfNotPresent
         securityContext:

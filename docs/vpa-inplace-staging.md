@@ -33,7 +33,7 @@
   2. 容量門禁讀 manifest 的 requests 當排程真值，VPA 讓 live 值與 manifest 分岔，prod 門禁（`check-prod-quota-headroom.py`）要先決定如何處理。
   3. 歷史教訓（Initial／Auto 使 litellm 冷啟動 OOM、embedding requests 被灌到 quota 邊緣、datastore limits 被等比例縮放）不是就地調整能解決的。
 - **不適合 `InPlaceOrRecreate` 的 workload（維持 `Off`）：** `embedding`（requests 是排程與 quota 真值、推論執行緒數綁 CPU）、`parse-worker`（批次、尖峰決定資源）、所有 datastore（CNPG、Valkey、SeaweedFS，requests／limits 是 operator 或儲存語意）、`litellm`（冷啟動 OOM 史）、有 HPA 的 `frontend`（同維度不得 HPA 與 VPA 並用）。
-- **可考慮的候選**（先在 staging 累積建議值再評估）：`gotenberg`、`penalty-*-controller` 這類無狀態、requests 小、無 HPA 的服務；上 prod 前仍以 `Off` 看建議值，由 MR 改 manifest。
+- **可考慮的候選**（先在 staging 累積建議值再評估）：`gotenberg`、`penalty-*-controller` 這類無狀態、requests 小、無 HPA 的服務；上 prod 前仍以 `Off` 看建議值，由 PR 改 manifest。
 
 ## 歷史載入後的對照（!39＋!43＋!45 之後）
 

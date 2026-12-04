@@ -33,6 +33,6 @@
 
 ## 資料碟與 PVC 宣告
 
-local-path 不強制容量，PVC 的宣告值只是帳面數字，所有 PVC 與映像共用同一顆資料碟。`dataDisk.size` 是資料碟實體大小，`dataDisk.declaredPvcCeiling` 是 PVC 宣告總量的**債務上限**：`check-prod-pvc-capacity.py` 從 git 推導宣告總量，超過上限即失敗。上限凍結現況、不是容量目標，只能在同一支 MR 內提高並說明理由；宣告總量下降時同步調低。
+local-path 不強制容量，PVC 的宣告值只是帳面數字，所有 PVC 與映像共用同一顆資料碟。`dataDisk.size` 是資料碟實體大小，`dataDisk.declaredPvcCeiling` 是 PVC 宣告總量的**債務上限**：`check-prod-pvc-capacity.py` 從 git 推導宣告總量，超過上限即失敗。上限凍結現況、不是容量目標，只能在同一支 PR 內提高並說明理由；宣告總量下降時同步調低。
 
 不要旁路手調 ResourceQuota 或 PVC 大小，也不要在文件裡寫死容量數字。

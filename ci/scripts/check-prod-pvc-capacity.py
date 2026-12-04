@@ -14,7 +14,7 @@ Prod (TWCC) PVC 宣告總量 vs 實體資料碟。
   declaredPvcCeiling ≥ dataDisk.size      ceiling 是債務標記，不是低於實體的容量目標
   推導 > dataDisk.size                    印 WARNING（既有債務，不 fail）
 
-ceiling 只能在同一支 MR 內被明文提高，且要在 MR 描述說明為什麼。它凍結的是「現況」，
+ceiling 只能在同一支 PR 內被明文提高，且要在 PR 描述說明為什麼。它凍結的是「現況」，
 不是「可接受的量」；讓總量回到實體以下需要縮容或搬遷（local-path 無法原地縮 PVC）。
 
 推導來源（只認 git 內明寫的值；不猜 chart 預設值）：
@@ -250,7 +250,7 @@ def evaluate(rows: list[Row], notes: list[str], disk: int, ceiling: int) -> int:
         error(
             f"正式區 PVC 宣告總量 {fmt_gi(total)} 超過 declaredPvcCeiling {fmt_gi(ceiling)}"
             f"（+{fmt_gi(total - ceiling)}）。local-path 不強制容量，宣告越多，共用的 /data 越容易被寫滿而驅逐 pod。"
-            "先縮小或移除 PVC；確實要擴大，就在同一支 MR 提高 ceiling 並於 MR 描述說明理由。"
+            "先縮小或移除 PVC；確實要擴大，就在同一支 PR 提高 ceiling 並於 PR 描述說明理由。"
             f"每項貢獻見上方清單（{PROFILE}）。"
         )
         rc = 1

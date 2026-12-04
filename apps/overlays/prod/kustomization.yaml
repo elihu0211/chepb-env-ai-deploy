@@ -186,7 +186,7 @@ patches:
 # kustomization.yaml）的寫法重新接回，唯一差異：HTTPRoute hostnames 刻意
 # 不在此注入（見 gateway/httproute-*.yaml 現況——省略 hostnames＝比對任意
 # Host），網域+ACME 憑證端到端驗證穩定前，裸 IP 仍可當退路；等穩定後才
-# 補上 hostnames 這段（屆時裸 IP 存取會直接斷，需另開 MR）。
+# 補上 hostnames 這段（屆時裸 IP 存取會直接斷，需另開 PR）。
 replacements:
   # Loki 規則 LLMStructuredOutputBroken 的靜態 namespace label（檔案最後一行，見 base/loki-rules/chepb-llm-alerts.yaml）。
   - source: {kind: ConfigMap, name: loki-rules-llm, fieldPath: metadata.namespace}

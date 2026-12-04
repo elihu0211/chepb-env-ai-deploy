@@ -40,7 +40,7 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 
 ## 晉升
 
-1. 確認 staging 已就緒：`scripts/ops/check-staging-ready.sh context envcite-staging`（全部 ✓）。確認 `main` 最新的 `ci-ok` 綠燈：`main` 的 commit 就是這次要發的清單，`apps/overlays/staging` 的 `images:` 就是要發的映像（Image Updater 的 commit 訊息列出映像與 tag）。確認程式碼庫 `main` 最新的 `build`（含 `container-scan`）綠燈：晉升時不再掃描映像，這是人要看的那一眼（見[掃描把關在哪裡](#掃描把關在哪裡)）。
+1. 確認 staging 已就緒：`scripts/ops/check-staging-ready.sh context envcite-staging`（全部 ✓）。確認 `main` 最新的 `ci-ok` 綠燈：`main` 的 commit 就是這次要發的清單，`apps/overlays/staging` 的 `images:` 就是要發的映像（Image Updater 的 commit 訊息列出映像與 tag）。確認程式碼庫 `main` 最新的 `ci` run 全綠：它在 `ci-ok` 之後接 `build`（含 `container-scan`），一次看完，不必另外看 `build`；晉升時不再掃描映像，這是人要看的那一眼（見[掃描把關在哪裡](#掃描把關在哪裡)，理由見 [decisions.md](decisions.md) D25）。
 2. Actions → `promote-prod` → Run workflow（分支選 `main`；或 `gh workflow run promote-prod.yml --ref main`），reviewer 核准。workflow 依序做完，任何一關失敗就停，推送之前 prod 不變：
    1. `ci` 對這個 commit 跑與 PR 相同的完整門禁（建置、部署門禁、kubeconform、kube-linter、trivy config、promtool）。
    2. staging 的每個 tag 解析成此刻的 digest，寫成 `newTag: <tag>@<digest>`（staging 已帶 digest 的 kc 沿用）；整個 run 只用這一次的結果。映像與 prod 渲染所讀的目錄都和目前上線的 tag 相同時，到此結束、不晉升。接著契約實檢（`check-app-deploy-contract.py`，清單 lint）。
@@ -58,7 +58,7 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 
    `REV` 是新 tag 指向的 commit，皆 `Synced Healthy`。
 
-晉升 commit 直接進 `main`、不開 PR，也不會觸發 `ci`；它的驗證就是上面第 4 步。之後有人推 `main` 時 `ci` 照常跑。上線版本看 Releases 或 Deployments 的 `production`。
+晉升 commit 直接進 `main`、不開 PR，也不會觸發 `ci`；它的驗證就是上面第 4 步。本庫的 `ci` 只在 PR 與晉升時跑，推 `main` 不觸發。上線版本看 Releases 或 Deployments 的 `production`。
 
 ## 掃描把關在哪裡
 
@@ -66,9 +66,9 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 
 | 對象 | 誰掃、何時 | 判準與豁免 | 擋什麼 |
 |------|------------|------------|--------|
-| 自建五張（backend、frontend、embedding、basemap、parse-worker） | 程式碼庫 `build` 的 `container-scan`：程式碼庫 `main` 每次新推映像時，對新映像產 SBOM 並套 CVE gate（映像已推出，tag 已存在而跳過建置的不重掃） | CRITICAL／HIGH、`--ignore-unfixed`；豁免（`.trivyignore`、`security/vex/chepb.openvex.json`）與其治理都在程式碼庫 | 程式碼庫 `main` 的 `build` 紅燈：要在程式碼庫修補、重建；**不擋** staging 自動上線，也不擋本庫晉升 |
+| 自建五張（backend、frontend、embedding、basemap、parse-worker） | 程式碼庫 `main` 的 `ci` run 裡的 `build / container-scan`：`ci-ok` 通過後每次新推映像時，對新映像產 SBOM 並套 CVE gate（映像已推出，tag 已存在而跳過建置的不重掃） | CRITICAL／HIGH、`--ignore-unfixed`；豁免（`.trivyignore`、`security/vex/chepb.openvex.json`）與其治理都在程式碼庫 | 程式碼庫 `main` 的 `ci` run 紅燈（`build / container-scan`）：要在程式碼庫修補、重建；**不擋** staging 自動上線（映像先推後掃），也不擋本庫晉升 |
 | 第三方映像、kc、ci-tool | 本庫 `audit`（每週與手動執行）：重掃叢集實際會跑的映像（`list-deployed-images.sh`、`scan-deployed-images.sh`） | CRITICAL／HIGH、`--ignore-unfixed`；本庫沒有 CVE 豁免 | 有可修復的漏洞只出 warning，run 維持綠燈；掃不起來才紅燈 |
-| 清單設定 | `ci` 的 trivy config（K8s 設定檢查） | CRITICAL／HIGH；豁免只走 `ci/security/trivy-ignore.rego` | PR 與 `main` 的 `ci` 紅燈 |
+| 清單設定 | `ci` 的 trivy config（K8s 設定檢查） | CRITICAL／HIGH；豁免只走 `ci/security/trivy-ignore.rego` | PR 與晉升時的 `ci` 紅燈 |
 
 已知範圍限制：`audit` 的清單排除自建五張（它們過去由晉升時重掃，`ci/scripts/list-deployed-images.sh`），所以這五張在 build 之後沒有定期重掃：映像建好後才揭露的 CVE，要等下一次重建才會被程式碼庫的 `container-scan` 看到。要補上，就拿掉那支腳本對自建五張的排除，代價是 `audit` 的掃描時間變長（大映像，未實測，可能要加大 step 的 timeout）。
 

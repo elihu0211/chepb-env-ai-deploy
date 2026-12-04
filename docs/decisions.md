@@ -391,3 +391,20 @@ applies-to: staging, prod
   - 現行的 kc 映像從未被 `container-scan` 掃過。下一次動 `services/keycloak` 時若過不了 CVE gate，`main` 的 `ci` 紅燈、`publish` 不跑、固定 tag 不動（staging 維持舊 kc）；處理方式是升版或在程式碼庫加豁免，豁免與治理仍都在程式碼庫。
   - kc 仍留在本庫 `audit` 的重掃清單內（`ci/scripts/list-deployed-images.sh`）：build 時的掃描只發生一次，之後新揭露的 CVE 靠每週重掃發現。
 - 被否決：維持 kc 例外、只靠 `audit` 事後發現——認證元件不該先上線再掃；為 kc 另設內容 tag——tag 與 Keycloak 版本的對應是部署時要看的資訊，改成內容定址要連 `clusters/staging/image-updater.yaml` 與晉升流程一併改，只為了這一個映像不值得。
+
+## D27 Keycloak 升 26.8：Admin API 受眾檢查的過渡
+
+- 狀態：已採用（2026-12-04）；staging 先行，prod 於晉升 kc 時另做（見下）
+- 背景：程式碼庫的 kc 映像因 CVE gate 擋下（D26），只能從 26.7.5 升到 26.8.2。26.8.2 的 Admin REST API 改為驗證 token 受眾：token 必須帶 `kc-admin-api` scope 才收，否則 401。升版時 Keycloak 只替內建的 `admin-cli`、`security-admin-console` 補上；本專案有兩個 client_credentials 呼叫端要自己補：master realm 的 `keycloak-config-cli`（seed Job 與 config-cli 用），與後端的 admin client（`chepb-admin`／`chepb-staging-admin`）。順序是死結：升版後第一次 sync，seed Job 與 config-cli 就被 401，連補 scope 的步驟都跑不了。
+- 決定：
+  1. **staging 暫時關掉檢查**：staging overlay 的 patch 對 kc 加 `--spi-admin--audience-check-enabled=false`，讓升版後第一次 sync 的 seed Job 與 config-cli 還跑得動。
+  2. **seed Job 補 scope**：每次 sync（PostSync）對 `keycloak-config-cli` 與後端 admin client 做加性、冪等的 default scope 指派；26.8 以前沒有這個 scope、或 realm／client 還沒建（首次與 DR，config-cli 在後一個 wave 才建）就略過，下一次 sync 補上。
+  3. **config-cli 不刪 client scope**：`IMPORT_MANAGED_CLIENT_SCOPE=no-delete`。匯入檔的 `clientScopes` 只列自己宣告的幾個，預設的 `full` 會連 Keycloak 內建的 `kc-admin-api` 一起刪掉。不在匯入檔替 admin client 寫 `defaultClientScopes`：config-cli 對這個欄位是「列了就只留列的」，會把 `roles` 等現有的 scope 移掉。
+  4. **拿掉旗標**：staging 確認兩個 client 都帶 scope、Admin API 不靠旗標也通之後，另開 PR 移除那個 patch。
+  5. **prod**：晉升 kc 到 26.8 之前，先確認 prod 的 seed Job 已補好 scope；若沒有，晉升的同一個 PR 要帶同樣的旗標 patch（prod overlay 沒有，`promote-prod` 也不會改它），之後同樣拿掉。
+- 取捨：
+  - staging 有一段時間沒有受眾檢查。staging 是內網與測試資料，且旗標是官方提供的過渡開關；長期留著才是問題，所以列了移除步驟。
+  - 旗標在 `start --optimized` 下是否被接受、`kcadm update … default-client-scopes` 的語法，都只能在 staging 實測；失敗的後果是 seed Job 紅燈（舊 kc 與 DB 不受影響），不是上線中斷。
+- 被否決：
+  - 把 `kc-admin-api` 寫進匯入檔的 `clientScopes`：要複製 Keycloak 內建 scope 的受眾 mapper 定義，之後內建版本一變就分岔；
+  - seed Job 在 client_credentials 被 401 時退回 bootstrap 密碼：human admin 開了 TOTP 就走不通（這正是 seed 用 client_credentials 的理由）。

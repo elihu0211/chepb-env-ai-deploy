@@ -129,6 +129,11 @@ spec:
         # 同一套理由。
         - name: IMPORT_MANAGED_CLIENT
           value: no-delete
+        # client scope 同理（D27）：匯入檔的 clientScopes 只列自己宣告的幾個，預設的 full 會把其餘的刪掉——
+        # 包含 Keycloak 26.8 升版時替每個 realm 內建的 `kc-admin-api`（Admin REST API 的受眾 scope），
+        # 刪掉後 admin client 的 token 沒有受眾，Admin API 全數 401。
+        - name: IMPORT_MANAGED_CLIENT_SCOPE
+          value: no-delete
         # 2026-09-04：關掉 import checksum 快取，讓每次 sync 都真的對帳。
         # config-cli 預設（import.cache.enabled=true）把整份匯入檔的 SHA-256 存進
         # realm 屬性 de.adorsys.keycloak.config.import-checksum-default，下次跑時只比

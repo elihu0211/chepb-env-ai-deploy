@@ -1,0 +1,7 @@
+# 暫時（D27）：Keycloak 26.8.2 起，Admin REST API 只收帶 `kc-admin-api` scope 與受眾的 token。
+# 升版後第一次 sync，keycloak-config-cli 與後端的 admin client 都還沒有這個 scope（seed Job 與 realm 匯入要等
+# Keycloak 起來才會補），沒有這行它們全被 401，連補 scope 的步驟都跑不了。兩個 client 都確認帶了 scope 之後，
+# 拿掉這個 patch（連同 kustomization.yaml 裡對應的條目）。官方不建議長期關閉這個檢查。
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --spi-admin--audience-check-enabled=false

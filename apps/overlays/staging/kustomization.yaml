@@ -170,13 +170,6 @@ patches:
       version: v1
       kind: StatefulSet
       name: chepb-keycloak
-  # 暫時：關掉 26.8 的 Admin API 受眾檢查，等 config-cli 與 admin client 都帶 kc-admin-api scope 後拿掉（D27）。
-  - path: patches/patch-keycloak-audience-check-off.yaml
-    target:
-      group: apps
-      version: v1
-      kind: StatefulSet
-      name: chepb-keycloak
   - path: patches/patch-keycloak-service.yaml
     target:
       version: v1

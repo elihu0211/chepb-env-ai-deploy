@@ -414,7 +414,7 @@ applies-to: staging, prod
 
 ## D28 Postgres 備份重建：Barman Cloud plugin、存在叢集內的 SeaweedFS，先上 staging 再上 prod
 
-- 狀態：已採用（2026-12-05）；staging 已上線並通過還原演練，prod 的清單由本庫提供（見下方「prod 啟用」），生效時點是 prod tag，不是合併進 `main`
+- 狀態：已採用（2026-12-05）；staging、prod 都已上線並通過還原演練。prod 以 hotfix tag `prod/v0.104.1` 啟用（見下方「prod 啟用」；生效時點是 prod tag，不是合併進 `main`），第一份基礎備份 14.5 分鐘完成，還原演練的 `app`／`keycloak` 資料與 `keycloak.credential`（含 TOTP 密鑰）的 md5 與線上一致
 - 背景：2026-11-06 的 `3bbde99` 把兩區的 Postgres 備份與 WAL 歸檔整個移除（當時的資料庫災難復原模型是「由來源重建，不備份」）。Keycloak 26.8 升版是 prod 第一個無法由來源重建、也不能降版的資料庫遷移（realm 與使用者只存在資料庫），自動回退救不了它，於是需要可還原的備份。
 - 決定：
   1. **機制**：Barman Cloud plugin（CNPG 官方路線）。內建 `barmanObjectStore` 自 CNPG 1.26 棄用、1.32 移除，新建的備份不該建在要退場的機制上。plugin 本體由平台庫安裝（`cnpg-barman-cloud-plugin`，目前只裝在 staging）；本庫提供每區的 `ObjectStore`、Cluster 的 `plugins`、`ScheduledBackup`（`method: plugin`）。

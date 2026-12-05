@@ -19,6 +19,13 @@ read -r live _ < <(git ls-remote --tags origin 'refs/tags/prod/v*' | python3 "$H
 git fetch -q --depth=1 origin "refs/tags/${target}:refs/tags/${target}"
 # 回到的 commit 裡的版本標籤必須就是它所屬那次晉升的版本（回退 tag 的內容是原晉升的，早於版本標籤的晉升沒有這個檔）。
 shown="$(git show "${target}^{commit}:apps/overlays/prod/version/kustomization.yaml" 2>/dev/null | sed -n 's|^ *app.kubernetes.io/version: ||p' || true)"
+# label 是 `-`＝回到的是 hotfix（它的 commit 不是任何晉升的 commit）：版本標籤是它基底那次晉升的版本，
+# 以 commit 內的檔案為準，且必須是已存在的晉升 tag。
+if [ "$label" = "-" ] && [ -n "$shown" ]; then
+  git ls-remote --exit-code --tags origin "refs/tags/prod/${shown}" > /dev/null \
+    || { echo "ERROR: ${target}（hotfix）的版本標籤是 ${shown}，但沒有 prod/${shown} 這個晉升 tag" >&2; exit 1; }
+  label="prod/${shown}"
+fi
 [ -z "$shown" ] || [ "$shown" = "${label#prod/}" ] || { echo "ERROR: ${target} 的版本標籤是 ${shown}，應為 ${label#prod/}" >&2; exit 1; }
 shown="${shown:-（該版本早於版本標籤，無）}"
 if [ "${ROLLBACK_DRY_RUN:-false}" = true ]; then

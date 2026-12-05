@@ -420,7 +420,7 @@ applies-to: staging, prod
   1. **機制**：Barman Cloud plugin（CNPG 官方路線）。內建 `barmanObjectStore` 自 CNPG 1.26 棄用、1.32 移除，新建的備份不該建在要退場的機制上。plugin 本體由平台庫安裝（`cnpg-barman-cloud-plugin`，目前只裝在 staging）；本庫提供每區的 `ObjectStore`、Cluster 的 `plugins`、`ScheduledBackup`（`method: plugin`）。
   2. **目的地**：叢集內的 SeaweedFS，bucket `chepb-staging-pg-backups`，專用 S3 身分 `chepb-pg-backup`（只限該 bucket 的 Read／Write／List／Tagging）；憑證存 SealedSecret `cnpg-staging-s3-secret`，與 SeaweedFS 的身分設定同步。
   3. **保留期與排程**：每日 02:15（6 欄 cron）一次基礎備份，建立當下立刻備份一次；恢復窗口 7 天；WAL 連續歸檔，可還原到窗口內任一時間點。
-  4. **告警**：`CNPGBackupStale`（超過 54 小時沒有成功備份，即連續兩次錯過）。規則在兩區共用的 base，prod 還沒有備份期間它會如實告警。
+  4. **告警**：`CNPGBackupStale`（超過 54 小時沒有成功備份，即連續兩次錯過；或有 CNPG 實例卻沒有任何 plugin 備份指標）。指標用 plugin 自己輸出的 `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`：CNPG 內建的 `cnpg_collector_last_available_backup_timestamp` 在 plugin 模式下不再更新（staging 實測停在最後一次內建備份），不能用。規則在兩區共用的 base，prod 還沒有備份期間它會如實告警。
 - 取捨：
   - 備份與資料庫在同一台主機：能防誤刪、壞遷移與資料損毀，擋不住主機或磁碟整台壞掉。要擋就需要主機外的 S3 相容儲存，目前沒有；補上時只換 `ObjectStore` 的 `destinationPath`／`endpointURL`／憑證，其餘不動。
   - plugin 以 sidecar 跑在 Postgres pod 內：多 500m CPU、512Mi 記憶體（requests＝limits，維持 Guaranteed QoS），第一次啟用要重建 pod。

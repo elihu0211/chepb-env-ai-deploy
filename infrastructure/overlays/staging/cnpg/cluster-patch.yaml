@@ -124,6 +124,9 @@ spec:
   # 2026-11-06 前的舊備份（內建 barman、bucket 同名）已隨備份整個移除，這個 bucket 是新建的空桶。
   plugins:
     - name: barman-cloud.cloudnative-pg.io
+      # enabled 的預設值是 true，但 CNPG 會把它寫進線上物件；清單項目裡的預設欄位沒寫在這裡，
+      # Argo 的比對就判成差異，讓 Cluster 永遠 OutOfSync（#33 合併後實測）。明寫成預設值。
+      enabled: true
       isWALArchiver: true
       parameters:
         barmanObjectName: chepb-postgres-backups

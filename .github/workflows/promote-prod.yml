@@ -45,6 +45,12 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && (github.actor == github.repository_owner || contains(fromJSON(vars.PROMOTERS || '[]'), github.actor)) }}
     uses: ./.github/workflows/ci.yml
     secrets: inherit
+    # reusable workflow 的權限在啟動時靜態檢查：被呼叫的 ci.yml 有 job 要 write（automerge，D23），呼叫端沒給就整個
+    # workflow startup_failure（連 `if` 擋掉的 job 也算）。這裡只是讓它過檢查：automerge 只在 pull_request 事件
+    # 且帶標籤時動作，從 workflow_dispatch 呼叫永遠不跑；ci.yml 其餘 job 仍是檔頭的 contents: read。
+    permissions:
+      contents: write
+      pull-requests: write
 
   promote:
     needs: ci

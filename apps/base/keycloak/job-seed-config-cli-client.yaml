@@ -124,13 +124,27 @@ spec:
           SVC="$KEYCLOAK_URL"
           echo "Seed: target=$SVC realm=master client=keycloak-config-cli"
           # 自維護認證：client 已存在用 client_credentials（不受 admin TOTP 影響），否則一次性 bootstrap 密碼
+          bootstrap_login() {
+            "$KCADM" config credentials --config "$CFG" --server "$SVC" --realm master \
+               --user "$KC_BOOTSTRAP_USER" --password "$KC_BOOTSTRAP_PASSWORD"
+          }
           if "$KCADM" config credentials --config "$CFG" --server "$SVC" --realm master \
                --client keycloak-config-cli --secret "$KC_CONFIG_CLI_CLIENT_SECRET" >/dev/null 2>&1; then
             echo "auth=client_credentials (client exists)"
+            # Keycloak 26.8 起 token 簽得出來不代表 Admin API 收：client 還沒帶 kc-admin-api scope 時，
+            # 取 token 成功、第一個 Admin API 呼叫才回 401（D27）。探一下，被拒就退回 bootstrap 密碼，
+            # 由它（admin-cli 自帶受眾）替 keycloak-config-cli 補上 scope；補完下一次起就走上面這條。
+            if ! "$KCADM" get realms/master --config "$CFG" --fields realm >/dev/null 2>&1; then
+              echo "auth=bootstrap-password (Admin API 拒絕 client_credentials：client 尚未帶 kc-admin-api scope)"
+              bootstrap_login || {
+                echo "ERROR: bootstrap 密碼也登不進去（密碼已改、或 admin 開了 TOTP）。" >&2
+                echo "  手動補：管理主控台 master → Clients → keycloak-config-cli → Client scopes → 加 kc-admin-api（Default）" >&2
+                exit 1
+              }
+            fi
           else
             echo "auth=bootstrap-password (first-time / DR rebuild)"
-            "$KCADM" config credentials --config "$CFG" --server "$SVC" --realm master \
-               --user "$KC_BOOTSTRAP_USER" --password "$KC_BOOTSTRAP_PASSWORD"
+            bootstrap_login
           fi
           CID=$("$KCADM" get clients --config "$CFG" -r master -q clientId=keycloak-config-cli \
                   --fields id --format csv --noquotes 2>/dev/null | tr -d '"\r' || true)
@@ -155,8 +169,11 @@ spec:
           # config-cli 在後一個 wave 才建）就略過，下一次 sync 會補上。
           ensure_admin_api_scope() {
             realm="$1"; client_id="$2"
-            sid=$("$KCADM" get client-scopes --config "$CFG" -r "$realm" --fields id,name --format csv --noquotes 2>/dev/null \
-                    | tr -d '\r' | awk -F, '$2=="kc-admin-api"{print $1}') || sid=""
+            # kc 映像沒有 awk／sed，用 bash 內建解析 `id,name` 的 CSV。
+            sid=""
+            while IFS=, read -r _id _name; do
+              [ "${_name%$'\r'}" = "kc-admin-api" ] && sid="$_id"
+            done < <("$KCADM" get client-scopes --config "$CFG" -r "$realm" --fields id,name --format csv --noquotes 2>/dev/null)
             if [ -z "$sid" ]; then
               echo "scope: $realm 沒有 kc-admin-api（Keycloak < 26.8 或 realm 尚未建立）——略過"; return 0
             fi
@@ -167,7 +184,13 @@ spec:
             fi
             "$KCADM" update clients/"$cid"/default-client-scopes/"$sid" --config "$CFG" -r "$realm" \
               -s realm="$realm" -s client="$cid" -s clientScopeId="$sid" -n
-            echo "scope: $realm/$client_id 已帶 kc-admin-api"
+            # 不信任指令的 exit code：回頭讀一次，沒帶上就讓 Job 失敗，不要印「OK」。
+            if "$KCADM" get clients/"$cid"/default-client-scopes --config "$CFG" -r "$realm" --fields name --format csv --noquotes 2>/dev/null \
+                 | grep -qx "kc-admin-api"; then
+              echo "scope: $realm/$client_id 已帶 kc-admin-api"
+            else
+              echo "ERROR: $realm/$client_id 補 kc-admin-api 後仍未帶上" >&2; exit 1
+            fi
           }
           ensure_admin_api_scope master keycloak-config-cli
           ensure_admin_api_scope "$KC_REALM_NAME" "$KC_ADMIN_CLIENT_ID"

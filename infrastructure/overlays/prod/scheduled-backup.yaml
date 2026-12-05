@@ -1,0 +1,21 @@
+# 每日基礎備份（正式區）。CNPG 的 ScheduledBackup 用 6 欄 cron（秒 分 時 日 月 週）：
+# 5 欄的 "0 2 * * *" 會被解讀成「秒=0 分=2 時=*」，變成每小時一次。
+# 02:00：與 etcd-backup（02:30）錯開；staging 排 02:15，兩區不同時打各自的 SeaweedFS。
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: chepb-postgres-backup
+  namespace: chepb
+  annotations:
+    # 晚於 Cluster：第一次備份要等 Cluster 帶著 plugin sidecar 重建完成。
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  schedule: "0 0 2 * * *"
+  # 建立當下立刻備份一次，不必等到明天凌晨才知道備份是否可用。
+  immediate: true
+  backupOwnerReference: self
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  cluster:
+    name: chepb-postgres

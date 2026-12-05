@@ -11,6 +11,14 @@ spec:
     - Egress
   egress:
     # kube-apiserver — handled by CiliumNetworkPolicy allow-cnpg-apiserver (allow-cnpg-apiserver-cilium.yaml)
+    # Barman Cloud plugin 的 sidecar 在 Postgres pod 內，直接對 SeaweedFS S3 上傳 WAL 與基礎備份。
+    - ports:
+        - protocol: TCP
+          port: 8333
+      to:
+        - podSelector:
+            matchLabels:
+              app: chepb-seaweedfs
     # DNS
     - ports:
         - protocol: UDP

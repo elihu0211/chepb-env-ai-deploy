@@ -25,8 +25,19 @@ prod 的 Argo CD 物件（`chepb-root`）與工作負載（`chepb-apps-prod`、`
 | 切換到本庫時的初始內容 | `prod/v0.0.0` |
 | 晉升（`promote-prod`） | 目前最高版本的 minor 加一、patch 歸零：`v0.3.1` → `v0.4.0` |
 | 回退（`rollback-prod`） | 目前最高版本的 patch 加一，建在要回去的 commit 上：`v0.4.0` → `v0.4.1` |
+| hotfix（手動，見下） | 同回退：目前最高版本的 patch 加一，但建在**另一個 commit** 上：`v0.4.0` → `v0.4.1` |
 
 tag 一經建立不移動、不刪除、不重用。規則的實作在 [`ci/release/prod_tags.py`](../ci/release/prod_tags.py)。
+
+### hotfix：只上某個變更、不帶 staging 的其餘內容
+
+`promote-prod` 一律晉升全部 staging 映像與清單，沒有「只上這一項」。要把一項變更單獨上 prod（例如與資料庫遷移不該綁在同一次的備份啟用），手動做：
+
+1. 從目前上線的 tag 切出分支，只帶要上的檔案（`git checkout <main 的 commit> -- <檔案>`），本機跑 `ci/scripts/run-deploy-gates.sh`；用 kustomize 渲染對照上線的 tag，確認差異只有預期的資源。
+2. 推分支，確認目標 commit 與遠端相同、遠端沒有更高的 `prod/v*`，再建 annotated tag（patch 加一）：`git tag -a prod/vX.Y.(Z+1) <commit> -m "hotfix: …"`，推 tag 即上線。tag 不能改、不能刪，推之前再核對一次 commit。
+3. 版本標籤 `app.kubernetes.io/version` 不變（仍是基底那次晉升的版本，如 `v0.4.0`）；不會有 GitHub Release，需要時手動補。
+
+hotfix 的 commit 不是任何晉升的 commit，所以它自己就是一次「晉升」：預設回退、自動回退（`rollback-prod.sh <晉升前的 tag>`）都能回到它，回退它也只是回到它的基底。回到 hotfix 時，版本標籤由那個 commit 內的檔案決定，必須對得上一個已存在的晉升 tag，否則 `rollback-prod` 失敗、不建 tag。下一次 `promote-prod` 仍以最高版本的 minor 加一（`v0.4.1` → `v0.5.0`），且以最新 `main` 為底，所以 hotfix 的變更必須已經在 `main`（先走 PR 合併、再切 hotfix），否則下一次晉升會把它退掉。
 
 ## 在 Argo CD 看目前上線的版本
 

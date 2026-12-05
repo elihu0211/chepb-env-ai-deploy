@@ -5,14 +5,21 @@
 - 晉升（promote-prod）：minor 加一、patch 歸零。初始 `prod/v0.0.0` 是 prod 切換到本庫時的內容。
 - 回退（rollback-prod）：在要回去的 commit 上建一個更高的 patch（roll-forward），不移動、不刪除任何既有 tag。
   要回去的是「目前上線內容所屬的那次晉升」的前一次晉升。
+- hotfix（手動）：在某次晉升的 commit 上只加必要變更，建一個更高的 patch tag（例 `v0.104.1`）。它的 commit 不是
+  任何晉升的 commit，所以自己就是一次「晉升」，回退與自動回退都能回到它。
 tag 一經建立就不動（tag ruleset `prod/*`：禁止更新與刪除）。
+
+「晉升」＝同一個 commit 上版本最早的那個 tag：晉升 tag（patch 0）與 hotfix tag 都是；回退建的 patch tag 與它
+回到的 commit 上更早的 tag 同 commit，所以不是。版本標籤（app.kubernetes.io/version）寫的是 commit 所屬的
+晉升 tag 版本；hotfix 的 commit 沒有自己的晉升 tag，版本標籤是它基底的那次晉升，由 commit 內的檔案決定
+（見 rollback-prod.sh），這裡以 `-` 表示「由 commit 自己決定」。
 
 用法：讀 `git ls-remote --tags origin 'refs/tags/prod/v*'` 的輸出（stdin）。
   prod_tags.py current    → 「<tag> <commit>」：目前上線的（最高版本）
   prod_tags.py next       → 下一次晉升的 tag
   prod_tags.py rollback [--to <tag>]
-                          → 「<新 tag> <commit> <回到的 tag> <該 commit 所屬的晉升 tag>」
-                            預設回到「目前內容所屬晉升」的前一次晉升；--to 指定要回去的 tag（自動回退用：
+                          → 「<新 tag> <commit> <回到的 tag> <版本標籤所屬的晉升 tag，或 `-`>」
+                            預設回到「目前內容所屬晉升」的前一次晉升（含 hotfix）；--to 指定要回去的 tag（自動回退用：
                             回到晉升前正在上線的那一版，不是「上一次晉升」——手動回退過再晉升時兩者不同）
   prod_tags.py --selftest
 """
@@ -55,32 +62,46 @@ def next_release(tags: dict[Version, str]) -> Version:
     return (major, minor + 1, 0)
 
 
-def rollback(tags: dict[Version, str], to: Version | None = None) -> tuple[Version, str, Version, Version]:
-    """(新 tag, 要回去的 commit, 回到的 tag, 該 commit 所屬的晉升 tag)。
+def _first_at(tags: dict[Version, str], commit: str) -> Version:
+    """同一 commit 上版本最早的 tag：這個 commit 第一次上線時建的那個。"""
+    return min(v for v in tags if tags[v] == commit)
 
-    預設：回到目前上線內容所屬那次晉升的前一次晉升。`to`：回到指定的 tag（可以是回退建的 patch tag）；
-    第四個值是該 commit 最早的晉升 tag，版本標籤檔（app.kubernetes.io/version）寫的就是它的版本。
+
+def promotions(tags: dict[Version, str]) -> list[Version]:
+    """每個 commit 第一次上線的 tag（晉升 tag 與 hotfix tag）；回退建的 tag 與被回到的 commit 同 commit，不算。"""
+    return sorted({_first_at(tags, c) for c in set(tags.values())})
+
+
+def _label(tags: dict[Version, str], commit: str) -> Version | None:
+    """版本標籤所屬的晉升 tag：該 commit 上最早的晉升 tag（patch 0）。hotfix 的 commit 沒有，回 None。"""
+    return min((v for v in tags if v[2] == 0 and tags[v] == commit), default=None)
+
+
+def rollback(
+    tags: dict[Version, str], to: Version | None = None
+) -> tuple[Version, str, Version, Version | None]:
+    """(新 tag, 要回去的 commit, 回到的 tag, 版本標籤所屬的晉升 tag 或 None)。
+
+    預設：回到目前上線內容所屬那次晉升的前一次晉升（hotfix 也是一次晉升）。`to`：回到指定的 tag（可以是回退建的
+    patch tag 或 hotfix tag）。第四個值是版本標籤檔（app.kubernetes.io/version）該寫的版本；hotfix 的 commit
+    沒有自己的晉升 tag，回 None，由呼叫端讀 commit 內的檔案決定。
     """
     cur = current(tags)
     commit = tags[cur]
-    releases = sorted(v for v in tags if v[2] == 0)
     new = (cur[0], cur[1], cur[2] + 1)
     if to is not None:
         if to not in tags:
             raise SystemExit(f"ERROR: {name(to)} 不存在")
         if tags[to] == commit:
             raise SystemExit(f"ERROR: {name(to)} 與目前上線的 {name(cur)} 是同一個 commit，沒有東西可回退")
-        label = min((v for v in releases if tags[v] == tags[to]), default=None)
-        if label is None:
-            raise SystemExit(f"ERROR: {name(to)} 的 commit 不屬於任何晉升 tag")
-        return new, tags[to], to, label
-    # 目前上線的內容屬於哪一次晉升：同一 commit 上最早的晉升 tag（回退過就是被回到的那一版）。
-    origin = min((v for v in releases if tags[v] == commit), default=cur)
-    older = [v for v in releases if v < origin and tags[v] != commit]
+        return new, tags[to], to, _label(tags, tags[to])
+    # 目前上線的內容屬於哪一次晉升：同一 commit 上最早的 tag（回退過就是被回到的那一版）。
+    origin = _first_at(tags, commit)
+    older = [v for v in promotions(tags) if v < origin and tags[v] != commit]
     if not older:
         raise SystemExit(f"ERROR: {name(origin)} 之前沒有可回去的晉升")
     target = max(older)
-    return new, tags[target], target, target
+    return new, tags[target], target, _label(tags, tags[target])
 
 
 def _selftest() -> int:
@@ -114,6 +135,25 @@ def _selftest() -> int:
             pass
         else:
             raise AssertionError(f"--to {bad} 必須報錯")
+    # hotfix：v0.104.0 上加備份、手動建 v0.104.1（commit H，不是任何晉升的 commit）。
+    t5 = {(0, 103, 0): "A", (0, 104, 0): "B", (0, 104, 1): "H"}
+    assert current(t5) == (0, 104, 1) and next_release(t5) == (0, 105, 0)
+    assert promotions(t5) == [(0, 103, 0), (0, 104, 0), (0, 104, 1)]
+    # 目前就是 hotfix：預設回到它之前的那次晉升（只退掉 hotfix）
+    assert rollback(t5) == ((0, 104, 2), "B", (0, 104, 0), (0, 104, 0))
+    # 晉升 v0.105.0（C）後：預設回到 hotfix，不是 v0.104.0（會把 hotfix 的內容一起退掉）
+    t6 = {**t5, (0, 105, 0): "C"}
+    assert promotions(t6) == [(0, 103, 0), (0, 104, 0), (0, 104, 1), (0, 105, 0)]
+    assert rollback(t6) == ((0, 105, 1), "H", (0, 104, 1), None)
+    # 自動回退（--to 晉升前正在上線的 hotfix）：不再報「不屬於任何晉升 tag」
+    assert rollback(t6, to=(0, 104, 1)) == ((0, 105, 1), "H", (0, 104, 1), None)
+    # 回到 hotfix 後再回退（v0.105.1 ＝ hotfix 的內容）：預設不能回到壞掉的 v0.105.0，要回到 hotfix 之前的 v0.104.0
+    t7 = {**t6, (0, 105, 1): "H"}
+    assert rollback(t7) == ((0, 105, 2), "B", (0, 104, 0), (0, 104, 0))
+    # hotfix 之上再 hotfix（v0.104.2 在 H2）：兩個 hotfix 都是晉升，回到前一個 hotfix
+    t8 = {**t5, (0, 104, 2): "H2"}
+    assert promotions(t8)[-2:] == [(0, 104, 1), (0, 104, 2)]
+    assert rollback(t8) == ((0, 104, 3), "H", (0, 104, 1), None)
     print("[prod_tags] selftest OK")
     return 0
 
@@ -139,7 +179,7 @@ def main(argv: list[str]) -> int:
         print(name(next_release(tags)))
     else:
         new, commit, target, label = rollback(tags, to)
-        print(name(new), commit, name(target), name(label))
+        print(name(new), commit, name(target), name(label) if label else "-")
     return 0
 
 

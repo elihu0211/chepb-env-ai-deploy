@@ -432,3 +432,16 @@ applies-to: staging, prod
   - **沿用內建 `barmanObjectStore`**：1.32 移除，之後 operator 升版會被它擋住，等於又欠一次遷移。
   - **只做 `pg_dump` CronJob**：沒有時間點還原；但可當第二道獨立於 CNPG 的保險，之後需要再加。
   - **主機層快照**：叢集內看不到、也無法在還原演練中驗證，不能當唯一的備份。
+
+## D29 hotfix tag 是一次「晉升」：回退與自動回退都能回到它
+
+- 狀態：已採用（2026-12-05）
+- 背景：`promote-prod` 一律晉升全部 staging 內容，要把單一變更（prod 備份啟用，與 Keycloak 26.8 的不可逆遷移分開）單獨上 prod，只能手動建 `prod/v0.104.1`，commit 不是任何晉升的 commit。`prod_tags.py` 原本只把 patch 0 的 tag 當晉升，於是 `rollback --to prod/v0.104.1` 報「commit 不屬於任何晉升 tag」：下一次晉升若退步，自動回退（回到晉升前的 tag）會失敗；手動預設回退也看不見它，會跳過 hotfix 直接回到更早的晉升。
+- 決定：
+  1. 「晉升」＝同一個 commit 上版本最早的 tag。晉升 tag 與 hotfix tag 都是；回退建的 tag 與被回到的 commit 同 commit，不是。回退的「前一次晉升」從這些裡面選。
+  2. 版本標籤所屬的晉升 tag 仍只認 patch 0 的 tag；hotfix 沒有，`prod_tags.py rollback` 第四欄印 `-`，`rollback-prod.sh` 改讀 commit 內的版本標籤檔，並要求它對得上一個已存在的晉升 tag，對不上就失敗、不建 tag。
+  3. hotfix 的手動步驟寫進 `docs/promote-prod.md`；hotfix 的變更必須先在 `main`，否則下一次晉升會退掉它。
+- 取捨：沒有為 hotfix 建 GitHub Release、也不寫新的版本標籤值（維持基底晉升的版本）。
+- 被否決：
+  - **用版本算術推基底（`v0.104.1` 的基底是 `v0.104.0`）**：回退建的 patch tag 也可能指向 hotfix 的 commit（`v0.105.1` 回到 `v0.104.1`），這時 `v0.105.0` 是另一個 commit，推錯基底。
+  - **hotfix 改走 minor＋1 的晉升 tag（`v0.105.0`）**：`v0.104.1` 已建立且 tag 不能改、不能刪，而且工具要能處理它。

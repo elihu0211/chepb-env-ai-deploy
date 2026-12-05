@@ -296,6 +296,7 @@ applies-to: staging, prod
 - 決定：照 `envcite-deploy` 已驗證在用的寫法補上同名 `automerge` job：只在 PR 帶 `automerge` 標籤、且 `needs: [ci-ok]` 全綠時跑；只用內建 `GITHUB_TOKEN`（`contents`／`pull-requests: write`），不加額外 secret；`gh pr merge --squash --match-head-commit "$SHA"` 避免合併到跟審核時不同的 commit；bot 合併不會觸發「自動刪除已合併分支」，改走 `gh api -X DELETE` 刪遠端分支。改 `.github/workflows/` 的 PR 依本庫既有慣例不帶這個標籤、手動合併，這個 job 不會對它們動作。
 - 取捨：
   - **沒有照搬 envcite 的「合併後補跑一次 main」那一步**：envcite 的 `ci.yml` 有 `push: branches: [main]` + `workflow_dispatch:`，合併後想重跑一次 staging 冒煙，bot 合併不發 `push` 事件才需要手動 `workflow_dispatch` 補跑。本庫 `ci.yml` 檔頭本來就寫明「只在 PR 跑，合併後不重跑」，這一步的前提不成立，硬搬過來反而會因為本庫 `ci.yml` 沒有 `workflow_dispatch` trigger 而以 422 失敗——PR #21 是這個 job 上線後第一次實戰，正好撞上這個問題：合併本身成功了，但 `bash -e` 讓整個 job 在補跑失敗後立刻中止，連後面刪分支那一步都沒跑到，留了一條已合併卻沒清掉的分支，發現後手動補刪。第二個 PR（#22）拿掉這一步後修正。
+  - **`automerge` 讓 `promote-prod` 啟動失敗（2026-12-05 dry-run 發現）**：`promote-prod` 以 `workflow_call` 呼叫 `ci.yml`，頂層只給 `contents: read`；`ci.yml` 新增的 `automerge` job 要 `contents`／`pull-requests: write`，reusable workflow 的權限是啟動時靜態檢查，呼叫端沒給就整個 `startup_failure`，連 `if` 擋掉的 job 都算。12-02 之後的每次 `promote-prod`（含 dry-run）都起不來，沒有任何晉升被擋到，是因為這段時間沒人按。修法：`promote-prod` 的 `ci` job 明列這兩個權限，只為過檢查；`automerge` 只在 `pull_request` 事件動作，從 `workflow_dispatch` 呼叫不會跑。以後 `ci.yml` 新增要更高權限的 job，同一處要跟著改。
   - 標籤是意圖記號、不是授權閘：本庫不設必要檢查、不用 branch protection（見 `docs/github-settings.md`），`main` 本就能被任何有寫入權的人直接推。
 - 被否決：
   - 幫本庫 `ci.yml` 補一個 `workflow_dispatch:` trigger 來讓「補跑 main」這一步能跑——這會跟檔頭「只在 PR 跑、合併後不重跑」的既有設計相牴觸，問題不在缺 trigger，而在這一步本身對本庫就是多餘的。

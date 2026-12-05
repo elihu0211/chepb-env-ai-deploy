@@ -117,3 +117,14 @@ spec:
     limits:
       cpu: "2"
       memory: 3Gi
+  # 備份與 WAL 歸檔走 Barman Cloud plugin（CNPG 內建 barmanObjectStore 自 1.26 棄用、1.32 移除，
+  # 所以不再用）。目的地與保留期在 objectstore.yaml，排程在 scheduled-backup.yaml。
+  # 啟用後 Postgres pod 多一個 plugin sidecar 容器，第一次套用會重建單實例 pod（約 3 分鐘中斷）。
+  # serverName 是 bucket 內的備份目錄名，還原時要指到同一個名字；日後改名等於換一條時間線。
+  # 2026-11-06 前的舊備份（內建 barman、bucket 同名）已隨備份整個移除，這個 bucket 是新建的空桶。
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: chepb-postgres-backups
+        serverName: chepb-postgres

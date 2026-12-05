@@ -65,6 +65,7 @@ data:
     ensure_bucket langfuse
     ensure_bucket chepb-etcd-backups
     ensure_bucket chepb-kb-sources
+    ensure_bucket chepb-staging-pg-backups
 
     # S3 lifecycle 規則執行背景迴圈（對齊 prod）：定時執行 s3.lifecycle.run-shard 清理過期 langfuse trace/media blob
     (

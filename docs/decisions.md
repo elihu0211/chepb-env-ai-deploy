@@ -411,3 +411,21 @@ applies-to: staging, prod
   - 直接對 Keycloak 資料庫寫 `client_scope_client`：繞過 Keycloak 的快取，要重啟才生效，且 seed Job 的網路政策不連 Postgres。
   - 把 `kc-admin-api` 寫進匯入檔的 `clientScopes`：要複製 Keycloak 內建 scope 的受眾 mapper 定義，之後內建版本一變就分岔；
   - seed Job 在 client_credentials 被 401 時退回 bootstrap 密碼：human admin 開了 TOTP 就走不通（這正是 seed 用 client_credentials 的理由）。
+
+## D28 Postgres 備份重建：Barman Cloud plugin、存在叢集內的 SeaweedFS，先上 staging
+
+- 狀態：已採用（2026-12-05）；staging 先行，prod 於 staging 驗證備份與還原後另排時間窗（啟用會重建單實例 Postgres pod，約 3 分鐘中斷）
+- 背景：2026-11-06 的 `3bbde99` 把兩區的 Postgres 備份與 WAL 歸檔整個移除（當時的資料庫災難復原模型是「由來源重建，不備份」）。Keycloak 26.8 升版是 prod 第一個無法由來源重建、也不能降版的資料庫遷移（realm 與使用者只存在資料庫），自動回退救不了它，於是需要可還原的備份。
+- 決定：
+  1. **機制**：Barman Cloud plugin（CNPG 官方路線）。內建 `barmanObjectStore` 自 CNPG 1.26 棄用、1.32 移除，新建的備份不該建在要退場的機制上。plugin 本體由平台庫安裝（`cnpg-barman-cloud-plugin`，目前只裝在 staging）；本庫提供每區的 `ObjectStore`、Cluster 的 `plugins`、`ScheduledBackup`（`method: plugin`）。
+  2. **目的地**：叢集內的 SeaweedFS，bucket `chepb-staging-pg-backups`，專用 S3 身分 `chepb-pg-backup`（只限該 bucket 的 Read／Write／List／Tagging）；憑證存 SealedSecret `cnpg-staging-s3-secret`，與 SeaweedFS 的身分設定同步。
+  3. **保留期與排程**：每日 02:15（6 欄 cron）一次基礎備份，建立當下立刻備份一次；恢復窗口 7 天；WAL 連續歸檔，可還原到窗口內任一時間點。
+  4. **告警**：`CNPGBackupStale`（超過 54 小時沒有成功備份，即連續兩次錯過）。規則在兩區共用的 base，prod 還沒有備份期間它會如實告警。
+- 取捨：
+  - 備份與資料庫在同一台主機：能防誤刪、壞遷移與資料損毀，擋不住主機或磁碟整台壞掉。要擋就需要主機外的 S3 相容儲存，目前沒有；補上時只換 `ObjectStore` 的 `destinationPath`／`endpointURL`／憑證，其餘不動。
+  - plugin 以 sidecar 跑在 Postgres pod 內：多 500m CPU、512Mi 記憶體（requests＝limits，維持 Guaranteed QoS），第一次啟用要重建 pod。
+  - 沒有還原演練過的備份不算備份：staging 合併後要實際還原一次（到暫時的 Cluster）再排 prod。
+- 被否決：
+  - **沿用內建 `barmanObjectStore`**：1.32 移除，之後 operator 升版會被它擋住，等於又欠一次遷移。
+  - **只做 `pg_dump` CronJob**：沒有時間點還原；但可當第二道獨立於 CNPG 的保險，之後需要再加。
+  - **主機層快照**：叢集內看不到、也無法在還原演練中驗證，不能當唯一的備份。

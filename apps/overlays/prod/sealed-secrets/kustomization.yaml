@@ -6,6 +6,7 @@ resources:
   - chepb-registry-secret.yaml
   - cnpg-keycloak-secret.yaml
   - cnpg-litellm-secret.yaml
+  - cnpg-s3-secret.yaml
   - cnpg-superuser-secret.yaml
   - litellm-master-key-secret.yaml
   - litellm-salt-key-secret.yaml

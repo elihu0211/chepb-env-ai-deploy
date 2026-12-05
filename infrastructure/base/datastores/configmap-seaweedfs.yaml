@@ -92,6 +92,11 @@ data:
     # 由專屬身分 chepb-kb-sources 存取（身分在 SealedSecret chepb-seaweedfs-s3-identities）。
     ensure_bucket chepb-kb-sources
 
+    # CNPG 備份與 WAL 歸檔（Barman Cloud plugin）專用 bucket，由專屬身分 chepb-pg-backup 存取
+    # （身分在 SealedSecret chepb-seaweedfs-s3-identities）。2026-11-06 移除舊備份時一併刪掉了這個
+    # bucket 的建桶步驟，這裡是重建（D28）。
+    ensure_bucket chepb-pg-backups
+
     # S3 lifecycle 規則的執行者。SeaweedFS 4.x 起 PutBucketLifecycleConfiguration 只把規則存進
     # bucket 設定，實際刪除由獨立的 lifecycle worker（weed admin＋weed worker）依規則逐物件
     # 執行；`weed server` 不內建它。官方 Operator Guide 原文：有規則卻沒有 worker 的 bucket

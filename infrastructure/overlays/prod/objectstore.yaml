@@ -1,0 +1,45 @@
+# Barman Cloud plugin 的 ObjectStore：chepb-postgres 的 WAL 歸檔與基礎備份目的地（正式區）。
+# 文件：https://cloudnative-pg.io/plugin-barman-cloud/docs/ ；還原步驟見 docs/restore-postgres.md。
+#
+# 備份存在叢集內的 SeaweedFS，與資料庫在同一台主機同一顆磁碟（正式區只有一個節點）：能防誤刪、
+# 壞遷移與資料損毀，擋不住主機或磁碟整台壞掉。要擋那種情況需要主機外的 S3 相容儲存，目前沒有（D28）。
+#
+# ⚠ `spec.configuration.serverName` 必須留空（plugin 文件明文要求）；備份目錄名稱由
+# Cluster `spec.plugins[].parameters.serverName` 指定，見 kustomization.yaml。
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: chepb-postgres-backups
+  namespace: chepb
+  annotations:
+    # 先於 Cluster：plugin 在 Cluster reconcile 時會讀這個物件，後到會多一輪失敗重試。
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  # 恢復窗口 7 天：超過的基礎備份與 WAL 由 plugin 清掉。
+  retentionPolicy: "7d"
+  configuration:
+    destinationPath: s3://chepb-pg-backups/
+    endpointURL: http://chepb-seaweedfs.chepb.svc.cluster.local:8333
+    s3Credentials:
+      accessKeyId:
+        name: cnpg-s3-secret
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: cnpg-s3-secret
+        key: SECRET_ACCESS_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  # plugin 以獨立 sidecar 容器跑在 Postgres pod 內。正式區的 Postgres pod 是 Burstable（CPU 不預留），
+  # 不必顧慮 Guaranteed QoS，仍把 requests＝limits 設死，讓壓縮備份的用量可預期：
+  # 記憶體 512Mi 足夠一次一個 16MB WAL 區段與 gzip 串流；CPU 500m 是 gzip 的瓶頸，
+  # staging 實測 7.9 GB 的庫首次基礎備份約 11 分鐘，正式區 6.9 GB 預期約 10 分鐘。
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi

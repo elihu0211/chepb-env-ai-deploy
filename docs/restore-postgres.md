@@ -1,22 +1,28 @@
 ---
 type: how-to
-applies-to: staging
+applies-to: staging, prod
 ---
 
 # 還原 Postgres 備份並驗證
 
-staging 的 `chepb-postgres` 用 Barman Cloud plugin 做每日基礎備份加連續 WAL 歸檔（[decisions.md](decisions.md) D28）。**沒還原過的備份不算備份**：本文是 2026-12-05 在 staging 實際演練過的步驟，還原到一個暫時的 Cluster、比對資料、再清掉。prod 還沒有備份（啟用後 `applies-to` 補上 prod，網路政策那一步要先對照 prod 的 overlay，見下）。
+staging 與 prod 的 `chepb-postgres` 用 Barman Cloud plugin 做每日基礎備份加連續 WAL 歸檔（[decisions.md](decisions.md) D28）。**沒還原過的備份不算備份**：本文是 2026-12-05 兩區都實際演練過的步驟，還原到一個暫時的 Cluster、比對資料、再清掉。兩區只差下面[前提](#前提)的變數，步驟相同。
 
 還原**不是原地**：plugin 從 S3 起一個全新的 Cluster，套用基礎備份再重放 WAL。所以演練不影響線上的 `chepb-postgres`；也因此真正要頂替線上資料庫時，要另外處理改名、PVC 與連線，見[不在本文範圍](#不在本文範圍)。
 
 ## 前提
 
-- 備份在叢集內的 SeaweedFS（bucket `chepb-staging-pg-backups`，目錄 `chepb-postgres/`），與資料庫同一台主機：主機或磁碟整台壞掉時，備份跟著沒了。
-- `kubectl` 能連到 staging，對 `chepb-staging` 有建立 Cluster、NetworkPolicy、CiliumNetworkPolicy 的權限。context 名稱以你的設定為準，下面用 `envcite-staging`。
-- 節點要有空間：暫時 Cluster 的 PVC 約等於資料庫大小（`app` 約 8 GB；用 15Gi）。
+- 備份在叢集內的 SeaweedFS（目錄 `chepb-postgres/`；bucket：staging `chepb-staging-pg-backups`、prod `chepb-pg-backups`），與資料庫同一台主機：主機或磁碟整台壞掉時，備份跟著沒了。
+- `kubectl` 能連到該區，對該 namespace 有建立 Cluster、NetworkPolicy、CiliumNetworkPolicy 的權限。context 名稱以你的設定為準，下面用 `envcite-staging`、`twcc-prod`。
+- 節點要有空間：暫時 Cluster 的 PVC 約等於資料庫大小（`app` staging 約 8 GB、prod 約 7 GB；都用 15Gi）。prod 與線上資料庫共用同一台主機的磁碟與 IO，先看剩餘空間（`kubectl get --raw /api/v1/nodes/<節點>/proxy/stats/summary`），演練期間資源限制維持步驟 2 的 1 核／2Gi。
+
+兩區各設一組變數（`CNP_SRC` 是該區放行 CNPG 連 kube-apiserver 的既有 CiliumNetworkPolicy，步驟 3 複製它）：
 
 ```bash
-CTX=envcite-staging NS=chepb-staging
+# staging
+CTX=envcite-staging NS=chepb-staging CNP_SRC=allow-cnpg-staging-apiserver
+# prod
+CTX=twcc-prod NS=chepb CNP_SRC=allow-cnpg-apiserver
+
 k() { kubectl --context "$CTX" -n "$NS" "$@"; }
 ```
 
@@ -77,7 +83,7 @@ YAML
 
 ### 3. 補臨時網路政策
 
-`chepb-staging` 有 `default-deny-all`，新 Cluster 的 pod 連不到 operator 與 kube-apiserver，還原 Job 會卡住。這兩個資源只為演練存在，步驟 6 刪除；**不要放進 GitOps**。
+兩區的 namespace 都有 `default-deny-all`，新 Cluster 的 pod 連不到 operator 與 kube-apiserver，還原 Job 會卡住。這兩個資源只為演練存在，步驟 6 刪除；**不要放進 GitOps**。
 
 ```bash
 k apply -f - <<YAML
@@ -98,18 +104,18 @@ spec:
     - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}}]
 YAML
 
-k get cnp allow-cnpg-staging-apiserver -o json \
+k get cnp "$CNP_SRC" -o json \
   | jq --arg ns "$NS" '.metadata={name:"drill-restore-test-apiserver",namespace:$ns,labels:{drill:"restore-test"}}
       | .spec.endpointSelector={matchLabels:{"cnpg.io/cluster":"chepb-restore-test"}} | del(.status)' \
   | k apply -f -
 ```
 
-DNS 與 SeaweedFS 出口由既有的 `allow-dns`、`allow-seaweedfs-access-egress` 涵蓋。這一步是 staging 的網路政策；prod 的 overlay 檔案不同（`allow-cnpg-egress.yaml` 等），在 prod 演練前先 `kubectl get netpol,cnp` 對照再改。
+DNS 與 SeaweedFS 出口由既有的 `allow-dns`、`allow-seaweedfs-access-egress` 涵蓋；SeaweedFS 入口由 `allow-seaweedfs-ingress` 對 `seaweedfs-access: "true"` 的 pod 放行（步驟 2 的 `inheritedMetadata` 就是為了這個標籤）。線上的 `allow-cnpg-egress` 只選 `cnpg.io/cluster: chepb-postgres`，不涵蓋暫時 Cluster，所以不能只靠它。prod 的檔案與 staging 不同（`apps/overlays/prod/network/`），如果改過網路政策，先 `kubectl get netpol,cnp` 對照。
 
 ### 4. 等 Cluster 回到 healthy
 
 ```bash
-k get cluster chepb-restore-test -w   # 約 3 分鐘（staging 約 8 GB）
+k get cluster chepb-restore-test -w   # staging 約 3 分鐘；prod 6.9 GB，數分鐘
 ```
 
 階段依序是 `Setting up primary`（還原 Job）、`Primary instance is being restarted`、`Cluster in healthy state`。卡在 `Setting up primary` 超過幾分鐘，看還原 Job 的 pod 日誌與事件，最常見是網路政策沒補到。
@@ -124,13 +130,21 @@ for p in chepb-postgres-1 chepb-restore-test-1; do
   k exec $p -c postgres -- psql -U postgres -d app -At -F ' ' -c \
     "select 'ref.admin_door_plates', count(*) from ref.admin_door_plates"
   k exec $p -c postgres -- psql -U postgres -d keycloak -At -F ' ' -c \
-    "select 'keycloak.user_entity', count(*) from user_entity union all select 'keycloak.client', count(*) from client"
+    "select 'keycloak.user_entity', count(*) from user_entity union all select 'keycloak.client', count(*) from client union all select 'keycloak.credential(otp)', count(*) from credential where type='otp'"
+  k exec $p -c postgres -- psql -U postgres -d keycloak -At -c \
+    "select 'keycloak.credential md5', md5(string_agg(id||user_id||type||coalesce(secret_data,'')||coalesce(credential_data,''), ',' order by id)) from credential"
   k exec $p -c postgres -- psql -U postgres -At -c \
     "select datname, pg_size_pretty(pg_database_size(datname)) from pg_database where not datistemplate order by 1"
 done
 ```
 
-2026-12-05 的結果：兩邊 `app`（7880 MB）、`keycloak`（15 MB）、`litellm` 大小相同，`ref.admin_door_plates` 427,562、`keycloak.user_entity` 17、`keycloak.client` 17 完全一致。`reg.penalty_cases` 這類持續寫入的表，備份之後的新增列不會在還原結果裡，筆數可能略少，不代表壞掉。
+`keycloak.credential` 的 md5 涵蓋所有使用者的密碼與 TOTP 密鑰：兩邊相同，才證明登入憑證原樣還原。
+
+2026-12-05 的結果：
+- staging：兩邊 `app`（7880 MB）、`keycloak`（15 MB）、`litellm` 大小相同，`ref.admin_door_plates` 427,562、`keycloak.user_entity` 17、`keycloak.client` 17 完全一致。
+- prod：`app`（6871 MB）、`keycloak`（15 MB）、`litellm`（21 MB）大小相同，`ref.admin_door_plates` 427,562、`keycloak.user_entity` 23、`keycloak.client` 16、OTP 憑證 17 筆完全一致，`keycloak.credential` 的 md5 兩邊相同。暫時 Cluster 的資源限制 1 核／2Gi，演練期間線上 Postgres 沒有重啟、`ContinuousArchiving` 維持 `True`。
+
+`reg.penalty_cases` 這類持續寫入的表，備份之後的新增列不會在還原結果裡，筆數可能略少，不代表壞掉。
 
 ### 6. 清理
 

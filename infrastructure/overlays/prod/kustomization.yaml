@@ -6,6 +6,8 @@ resources:
   - ../../base/network
   - ../../base/datastores
   - ../../base/monitoring
+  - objectstore.yaml
+  - scheduled-backup.yaml
 patches:
   # 注入 chepb-prod priorityClass（value=100），讓 prod datastores（valkey/seaweedfs/
   # chepb-valkey-cache）在節點記憶體壓力下優先於 staging（value=10）存活。修正既有反轉
@@ -36,3 +38,16 @@ patches:
       - op: replace
         path: /spec/resources/requests/memory
         value: 2Gi
+      # 備份與 WAL 歸檔走 Barman Cloud plugin（objectstore.yaml、scheduled-backup.yaml；D28）。
+      # 啟用後 Postgres pod 多一個 plugin sidecar，第一次套用會重建單實例 pod（約 3 分鐘中斷）。
+      # serverName 是 bucket 內的備份目錄名，還原時要指到同一個名字。enabled 明寫成預設值 true：
+      # 不寫的話 CNPG 會把它補進線上物件，Argo 比對判成差異、Cluster 永遠 OutOfSync（staging 實測）。
+      - op: add
+        path: /spec/plugins
+        value:
+          - name: barman-cloud.cloudnative-pg.io
+            enabled: true
+            isWALArchiver: true
+            parameters:
+              barmanObjectName: chepb-postgres-backups
+              serverName: chepb-postgres

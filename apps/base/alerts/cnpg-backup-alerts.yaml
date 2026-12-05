@@ -1,0 +1,45 @@
+# CNPG 備份陳舊度（chepb／chepb-staging）。
+#
+# 指標：Barman Cloud plugin 自己輸出的 barman_cloud_cloudnative_pg_io_last_available_backup_timestamp
+# （最近一次成功備份的完成時間，unix 秒）。⚠ 不能用 CNPG 內建的
+# cnpg_collector_last_available_backup_timestamp：Cluster 改走 plugin 後它不再更新，停在最後一次
+# 內建 barman 備份的時間（staging 實測停在 2026-11-06，plugin 備份完成後仍不動），會讓這條規則
+# 對一個備份正常的 Cluster 永遠告警。
+#
+# 兩個條件任一成立就告警：
+#   1. 最近一次成功備份距今 >54h。ScheduledBackup 每日一次，正常最多約 24h；單次失敗（約 48h）
+#      不該告警，連續兩次沒備份成功才該——閾值 54h（2.25 倍排程間隔）在第三天清晨越線。
+#   2. 有 CNPG 實例在跑，卻沒有任何 plugin 備份指標：這個 Cluster 沒有設定備份（例如 prod
+#      尚未啟用）或 plugin sidecar 掛了。沒有備份本身就是要被看見的狀態。
+# max by (namespace)：failover 後新舊 pod 都有序列，只看最新的一份。
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chepb-cnpg-backup-alerts
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: chepb.backup
+      rules:
+        - alert: CNPGBackupStale
+          expr: |
+            (
+              time() - max by (namespace) (
+                barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace=~"chepb|chepb-staging"}
+              ) > 194400
+            )
+            or
+            (
+              max by (namespace) (cnpg_collector_up{namespace=~"chepb|chepb-staging"})
+              unless on (namespace)
+              max by (namespace) (
+                barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace=~"chepb|chepb-staging"}
+              )
+            )
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "CNPG backup stale or missing ({{ $labels.namespace }})"
+            description: "No successful CNPG backup in namespace {{ $labels.namespace }} for >54h, or no backup metric at all (backup not configured or plugin sidecar down). Check `kubectl -n {{ $labels.namespace }} get backup`, the ScheduledBackup, and `kubectl -n {{ $labels.namespace }} logs chepb-postgres-1 -c plugin-barman-cloud`."

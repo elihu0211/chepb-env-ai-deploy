@@ -1,0 +1,90 @@
+# Unit tests for CNPG backup staleness (cnpg-backup-alerts.yaml → chepb.backup).
+# Run: uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh (CI: promtool-rules job)
+#
+# 指標改用 Barman Cloud plugin 的 barman_cloud_cloudnative_pg_io_last_available_backup_timestamp
+# （最近一次成功備份的 unix 時間）；閾值 54h（194400s）、for 10m，interval 1h。序列值 3600／90000／176400
+# 即 t=1h／25h／49h 的 unix 時間；用重複值而非 `_`，因為缺值會讓序列在 5 分鐘後消失，
+# 測的就不是陳舊度而是 absent。
+#   fresh    每 24h 成功一次 → 距上次成功最長 <24h，全程不得告警。
+#   onefail  t=1h 成功、t=25h 失敗、t=49h 補上 → 距上次成功最長約 48h，單次失敗不得告警。
+#   other    非 chepb 命名空間的陳舊備份不在範圍內，不得告警。
+#   stale    只在 t=1h 成功 → 越過 54h 後告警（第二個測試）。
+#   nobackup 實例在跑（cnpg_collector_up）卻完全沒有 plugin 備份指標 → 10 分鐘後告警（第三個測試）。
+#   舊指標   cnpg_collector_last_available_backup_timestamp 停滯不得影響結果（第四個測試）。
+rule_files:
+  - cnpg-backup-alerts.yaml
+
+evaluation_interval: 1h
+
+tests:
+  - interval: 1h
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="chepb",pod="fresh"}'
+        values: '3600x23 90000x24 176400x24'
+      - series: 'cnpg_collector_up{namespace="chepb",pod="fresh"}'
+        values: '1x72'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="chepb-staging",pod="onefail"}'
+        values: '3600x47 176400x24'
+      - series: 'cnpg_collector_up{namespace="chepb-staging",pod="onefail"}'
+        values: '1x72'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="other",pod="stale"}'
+        values: '3600x72'
+    alert_rule_test:
+      - eval_time: 30h
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 48h
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 70h
+        alertname: CNPGBackupStale
+        exp_alerts: []
+
+  - interval: 1h
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="chepb",pod="stale"}'
+        values: '3600x72'
+      - series: 'cnpg_collector_up{namespace="chepb",pod="stale"}'
+        values: '1x72'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 57h
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels:
+              namespace: chepb
+              severity: warning
+            exp_annotations:
+              summary: "CNPG backup stale or missing (chepb)"
+              description: "No successful CNPG backup in namespace chepb for >54h, or no backup metric at all (backup not configured or plugin sidecar down). Check `kubectl -n chepb get backup`, the ScheduledBackup, and `kubectl -n chepb logs chepb-postgres-1 -c plugin-barman-cloud`."
+
+  - interval: 1h
+    input_series:
+      - series: 'cnpg_collector_up{namespace="chepb",pod="nobackup"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels:
+              namespace: chepb
+              severity: warning
+            exp_annotations:
+              summary: "CNPG backup stale or missing (chepb)"
+              description: "No successful CNPG backup in namespace chepb for >54h, or no backup metric at all (backup not configured or plugin sidecar down). Check `kubectl -n chepb get backup`, the ScheduledBackup, and `kubectl -n chepb logs chepb-postgres-1 -c plugin-barman-cloud`."
+
+  - interval: 1h
+    input_series:
+      # 內建指標停在很久以前（plugin 不更新它），plugin 指標是新的：不得告警。
+      - series: 'cnpg_collector_last_available_backup_timestamp{namespace="chepb-staging",pod="p"}'
+        values: '3600x72'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="chepb-staging",pod="p"}'
+        values: '3600x23 90000x24 176400x24'
+      - series: 'cnpg_collector_up{namespace="chepb-staging",pod="p"}'
+        values: '1x72'
+    alert_rule_test:
+      - eval_time: 70h
+        alertname: CNPGBackupStale
+        exp_alerts: []

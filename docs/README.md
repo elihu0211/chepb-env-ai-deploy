@@ -7,7 +7,7 @@
 | [argocd-repository.md](argocd-repository.md) | 操作指南 | staging、prod：Argo CD 讀取本庫的 deploy key、staging Image Updater 的 registry 憑證 |
 | [github-settings.md](github-settings.md) | 參考 | 倉庫設定：workflow 依賴的 secret（只有 `GHCR_TOKEN`）、ruleset、environment、repo 設定 |
 | [promote-prod.md](promote-prod.md) | 操作指南 | prod：晉升（`prod/v*` tag 與版號）、掃描把關在哪裡、回退、dry-run |
-| [restore-postgres.md](restore-postgres.md) | 操作指南 | staging、prod：還原 Postgres 備份到暫時 Cluster 並比對資料（Barman Cloud plugin，D28），含時間點還原寫法與未演練的範圍 |
+| [restore-postgres.md](restore-postgres.md) | 操作指南 | staging、prod：還原 Postgres 備份到暫時 Cluster 並比對資料（Barman Cloud plugin，D28），含時間點還原（prod 已演練）與未演練的範圍 |
 | [reseal-prod-secret.md](reseal-prod-secret.md) | 操作指南 | staging、prod：更新應用機密並在本機重新封裝 |
 | [one-off-jobs.md](one-off-jobs.md) | 操作指南 | staging、prod：手動建立一次性 Job 與配套 ConfigMap 的生命週期（TTL、`ownerReferences`） |
 | [rename-kb-escaped-documents.md](rename-kb-escaped-documents.md) | 操作指南 | staging、prod：手動還原 `kb.documents` 的逸出檔名（`_E4_B8_83`）與重新解析，含前後 SELECT 驗證 |

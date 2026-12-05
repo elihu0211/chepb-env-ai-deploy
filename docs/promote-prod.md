@@ -96,7 +96,10 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 
 **沒有版本訊號**：`/api/v1/health` 經公網一律 404（`apps/overlays/prod/gateway/httproute-api.yaml`，它會洩露 commit 與依賴狀態，不為這個重開），也沒有測試帳號可登入讀 `/api/v1/auth/me` 的 `X-Build-Commit`（D20），所以只能固定等待後驗證：滾動更新卡住（新 pod 起不來、舊 pod 持續服務）時，smoke 驗到的是舊版而通過。這個缺口由晉升前的 `scripts/ops/check-staging-ready.sh`（兩區跑同一組映像）與上面「在 Argo CD 看目前上線的版本」承擔。
 
-**回退安全**：自動回退把映像與清單都退回晉升前正在上線的那一版（`rollback-prod.sh <晉升前的 tag>`；若曾手動回退再晉升，這與預設的「上一次晉升」不同，後者可能就是當初被退掉的壞版本），資料庫 schema 不退。程式碼庫的 migration 一律 expand/contract（`backend/AGENTS.md`，CI 擋），舊版程式碼能跑在新 schema 上；若這次晉升帶了破壞性 migration（標了 `expand-contract-exempt`），把 `auto_rollback` 取消勾選再晉升。
+**回退安全**：自動回退把映像與清單都退回晉升前正在上線的那一版（`rollback-prod.sh <晉升前的 tag>`；若曾手動回退再晉升，這與預設的「上一次晉升」不同，後者可能就是當初被退掉的壞版本），資料庫 schema 不退。程式碼庫自己的 migration 一律 expand/contract（`backend/AGENTS.md`，CI 擋），舊版程式碼能跑在新 schema 上。下列兩種情況這個前提不成立，晉升時把 `auto_rollback` 取消勾選：
+
+- 這次晉升帶了破壞性 migration（標了 `expand-contract-exempt`）。
+- 帶了第三方元件的資料庫遷移，例如 Keycloak 升版（`decisions.md` D27）：它啟動時自動遷移 realm 與資料表，只往前、不能降回舊 tag，舊版不保證能跑在已遷移的資料庫上，要退只能還原備份。晉升前先確認 Postgres 有剛做的、可還原的備份。
 
 ### 選填設定
 
@@ -104,7 +107,7 @@ smoke test 不需要任何設定就能跑。要調整時：
 
 | 設定 | 用法 |
 |------|------|
-| workflow input `auto_rollback` | 取消勾選＝關掉自動回退（只回報，不回退）；帶破壞性 migration 的晉升用 |
+| workflow input `auto_rollback` | 取消勾選＝關掉自動回退（只回報，不回退）；帶破壞性 migration 或第三方元件資料庫遷移（Keycloak 升版）的晉升用 |
 | repo variables `SMOKE_QA_QUESTION`、`SMOKE_QA_TIMEOUT` | 問答題目、問答逾時秒數（預設 150） |
 
 注意：`qa` 每次是一個真實的 LLM 問答（公民問答的 IP 限流是每分鐘 10 次；一次晉升最多 baseline 2 次＋晉升後約 16 次＋回退後 5 次），請求的 User-Agent 是 `chepb-release-smoke/1.0`，日誌與 Langfuse 可據此過濾。本機驗證：`python3 ci/release/smoke_prod.py run --out /tmp/smoke.json --base-url <網址>`（建議對 staging）。

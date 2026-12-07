@@ -204,10 +204,11 @@ spec:
       # 「每個 Pooler 實例各一份」，所以算式是 instances × 每實例池大小：pooler-rw 2 實例 ×
       # (default_pool_size 10＋reserve 2)＝24、pooler-session 2 實例 × default_pool_size 10＝20，
       # 合計最多 44 條伺服器端連線（Pooler 的 maxSurge 為 0，更新期間也不會超過 2 個實例）。
-      # backend 用 NullPool、不再自帶 client 端連線池，所以此上限與 backend replica 數、HPA
-      # maxReplicas 完全脫鉤。60＝44＋16 的餘裕。調 Pooler 的 instances 或池大小時要回來重算
-      # （pooler-rw.yaml 檔頭有完整算式）。原本 220 是為了容納 backend 兩個各自獨立
-      # 連線池的 worst-case 加總（2026-07-15 稽核），那個前提已隨連線池一併移除。
+      # backend web 行程自帶的 client 端連線池只連到 PgBouncer，伺服器端連線仍受 Pooler 的
+      # 池大小限制，所以此上限與 backend replica 數、maxReplicaCount 脫鉤。60＝44＋16 的餘裕。
+      # 調 Pooler 的 instances 或池大小時要回來重算（pooler-rw.yaml 檔頭有完整算式）。原本 220
+      # 是為了容納 backend 兩個各自獨立連線池的 worst-case 加總（2026-07-15 稽核），client 端池
+      # 的大小已不再決定伺服器端連線數。
       - name: app
         ensure: present
         login: true

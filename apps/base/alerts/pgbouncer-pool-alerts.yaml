@@ -9,8 +9,9 @@ spec:
   groups:
     - name: chepb.pgbouncer
       rules:
-        # 兩條 Pooler 車道（transaction／session）是應用程式碰得到 Postgres 的唯一入口，
-        # backend 又用 NullPool、不自帶連線池——池滿時沒有第二道緩衝，client 直接排隊。
+        # 兩條 Pooler 車道（transaction／session）是應用程式碰得到 Postgres 的唯一入口。
+        # backend web 行程的 client 端連線池是第一道緩衝，SQLAlchemy 池等 10 秒拿不到連線就
+        # 報錯；CronJob 與 controller 用 NullPool，池滿時直接在 PgBouncer 排隊。
         # 2026-10-31 重構上線後的基線：prod 一小時內 cl_waiting／maxwait 全為 0、後端連線
         # 同時最多約 5 條（pool 上限 20）。以下門檻是「偏離基線」的警訊，不是容量預測。
         #

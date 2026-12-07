@@ -155,6 +155,13 @@ spec:
       #   - 原本用一次性 Job + argocd.argoproj.io/hook: Skip，需人工 kubectl create job
       #     觸發才會寫入 DB；改走 initContainer 後隨每次 backend rollout 自動套用最新
       #     seed（severity-amount-tiers-seed.yaml），不再需要人工介入
+      #
+      # 記憶體不能按「幾筆 YAML」估。`python -m chepb.cli.*` 會先執行 cli/__init__.py 的
+      # configure_runtime()，模組層就載入 LangChain LLM client。2026-12-07
+      # bk-94a0d0b8bd5439b2 在 128Mi 上限被 OOMKill（exit 137），staging 與 prod 的
+      # rollout 都停在這支 init；同一映像的 run-migrations（256Mi，同樣會
+      # configure_runtime）可以跑完。上限放到 512Mi，留給 ORM registry 與這支 CLI
+      # 自己的 import。CPU request 維持 20m：HPA maxReplicas=4 時會乘上去。
       - name: ingest-severity-amount-tiers
         image: backend
         imagePullPolicy: IfNotPresent
@@ -186,16 +193,13 @@ spec:
         - secretRef:
             name: chepb-infra-secret
             optional: true
-        # 只是一次幾筆 YAML → upsert 的輕量操作（跟 wait-for-postgres 同量級，
-        # 遠比 run-migrations 輕），request 刻意壓低——HPA maxReplicas=4 下每加
-        # 100m 會乘 4 倍吃掉節點 CPU 預算。
         resources:
           requests:
             cpu: 20m
-            memory: 64Mi
+            memory: 128Mi
           limits:
             cpu: 100m
-            memory: 128Mi
+            memory: 512Mi
         volumeMounts:
         - mountPath: /tmp
           name: tmp

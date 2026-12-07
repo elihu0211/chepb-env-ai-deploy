@@ -7,6 +7,7 @@
 #   Postgres 全域：max_connections 320，三個 role 加總的理論上限 44 + 10 + 24 = 78
 # reserve 取 2 而非對半的 2.5：整數，且 3 會讓 litellm 到 26 > 25，被 Postgres 以
 # too many connections for role 拒絕。
+# client 端連線預算（應用程式 → PgBouncer）的算式在下方 parameters.max_client_conn 的註解。
 # 滾動更新用 maxSurge 0／maxUnavailable 1（見 deploymentStrategy）：任何時刻最多 2 個
 # 行程，上面的算式在更新期間也成立，不需要再為新舊行程並存另留餘裕。
 #
@@ -48,12 +49,19 @@ spec:
     poolMode: transaction
     parameters:
       # Clients queued rather than rejected when pool is full。這是**每實例**的 client 端硬上限，
-      # 超過直接拒絕：backend 每 pod 最多 70 條（2 workers × (SQLAlchemy 10+10 + checkpointer 15)，
-      # 見 backend/src/chepb/platform/db/engine.py）× HPA maxReplicas 4 = 280，其餘留給走 pooler 的
-      # CronJob。Service 依連線輪流分到兩個實例，平均各約一半，但單一實例要能獨自接下全部
-      # （另一個實例重啟時），所以每實例仍留 400，不隨 instances 減半。調 workers／pool 大小／
-      # maxReplicas 時要回來重算。staging 共用此值，不另覆寫。
-      max_client_conn: "400"
+      # 超過直接拒絕。backend web 行程每 pod 最多 60 條：2 workers × (SQLAlchemy 10+10 +
+      # checkpointer 0..10)，見應用倉 backend/src/chepb/platform/db/engine.py 與
+      # backend/src/chepb/shared/infrastructure/postgres/checkpointer.py。副本數由 KEDA
+      # ScaledObject 控制，maxReplicaCount 6（staging 覆寫為 4），滾動更新 maxSurge 1，最多
+      # 7 個 pod，合計 420。其餘 80 條留給同樣走本 Pooler 的 CronJob、controller、parse worker
+      # （皆 NullPool）與 litellm（2 副本 × database_connection_pool_limit 15）。
+      # 終止中、仍在排空的舊 pod（terminationGracePeriodSeconds 360）不算在 maxSurge 內，
+      # 滾動更新期間實際 pod 數可能短暫超過 7，這部分沒有算進 420。
+      # Service 依連線輪流分到兩個實例，平均各約一半，但單一實例要能獨自接下全部
+      # （另一個實例重啟時），所以每實例都給 500，不隨 instances 減半。PgBouncer 容器的
+      # ulimit -n 是 1048576，檔案描述子不是限制。調 workers／pool 大小／maxReplicaCount
+      # 時要回來重算。staging 共用此值，不另覆寫。
+      max_client_conn: "500"
       # 每實例、每個 (database, user) 持有的真實 postgres 連線上限；兩個實例合計
       # 2 × (10 + 2) = 24，見檔頭的連線預算。2026-11-05 由單實例的 20／5 對半。
       # 注意總量沒有增加：prod 的 app 池過去 10 天有 4 個小時 cl_waiting 衝到 15～59、maxwait 最長
@@ -63,9 +71,10 @@ spec:
       reserve_pool_size: "2"
       # 池滿時 client 排隊的上限。未設時退回 PgBouncer 預設 120 秒——比 app 角色的
       # statement_timeout（15s）長得多，而且排隊時間不算在 statement_timeout 裡，
-      # 池被慢查詢塞滿時，互動請求會卡兩分鐘才失敗。client 端不再有自己的連線池可以
-      # 提早逾時（見 backend/src/chepb/platform/db/engine.py），所以排隊上限放在這裡：
-      # 10 秒內拿不到後端連線就明確失敗（PgBouncer 回 query_wait_timeout 錯誤）。
+      # 池被慢查詢塞滿時，互動請求會卡兩分鐘才失敗。10 秒內拿不到後端連線就明確失敗
+      # （PgBouncer 回 query_wait_timeout 錯誤）。backend web 行程的 SQLAlchemy 池另有
+      # pool_timeout 10 秒（與此值相同），管的是等 client 端池空出連線；本值管的是在
+      # PgBouncer 排隊等後端連線，NullPool 的 CronJob／controller 只有這一道上限。
       query_wait_timeout: "10"
       # Release idle server connections after 10 min (prevents postgres idle pile-up)
       server_idle_timeout: "600"

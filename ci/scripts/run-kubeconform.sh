@@ -11,14 +11,13 @@
 # yannh/kubernetes-json-schema 與 datreeio/CRDs-catalog 的 master/main branch 都已超過，
 # jsdelivr 對這兩個 repo 的**所有**檔案一律回 403（非 404，cascade 直接中止，
 # 連「這個 CRD 兩邊都沒有」的正常 skip 路徑都碰不到）。這不是 CDN 短暫抖動，是永久性
-# 上游破圖；本地驗證仍全綠（ci/schemas/ 已 vendor 對照本 repo 目前 46 種
-# resource kind 需要的 44 份 schema，git clone --sparse 直接拷自 yannh/CRDs-catalog
-# 對應目錄，非手刻）。
+# 上游破圖；本地驗證仍全綠（ci/schemas/ 已 vendor 本 repo 清單用到的 schema，
+# 直接拷自 yannh／CRDs-catalog 對應目錄，非手刻）。
 #
 # 對策：schema-location 第一擊改走本地 vendor（0 網路依賴、驗證從 >12 分鐘降回秒級），
 # jsdelivr 保留在 cascade 最後當 fallback——只影響「本 repo 未來新增、尚未 vendor 的
-# resource kind」，不影響現有 46 種。cascade 沒吃到本地既有檔案時才會摸到這兩個依然
-# 403 的 CDN location，此時沿用既有的 Invalid:0→pass 容錯（見下）。
+# resource kind」。cascade 沒吃到本地既有檔案時才會摸到這兩個依然 403 的 CDN
+# location，此時沿用既有的 Invalid:0→pass 容錯（見下）。
 #
 # TWCC egress 不穩定性（歷史脈絡，vendor 後已不影響現有 kind，new kind 仍可能撞到）：
 #   - raw.githubusercontent.com：偶爾把回應汙染成 400（非 404），使 cascade 中止
@@ -33,7 +32,7 @@
 # 長期：新增 resource kind 時把 schema vendor 進 ci/schemas/（見 ci/schemas/README.md），不依賴 CDN。
 #
 # schema-location 順序＝本地 vendor 先（core 後 CRD）、CDN 殿後：
-#   - 本 repo 目前用到的 46 種 resource kind 中 44 種已 vendor → 本地 200，0 網路
+#   - 已 vendor 的 resource kind → 本地 200，0 網路
 #   - 兩個 vendor 目錄都沒有的 kind（CustomResourceDefinition 本體、
 #     ProxySettingsPolicy——yannh／CRDs-catalog 上游本來就沒有這兩個 schema，
 #     見 vendor 時的比對紀錄）→ fallthrough 到 CDN，一樣兩個 404

@@ -91,10 +91,11 @@
       "enabled": false
     },
     {
-      "description": "CNPG PostGIS 映像（ImageCatalog）只認浮動 tag `MM.mm-X.Y.Z-TYPE-OS`：PG minor 與 PostGIS 版本都參與比較，TYPE-OS 不變",
+      "description": "CNPG PostGIS 映像（ImageCatalog）只認浮動 tag `MM.mm-X.Y.Z-TYPE-OS`：PG minor 與 PostGIS 版本都參與比較，TYPE-OS 不變；PostGIS 大版本不自動提（停在 3.x）",
       "matchManagers": ["kubernetes"],
       "matchPackageNames": ["ghcr.io/cloudnative-pg/postgis"],
-      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)-(?<patch>\\d+)\\.(?<build>\\d+)\\.(?<revision>\\d+)-(?<compatibility>(?:minimal|standard|system)-[a-z]+)$"
+      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)-(?<patch>\\d+)\\.(?<build>\\d+)\\.(?<revision>\\d+)-(?<compatibility>(?:minimal|standard|system)-[a-z]+)$",
+      "allowedVersions": "/^\\d+\\.\\d+-3\\./"
     },
     {
       "description": "PG 大版本要 pg_upgrade，不自動提",
@@ -108,13 +109,15 @@
       "matchPackageNames": ["ghcr.io/cloudnative-pg/postgis"],
       "groupName": "CNPG PostGIS",
       "automerge": true,
+      // ghcr 沒有發布時間，沿用全域值會永遠 pending；把關的是契約守門（app 要先測過同一張映像）。
+      "minimumReleaseAge": null,
       "rebaseWhen": "behind-base-branch"
     },
     {
-      "description": "postgis version 那側不分 major 分支：PostGIS 大版本在這裡是 major、在映像 tag 是 patch，分開會拆成兩個永遠過不了守門的 PR（PG major 已由 extractVersion 的 ^18 排除）。不釘 digest：X.Y.Z 不是真的 tag，查不到 digest 時 Renovate 會丟掉這筆更新",
+      "description": "postgis version 那側與映像側一樣停在 3.x，兩側放寬要一起改。不釘 digest：X.Y.Z 不是真的 tag，查不到 digest 時 Renovate 會丟掉這筆更新",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["ghcr.io/cloudnative-pg/postgis"],
-      "separateMajorMinor": false,
+      "allowedVersions": "/^3\\./",
       "pinDigests": false
     },
     {

@@ -18,8 +18,8 @@ spec:
   # 變體 standard：system 已棄用，備份走 Barman Cloud plugin（sidecar），不需要映像內的 barman-cloud。
   # 勿改 minimal：它沒有 en_US.utf8，而 lc_messages／lc_monetary 是 en_US.utf8，現有 DB 啟動即 FATAL。
   # 2026-12-08 由 18.6-3.6.4-standard-bookworm 換成 18.7-3.7.0-standard-trixie：
-  # · 換 trixie 為了 GEOS ≥ 3.12：bookworm 是 3.11，沒有 ST_CoverageSimplify（應用用它簡化行政區界線、
-  #   不讓相鄰鄉鎮重疊）；新映像 GEOS 3.15.1、PROJ 9.9、pgvector 0.8.7（本機實測）。
+  # · 換 trixie 為了 GEOS ≥ 3.14：應用用 ST_CoverageClean（需 3.14）與 ST_CoverageSimplify（需 3.12），
+  #   bookworm 只有 3.11；新映像 GEOS 3.15.1、PROJ 9.9、pgvector 0.8.7（本機實測）。
   # · glibc 2.36→2.41 不影響排序：兩區所有資料庫 collation／ctype 皆為 C。
   # · PG 18.6→18.7 同 major，換映像重啟即可，不需 pg_upgrade。
   # · PostGIS 3.6.4→3.7.0：換映像只換 .so；DB 內的 extension 靠 database-app.yaml 的 version 讓 operator

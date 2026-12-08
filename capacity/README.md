@@ -1,38 +1,83 @@
-# Cluster capacity profiles
+# 叢集容量設定
 
-叢集容量的單一真實來源（SSOT）。單節點叢集的 allocatable、系統保留量與 ResourceQuota 不寫進各 overlay 當第二份真相：旋鈕只放在本目錄的 `ClusterCapacityProfile`，manifest 必須與 profile 推導的結果一致，由門禁驗算。
+給調整節點規格或工作負載資源的人。每個叢集一份 `ClusterCapacityProfile`（`<cluster>.yaml`），是容量的唯一來源；ResourceQuota 由它推導，門禁驗算。
 
 [← chepb-deploy](../README.md)
 
-每個叢集一份 profile（`<cluster>.yaml`）。profile 描述節點 allocatable、系統保留量、同節點其他 namespace 的預留量；正式叢集另含資料碟大小與 PVC 宣告上限。
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    node["節點 allocatable"] --> profile["capacity/&lt;cluster&gt;.yaml"]
+    profile --> gate["check-*-quota-headroom.py"]
+    manifests["清單的 requests 與副本上限"] --> gate
+    gate -->|"--write"| quota["ResourceQuota hard"]
+    manifests --> pvc["check-prod-pvc-capacity.py"]
+    profile --> pvc
+```
 
-## 設計原則
+## 欄位
 
-- **Memory**：`requests` 是排程真值；ResourceQuota 只追 `requests`，不設 `limits.*` hard。
-- **CPU**：ResourceQuota 只追 `requests.cpu`，不設 `limits.cpu` hard，避免 CFS 節流。
+| 欄位 | 意義 |
+|------|------|
+| `allocatable` | 節點實際可分配的 CPU 與記憶體（不是廠商規格） |
+| `systemSlack` | 保留給系統的餘量 |
+| `siblingSteady` | 同節點其他 namespace 的常態用量 |
+| `embedding` | 嵌入推論的核心與執行緒預算 |
+| `dataDisk.size` | 資料碟實體大小 |
+| `dataDisk.declaredPvcCeiling` | PVC 宣告總量上限 |
 
-## 調整容量
+欄位以各 profile 實際內容為準。
 
-1. 雲端控制台升規，或調整 workload 的 `requests`。
-2. 取得節點 allocatable（用 allocatable，不是廠商標示的規格）：
+## 原則
+
+| 資源 | 規則 |
+|------|------|
+| 記憶體 | `requests` 是排程依據；ResourceQuota 只限 `requests`，不設 `limits` |
+| CPU | 同上，不設 `limits.cpu`，避免節流 |
+| PVC | local-path 不強制容量，所有 PVC 與映像共用資料碟；上限只能在同一個 PR 提高並說明理由，用量下降時同步調低 |
+
+不手改 ResourceQuota 或 live 的 PVC 大小。
+
+## 節點擴充後同步
+
+腳本讀取節點 allocatable，更新 profile 與配額：
+
+```bash
+scripts/ops/sync-node-capacity.sh <staging|prod> context <kubectl-context>
+```
+
+只能 SSH 進主機時：
+
+```bash
+scripts/ops/sync-node-capacity.sh <staging|prod> ssh <ssh-host>
+```
+
+## 手動調整
+
+1. 查 allocatable：
 
    ```bash
    kubectl get node -o jsonpath='{.status.allocatable.cpu}{" "}{.status.allocatable.memory}{"\n"}'
    ```
 
-3. **只改**對應的 profile。
-4. 執行門禁；ResourceQuota 的 `hard` 是推導產物，由門禁的 `--write` 寫回，不要手改：
+2. 改 profile，或改工作負載的 requests。
+3. 寫回配額並檢查：
 
    ```bash
-   python3 ci/scripts/check-prod-quota-headroom.py --write      # prod 叢集
-   python3 ci/scripts/check-staging-quota-headroom.py --write   # staging 叢集
-   python3 ci/scripts/check-prod-pvc-capacity.py                # PVC 宣告總量 vs 資料碟
+   python3 ci/scripts/check-prod-quota-headroom.py --write
    ```
 
-5. 門禁綠燈後合入。
+   ```bash
+   python3 ci/scripts/check-staging-quota-headroom.py --write
+   ```
 
-## 資料碟與 PVC 宣告
+   ```bash
+   python3 ci/scripts/check-prod-pvc-capacity.py
+   ```
 
-local-path 不強制容量，PVC 的宣告值只是帳面數字，所有 PVC 與映像共用同一顆資料碟。`dataDisk.size` 是資料碟實體大小，`dataDisk.declaredPvcCeiling` 是 PVC 宣告總量的**債務上限**：`check-prod-pvc-capacity.py` 從 git 推導宣告總量，超過上限即失敗。上限凍結現況、不是容量目標，只能在同一支 PR 內提高並說明理由；宣告總量下降時同步調低。
+4. 以 PR 合併。
 
-不要旁路手調 ResourceQuota 或 PVC 大小，也不要在文件裡寫死容量數字。
+離線模擬新容量時，用環境變數 `CHEPB_NODE_ALLOCATABLE_CPU`、`CHEPB_NODE_ALLOCATABLE_MEM` 覆寫 profile 值。

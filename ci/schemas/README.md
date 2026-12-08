@@ -1,22 +1,60 @@
-# Vendored kubeconform schemas
+# kubeconform 本地 schema
 
-`kubeconform` 驗證 manifest 用的 JSON schema 本地副本，讓驗證不依賴外部 CDN 或匿名限流的來源。
+給遇到 schema 錯誤或升級 CRD 的人。本地副本讓驗證不依賴外部 CDN 與匿名限流。
 
 [← chepb-deploy](../../README.md)
 
+## 查找順序
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    r["資源"] --> core["core/"] --> crds["crds/"] --> cdn["上游 CDN"] --> skip["都沒有：略過"]
+```
+
+順序與參數以 [`run-kubeconform.sh`](../scripts/run-kubeconform.sh) 為準。
+
+## 來源
+
 | 目錄 | 來源 |
 |------|------|
-| `core/` | [`yannh/kubernetes-json-schema`](https://github.com/yannh/kubernetes-json-schema) 的 `<版本>-standalone-strict/`，版本與 `ci/scripts/run-kubeconform.sh` 的 `-kubernetes-version` 一致 |
-| `crds/` | [`datreeio/CRDs-catalog`](https://github.com/datreeio/CRDs-catalog) 對應 group 的目錄；例外見下表 |
-| `crds/argocd-image-updater.argoproj.io/` | staging-server 叢集上安裝的 CRD（catalog 版本比叢集舊，缺 `spec.namespace`），重建方式見下 |
-| `crds/argoproj.io/application_v1alpha1.json`、`applicationset_v1alpha1.json` | 叢集上安裝的 Argo CD CRD（catalog 版本缺 `tagPrefix`），重建方式同下，CRD 名稱換成 `applications.argoproj.io`／`applicationsets.argoproj.io`，context 用 `twcc-prod` |
+| `core/` | [`yannh/kubernetes-json-schema`](https://github.com/yannh/kubernetes-json-schema) 的 `<版本>-standalone-strict/`，版本同 `-kubernetes-version` |
+| `crds/` | [`datreeio/CRDs-catalog`](https://github.com/datreeio/CRDs-catalog) |
+| `crds/argocd-image-updater.argoproj.io/` | 叢集安裝的 CRD（catalog 版本落後） |
+| `crds/argoproj.io/` 的 `application`、`applicationset` | 叢集安裝的 CRD（catalog 缺 `tagPrefix`） |
 
-檔名與內容須與上游逐位元相同，以 `git clone --sparse` 直接拷貝，不手寫。
+取自上游的檔案逐位元相同，不手寫。
 
-`imageupdater_v1alpha1.json` 由叢集的 CRD 產生（Image Updater 由 cluster-deploy 安裝，升級後重建）：取 `v1alpha1` 的 `openAPIV3Schema`，對有 `properties`、未標 `x-kubernetes-preserve-unknown-fields` 的 object 補 `additionalProperties: false`（與 catalog 的 strict 轉換相同）：
+## 新增 schema
+
+`run-kubeconform.sh` 的 `Errors:` 會列出缺少的 schema URL 與檔名。
+
+核心資源：
 
 ```bash
-kubectl --context default get crd imageupdaters.argocd-image-updater.argoproj.io -o json | python3 -c '
+git clone --depth 1 --filter=blob:none --sparse https://github.com/yannh/kubernetes-json-schema.git /tmp/kc-schema-src
+git -C /tmp/kc-schema-src sparse-checkout set <版本>-standalone-strict
+cp /tmp/kc-schema-src/<版本>-standalone-strict/<kind>-<group>-<version>.json ci/schemas/core/
+```
+
+CRD：
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/datreeio/CRDs-catalog.git /tmp/crds-catalog-src
+git -C /tmp/crds-catalog-src sparse-checkout set <full.group.name>
+mkdir -p ci/schemas/crds/<full.group.name>
+cp /tmp/crds-catalog-src/<full.group.name>/<kind>_<version>.json ci/schemas/crds/<full.group.name>/
+```
+
+## 由叢集 CRD 重建
+
+operator 升版後重建。轉換與 catalog 的 strict 模式相同：有 `properties` 的 object 補 `additionalProperties: false`。Argo CD 的兩個 CRD 改 `kubectl get crd` 的名稱與輸出路徑即可（`applications.argoproj.io`、`applicationsets.argoproj.io`，context `twcc-prod`）。
+
+```bash
+kubectl --context envcite-staging get crd imageupdaters.argocd-image-updater.argoproj.io -o json | python3 -c '
 import json, sys
 def strict(s):
     if isinstance(s, dict):
@@ -32,7 +70,7 @@ json.dump(strict(v["schema"]["openAPIV3Schema"]), sys.stdout, indent=2, ensure_a
 ' > ci/schemas/crds/argocd-image-updater.argoproj.io/imageupdater_v1alpha1.json
 ```
 
-`applicationset_v1alpha1.json` 以同樣方式從叢集的 CRD 重建後，要刪掉 SCM provider／pull request generator 的舊託管平台子結構（本庫不用；repo 內不留該平台字樣，由 `ci/scripts/check-no-legacy-platform.py` 守門）。刪除後 ApplicationSet 若用到該 generator，kubeconform 會報未知欄位：
+`applicationset` 重建後，要移除本庫不用的舊託管平台子結構（`check-no-legacy-platform.py` 禁止該字樣）；之後若用到該 generator，kubeconform 會報未知欄位：
 
 ```bash
 python3 - ci/schemas/crds/argoproj.io/applicationset_v1alpha1.json <<'PY'
@@ -47,27 +85,3 @@ d = json.load(open(sys.argv[1])); strip(d)
 open(sys.argv[1], "w").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
 PY
 ```
-
-`ci/scripts/run-kubeconform.sh` 的 schema 查找順序是本地優先、CDN 殿後；本地與 CDN 都沒有 schema 的 resource kind 會被略過，不影響 `Invalid:` 計數。
-
-## 新增 resource kind 的 schema
-
-變更引入新的 CRD 或 resource kind，使 `run-kubeconform.sh` 出現新的 `Errors:`（manifest 本身沒錯，只是本地沒有該 schema）時：
-
-```bash
-# 核心 Kubernetes 資源：從 yannh 拷貝
-git clone --depth 1 --filter=blob:none --sparse \
-  https://github.com/yannh/kubernetes-json-schema.git /tmp/kc-schema-src
-git -C /tmp/kc-schema-src sparse-checkout set <版本>-standalone-strict
-# 檔名：{kind 小寫}-{group 第一段}-{version}.json；core v1 無 group 時省略 group 段，例：configmap-v1.json
-cp /tmp/kc-schema-src/<版本>-standalone-strict/<kind>-<group>-<version>.json ci/schemas/core/
-
-# CRD：從 CRDs-catalog 拷貝
-git clone --depth 1 --filter=blob:none --sparse \
-  https://github.com/datreeio/CRDs-catalog.git /tmp/crds-catalog-src
-git -C /tmp/crds-catalog-src sparse-checkout set <full.group.name>
-mkdir -p ci/schemas/crds/<full.group.name>
-cp /tmp/crds-catalog-src/<full.group.name>/<kind 小寫>_<version>.json ci/schemas/crds/<full.group.name>/
-```
-
-不確定確切檔名時，執行 `sh ci/scripts/run-kubeconform.sh rendered/`，`Errors:` 訊息會列出完整的 schema URL（含檔名）。

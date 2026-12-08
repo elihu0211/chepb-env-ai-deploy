@@ -5,23 +5,38 @@ applies-to: staging, prod
 
 # 手動建立一次性 Job
 
-適用於不經 Argo CD、也不是 CronJob 排程產生的 Job（backfill、驗證、診斷）。完成的 Job 與 pod 物件會一直釘住映像（單張 backend 映像 4.4～6GB）和 quota，所以生命週期要在建立時就交給 k8s 自己處理。理由與退役 `stale-job-reaper` 的條件見 [decisions.md](decisions.md) D15。
+給執行 backfill、驗證、診斷的維運者：適用於不經 Argo CD、也不是排程產生的 Job。完成的 Job 與 pod 會持續佔用映像與 quota，生命週期要在建立時就交給 Kubernetes（[D15](decisions.md)）。
 
-## 規則
+[← 文件索引](README.md)
 
-| 建法 | Job | 配套 ConfigMap |
-|------|-----|----------------|
-| `kubectl create job --from=cronjob/X` 原樣使用 | 不加 `ttlSecondsAfterFinished`：owner 是該 CronJob，由它的 `successfulJobsHistoryLimit`／`failedJobsHistoryLimit` 治理（`check-cronjob-lifecycle-safety.py` 禁止兩者並存） | 無 |
-| 沒有 owner（自寫 manifest，或 `--from` 之後摘掉 `ownerReferences`） | 必帶 `spec.ttlSecondsAfterFinished`（≤86400，隔天還能查 log）與 `spec.activeDeadlineSeconds`（≤604800） | `ownerReferences` 指向該 Job |
+## 判斷規則
 
-有 owner 的資源，Argo CD 不算孤兒，Job 被 TTL 回收時 k8s GC 連帶刪除。`activeDeadlineSeconds` 是卡在 Init 或拉不到映像時的安全網，不是調校值：取你預期時長的數倍，沒概念就用上限 604800，別把例行排程的短牆鐘上限複製過來（砍到進度正常的長跑，已經害過一次）。
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TD
+    q{"Job 有 CronJob owner？"}
+    q -->|"有：--from=cronjob 原樣建立"| a["不加 TTL<br/>由 history limit 回收"]
+    q -->|"沒有：自寫或摘掉 owner"| b["帶 TTL 與 activeDeadlineSeconds"]
+    b --> c{"需要配套 ConfigMap？"}
+    c -->|"是"| d["ownerReferences 指向該 Job"]
+```
 
-## 沒有 owner 的 Job 加配套 ConfigMap
+| 欄位（無 owner 時） | 上限 | 用意 |
+|---------------------|------|------|
+| `spec.ttlSecondsAfterFinished` | 86400 | 隔天仍能查 log |
+| `spec.activeDeadlineSeconds` | 604800 | 卡在 Init 或拉不到映像時的安全網；取預期時長的數倍 |
 
-ConfigMap 要在 Job 之後建，因為 `ownerReferences` 需要 Job 的 uid。pod 在 ConfigMap 出現前停在 `ContainerCreating`，kubelet 會自動重試掛載，不會失敗。
+`activeDeadlineSeconds` 不是調校值：不要沿用排程任務的短上限，否則會中斷正常的長時間作業。
+
+## 配套 ConfigMap
+
+`ownerReferences` 需要 Job 的 uid，所以 ConfigMap 在 Job 之後建；pod 會停在 `ContainerCreating` 直到掛載成功。
 
 ```bash
-kubectl -n "$NS" apply -f job.yaml          # job.yaml 內有 spec.ttlSecondsAfterFinished
+kubectl -n "$NS" apply -f job.yaml
 JOB_UID=$(kubectl -n "$NS" get job "$JOB" -o jsonpath='{.metadata.uid}')
 kubectl -n "$NS" create configmap "$JOB-code" --from-file=<檔案> --dry-run=client -o json \
   | jq --arg n "$JOB" --arg u "$JOB_UID" \
@@ -29,9 +44,14 @@ kubectl -n "$NS" create configmap "$JOB-code" --from-file=<檔案> --dry-run=cli
   | kubectl -n "$NS" create -f -
 ```
 
-已經做好這兩件事的腳本：
+## 現成腳本
 
-- `scripts/ops/run-golden-eval.sh`：摘掉 CronJob owner 後補 `activeDeadlineSeconds: 604800`，沿用範本的 TTL；`--overlay-file` 的 ConfigMap 掛 Job 為 owner。
-- `scripts/ops/run-manual-penalty-sync.sh`：dry-run 產出後補 `ttlSecondsAfterFinished: 86400` 再 apply。
-- `scripts/ops/job-force-sync-moj.yaml`：自帶 `ttlSecondsAfterFinished` 與 `activeDeadlineSeconds`。
-- `scripts/ops/job-rename-kb-escaped-documents.yaml` 與 `run-rename-kb-escaped-documents.sh`：自帶 TTL 與上限；預設乾跑，`--apply` 要輸入 namespace 確認（[rename-kb-escaped-documents.md](rename-kb-escaped-documents.md)）。
+| 腳本（`scripts/ops/`） | 建法 |
+|------------------------|------|
+| `run-golden-eval.sh` | 由 CronJob 範本建立後摘掉 owner，補上限；ConfigMap 掛 Job |
+| `run-manual-penalty-sync.sh` | 由 CronJob 建立，另加 TTL |
+| `run-manual-kg-extraction.sh`、`run-manual-interpretation-skos-reprocess.sh` | 由 CronJob 建立 |
+| `run-force-sync-moj.sh` | 用 `job-force-sync-moj.yaml`，自帶 TTL 與上限 |
+| `run-rename-kb-escaped-documents.sh` | 自帶 TTL 與上限，預設乾跑（[說明](rename-kb-escaped-documents.md)） |
+
+各腳本參數見檔頭。**一律明確指定 context**，不依賴 `current-context`。

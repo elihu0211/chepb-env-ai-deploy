@@ -3,31 +3,75 @@ type: how-to
 applies-to: staging, prod
 ---
 
-# 更新應用機密並重新封裝（本機）
+# 更新應用機密並重新封裝
 
-`apps/overlays/<env>/sealed-secrets/.env.<env>.enc`（SOPS 加密）是 `chepb-app-secret`、`litellm-api-key-secret` 的來源。人只編輯加密來源，再**在本機**重新封裝成 SealedSecret、一起提交；CI 不碰 age 私鑰，也不封裝（[decisions.md](decisions.md) D22）。staging 追 `main`，合併即同步；prod 追 `prod/v*` tag，新的 SealedSecret 在下一次晉升才上線（[promote-prod.md](promote-prod.md)）。
+給要修改 `chepb-app-secret`、`litellm-api-key-secret` 的維運者。兩者的唯一編輯點是 `apps/overlays/<env>/sealed-secrets/.env.<env>.enc`（SOPS 加密）；CI 不持有 age 私鑰、不封裝（[D22](decisions.md)）。
+
+[← 文件索引](README.md)
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    edit["sops 編輯 .env.&lt;env&gt;.enc"] --> seal["reseal-secrets.sh"]
+    seal --> a["chepb-app-secret.yaml"]
+    seal -->|"只含 LLM_API_KEY"| l["litellm-api-key-secret.yaml"]
+    a --> pr["同一個 PR"]
+    l --> pr
+    pr --> s["staging：合併即同步"]
+    pr --> p["prod：下一次晉升"]
+```
 
 ## 前提
 
-| 項目 | 說明 |
+| 項目 | 需求 |
 |------|------|
 | 工具 | `sops`、`age`、`kubeseal`、`kubectl`、`curl` |
-| age 私鑰 | `~/.config/sops/age/chepb-secrets.txt`（兩區同一把，`.sops.yaml` 只有一個 recipient）；要放別處就設 `SOPS_AGE_KEY_FILE` |
-| staging 憑證 | 腳本從公開 URL 取 sealed-secrets 的公鑰憑證，不需要 kube context |
-| prod 憑證 | 腳本以 `kubeseal --fetch-cert --context twcc-prod` 現取，需要 `twcc-prod` context（管理連線走 Tailscale） |
+| age 私鑰 | `~/.config/sops/age/chepb-secrets.txt`，或以 `SOPS_AGE_KEY_FILE` 指定 |
+| staging 公鑰憑證 | 腳本從公開 URL 取得 |
+| prod 公鑰憑證 | 腳本經 `twcc-prod` context 現取（管理網路） |
 
-公鑰憑證不是機密。controller 每 30 天換新金鑰並保留舊的，用較舊的憑證封裝仍解得開。
+公鑰憑證不是機密；controller 換發金鑰時保留舊金鑰，既有密文仍可解。
 
-## 更新機密
+## 步驟
 
-1. 開分支與 worktree（`main` 不直接改）。
-2. 編輯來源檔：`sops apps/overlays/<env>/sealed-secrets/.env.<env>.enc`。
-3. 重新封裝：`bash scripts/ops/reseal-secrets.sh <env>`（不帶參數＝兩區都封）。某個環境取不到憑證時，那個環境明確失敗、不動它的輸出檔，不會拿別區的憑證頂替。
-4. 檢查 `git diff --stat`：應該只有 `.env.<env>.enc`、`chepb-app-secret.yaml`、`litellm-api-key-secret.yaml`。**來源與封裝結果要在同一個 PR**：沒有任何守門會比對兩者是否一致（`check-sealedsecret-encrypteddata.py` 只驗密文格式），只改了 `.enc` 而沒重封，叢集就一直是舊值。
-5. 開 PR，`ci-ok` 綠燈後合併。staging 隨 `main` 同步；prod 在下一次 `promote-prod` 上線（映像沒變時就是只發清單變更）。
-6. 確認 Secret 已更新：
+1. 建分支。
+2. 編輯來源：
+
+   ```bash
+   sops apps/overlays/<env>/sealed-secrets/.env.<env>.enc
+   ```
+
+3. 重新封裝（不帶參數＝兩區）：
+
+   ```bash
+   bash scripts/ops/reseal-secrets.sh <env>
+   ```
+
+4. 檢查 diff：
+
+   ```bash
+   git diff --stat
+   ```
+
+   應只有 `.env.<env>.enc` 與兩個 SealedSecret。
+
+5. 開 PR，`ci-ok` 通過後合併。
+6. prod 需要晉升（[promote-prod.md](promote-prod.md)）。
+7. 確認已解封（prod 範例）：
 
    ```bash
    kubectl --context twcc-prod -n chepb get sealedsecret chepb-app-secret \
      -o jsonpath='{.status.conditions[?(@.type=="Synced")].status}{"\n"}'
    ```
+
+## 疑難排解
+
+| 症狀 | 原因 | 處置 |
+|------|------|------|
+| 叢集仍是舊值 | 只改了 `.enc`、沒重新封裝（沒有守門比對兩者） | 重跑步驟 3，一起提交 |
+| 某環境失敗、其輸出檔沒變 | 取不到該環境的公鑰憑證 | 修好連線後只重跑該環境 |
+| 腳本回報缺 `LLM_API_KEY` | 來源檔少了該鍵 | 補回後重跑 |
+| `Synced` 不是 `True` | 密文與叢集金鑰、名稱或 namespace 不符 | 用該區憑證重新封裝 |

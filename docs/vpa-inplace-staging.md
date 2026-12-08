@@ -1,47 +1,62 @@
-# VPA InPlaceOrRecreate：staging 實測紀錄
+# VPA 就地調整（InPlaceOrRecreate）：量測紀錄
+
+給考慮讓 VPA 自動套用資源值的人。行為結論來自 staging 實測；VPA 與 Kubernetes 升版後需重新驗證。
 
 [← 文件索引](README.md)
 
-2026-11-04，staging（`chepb-staging`），VPA 1.8.1（cluster-deploy 的 Application `vpa`，官方 chart 0.15.0），k3s v1.36.5。對象是 `chepb-gotenberg`（`apps/overlays/staging/vpa/vpa.yaml`，`InPlaceOrRecreate`、`controlledValues: RequestsOnly`）。prod 的 VPA 全部維持 `Off`，本次未動。
+## 現行設定
 
-## 結果
-
-| 問題 | 結果 | 依據 |
+| 環境 | 模式 | 清單 |
 |------|------|------|
-| 就地調整是否不重啟 | 是。requests 50m／256Mi → 25m／128Mi，`restartCount`、`startTime` 不變，pod 未重建 | updater 日誌 `In-place patched pod /resize`、事件 `InPlaceResizedByVPA`、pod 註解 `vpaInPlaceUpdated` |
-| `resizePolicy` 未設時 | cpu、memory 預設都是 `NotRequired`，兩者都不重啟 | 同上（gotenberg 未宣告 `resizePolicy`） |
-| memory 宣告 `RestartContainer` 時 | 調整 memory 會重啟該容器（`restartCount` 0→1）；cpu 不重啟 | 拋棄式 pod 實測，已刪除 |
-| QoS | resize 不能改變 QoS 類別：Burstable 的 pod 把 requests 調到等於 limits 會被拒（`Pod QOS Class may not change`）。`RequestsOnly` 下 limits 不動，requests ≤ limits，所以 VPA 自己不會觸發這個拒絕 | 拋棄式 pod 實測 |
-| ResourceQuota | resize 會過 quota 檢查：把 gotenberg cpu 調到 3 被拒（`exceeded quota: chepb-staging-quota`） | `--dry-run=server` |
-| 容量門禁 | `check-staging-quota-headroom.py` 讀 manifest 的 requests，看不到 VPA 就地調整後的 live 值；`RequestsOnly` 下 live requests 不會超過 limits，門禁以 requests 推導的 steady 值在 requests 調降時只會偏保守，調升至 limits 時可能低估 | 腳本與 quota 現值（cpu 5.2／7、memory 32.5Gi／40Gi） |
+| staging | 僅 `chepb-gotenberg` 為 `InPlaceOrRecreate`、`RequestsOnly` | [`apps/overlays/staging/vpa/`](../apps/overlays/staging/vpa/vpa.yaml) |
+| prod | 全部 `Off`（只出建議） | [`apps/overlays/prod/vpa/`](../apps/overlays/prod/vpa/vpa.yaml) |
 
-## 發現的問題
+VPA 本體由 `cluster-deploy` 管理。
 
-1. **recommender 的歷史查詢一直是空的，兩個獨立原因：**
-   - cAdvisor 指標在兩區都是 `job="kubelet"`、標籤 `pod`／`container`，VPA 預設（`kubernetes-cadvisor`／`pod_name`／`name`）全對不上。cluster-deploy !39 以三個 flag 修正。
-   - `monitoring` 的 `default-deny-ingress` 擋住 kube-system → Prometheus 9090，啟動時 `Cannot get cluster history ... i/o timeout`；recommender 只在啟動時載入一次、不重試。cluster-deploy !43 放行（只匹配官方 chart 的 recommender）。
-   - 第三個：載入最後一步用 instant Query 讀 pod 標籤序列，預設 `--metric-for-pod-labels=up{job="kubernetes-pods"}` 不是範圍向量（`expected query to return a matrix`），且兩區沒有該 job、也沒有 `kube_pod_labels`。cluster-deploy !45 改為 `kube_pod_info[8d]` 並指定 `--pod-name-label=pod`、`--pod-namespace-label=namespace`。
-   - 在此之前建議值只靠即時資料，prod 的建議值「只累積約一天」即此故。prod 納管時要一併處理（三項 flag＋NetworkPolicy 缺一不可）。
-2. gotenberg 的建議值落在 `minAllowed`（25m／128Mi），`uncappedTarget` 為 25m／100Mi：它很閒，這是 `pod-recommendation-min-*` 下限的作用，不是實測下界。
-3. updater 在 `InPlaceOrRecreate` 下的 `--in-place-skip-disruption-budget=true`（chart 預設）使單副本也能就地調整，不受 minReplicas 限制；且 in-place 做不到才驅逐。
+## 行為（量測日 2026-11-04）
 
-## 對 prod 的結論
+| 問題 | 結果 |
+|------|------|
+| 就地調整是否重啟 | 否；`restartCount`、`startTime` 不變 |
+| 未宣告 `resizePolicy` | cpu、memory 皆 `NotRequired` |
+| memory 宣告 `RestartContainer` | 調整 memory 會重啟該容器 |
+| 能否改變 QoS 類別 | 否；會被拒絕。`RequestsOnly` 下不會觸發 |
+| 是否受 ResourceQuota 限制 | 是 |
+| 單副本能否就地調整 | 能（updater 預設略過 disruption budget）；做不到才驅逐 |
+| 容量門禁是否看得到調整後的值 | 否；門禁讀清單的 requests，調升時可能低估 |
 
-- **機制可用**：就地調整不重啟、過 quota、不改 QoS，行為與官方文件一致。
-- **現在不建議在 prod 開自動套用**：
-  1. prod 的 VPA 還是沒有 git 來源的 1.0.0 舊安裝，且歷史查詢同樣是空的；要先納管、升到 1.8.x、修歷史查詢，再累積 8 天以上。
-  2. 容量門禁讀 manifest 的 requests 當排程真值，VPA 讓 live 值與 manifest 分岔，prod 門禁（`check-prod-quota-headroom.py`）要先決定如何處理。
-  3. 歷史教訓（Initial／Auto 使 litellm 冷啟動 OOM、embedding requests 被灌到 quota 邊緣、datastore limits 被等比例縮放）不是就地調整能解決的。
-- **不適合 `InPlaceOrRecreate` 的 workload（維持 `Off`）：** `embedding`（requests 是排程與 quota 真值、推論執行緒數綁 CPU）、`parse-worker`（批次、尖峰決定資源）、所有 datastore（CNPG、Valkey、SeaweedFS，requests／limits 是 operator 或儲存語意）、`litellm`（冷啟動 OOM 史）、有 HPA 的 `frontend`（同維度不得 HPA 與 VPA 並用）。
-- **可考慮的候選**（先在 staging 累積建議值再評估）：`gotenberg`、`penalty-*-controller` 這類無狀態、requests 小、無 HPA 的服務；上 prod 前仍以 `Off` 看建議值，由 PR 改 manifest。
+## 建議值的前提
 
-## 歷史載入後的對照（!39＋!43＋!45 之後）
+recommender 要能讀到歷史，下列缺一就只靠即時資料：
 
-- recommender 日誌出現 `Initializing VPA from history provider` 後接 `Adding pod with labels`，不再有 `Cannot get cluster history`：8 天歷史載入成功。
-- 日誌另有大量 `Failed to add sample ... sample discarded (invalid or out of order)`（v=4 才看得到）：來自已不存在的 pod／容器的舊樣本，不影響現存 workload；未逐筆查證。
-- gotenberg 的建議值載入前後相同：target 25m／128Mi，`uncappedTarget` 25m／100Mi，upper 500m／512Mi（即 `maxAllowed`）。它真的很閒，建議值落在 `pod-recommendation-min-*` 與 `minAllowed` 下限，不是被歷史改變。所以這個對照**不能**證明歷史對建議值有影響，只證明載入不再失敗。
-- 要看歷史的實際效果，須挑一個有負載變化的 workload 在 staging 設 `Off` 的 VPA 比較。
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    m["指標標籤名稱與 recommender 參數一致"] --> n["NetworkPolicy 放行到 Prometheus"] --> l["pod 標籤查詢用範圍向量"] --> h["歷史載入成功"]
+```
 
-## 未驗證
-- 歷史對有負載變化的 workload 的建議值影響（見上）。
-- `RestartContainer` 只測了拋棄式 pod，未對 gotenberg 實測。
+歷史只在啟動時載入一次、不重試。
+
+## 採用判斷
+
+| 工作負載 | 建議 | 原因 |
+|----------|------|------|
+| `embedding` | 維持 `Off` | requests 是排程與配額依據，推論執行緒綁 CPU |
+| parse worker | 維持 `Off` | 批次作業，由尖峰決定資源 |
+| 資料層（CNPG、Valkey、SeaweedFS） | 維持 `Off` | 資源值有 operator 或儲存語意 |
+| `litellm` | 維持 `Off` | 冷啟動記憶體需求高 |
+| 有 HPA 的 `frontend` | 維持 `Off` | 同一指標不可 HPA 與 VPA 並用 |
+| `gotenberg`、penalty controller | 可評估 | 無狀態、requests 小、無 HPA |
+
+在 prod 開啟自動套用前：
+
+| 條件 | 理由 |
+|------|------|
+| prod 的 VPA 由 git 管理且歷史查詢可用 | 建議值才可信 |
+| 累積足夠歷史後先以 `Off` 看建議值 | 以 PR 改清單 |
+| 容量門禁能處理 live 與清單分岔 | 避免配額低估 |
+
+未驗證：歷史對「負載會變動」的工作負載之建議值影響。

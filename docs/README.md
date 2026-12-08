@@ -29,10 +29,8 @@ flowchart LR
 | [reseal-prod-secret.md](reseal-prod-secret.md) | 操作指南 | 更新應用機密並在本機重新封裝 | staging、prod |
 | [argocd-repository.md](argocd-repository.md) | 操作指南 | Argo CD 讀庫憑證、registry 憑證、輪替、換 URL | staging、prod |
 | [one-off-jobs.md](one-off-jobs.md) | 操作指南 | 手動 Job 與配套 ConfigMap 的生命週期 | staging、prod |
-| [rename-kb-escaped-documents.md](rename-kb-escaped-documents.md) | 操作指南 | 還原知識庫文件的逸出檔名並重新解析 | staging、prod |
 | [github-settings.md](github-settings.md) | 參考 | secret、variables、ruleset、environment、倉庫設定 | 本庫 |
 | [decisions.md](decisions.md) | 說明（決策紀錄） | 每項設計的脈絡、取捨與被否決方案 | staging、prod |
-| [parse-worker-concurrency-staging-measurement.md](parse-worker-concurrency-staging-measurement.md) | 說明（量測紀錄） | parse worker 並行數對線上查詢的影響 | staging |
 | [vpa-inplace-staging.md](vpa-inplace-staging.md) | 說明（量測紀錄） | VPA 就地調整的行為與採用條件 | staging |
 
 各目錄的說明：

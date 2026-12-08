@@ -1,0 +1,19 @@
+# chepb-postgres 的 operand 映像（Cluster 以 imageCatalogRef 引用；映像選擇的理由見 cluster-postgres.yaml）。
+# 命名空間層級的 ImageCatalog：overlay 的 namespace 轉換會把它和 Cluster 放進同一個 namespace。不用 ClusterImageCatalog：
+# 叢集範圍物件歸平台庫管，且 kustomize 會替它加上 namespace。
+# 只列 major 18：換 PG major 要 pg_upgrade，不經這裡自動發生。改這行 entry 會讓 operator 滾動重啟 Postgres。
+#
+# 同步規則（ci/scripts/check-app-deploy-contract.py 守門）：
+#   - image 與應用契約的 tested_postgres_image 是同一個字串（staging 的 backend 映像帶的契約）。
+#   - tag 內的 PostGIS 版本＝database-app.yaml 的 postgis version，兩者同一個 PR 改。
+# Renovate 追這行 image（只認 `MM.mm-X.Y.Z-TYPE-OS` 形狀的浮動 tag＋digest），postgis version 由同一組更新一起改。
+# 映像來源與官方目錄：https://github.com/cloudnative-pg/postgis-containers（image-catalogs/）
+apiVersion: postgresql.cnpg.io/v1
+kind: ImageCatalog
+metadata:
+  name: chepb-postgres
+  namespace: chepb
+spec:
+  images:
+    - major: 18
+      image: ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-standard-trixie@sha256:23bb0a0610506376dc5cd62d08957b0bf2ce4860a425efc6a72a74b540737557

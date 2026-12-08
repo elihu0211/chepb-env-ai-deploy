@@ -21,14 +21,15 @@
   "automerge": true,
   "platformAutomerge": false,
   "minimumReleaseAge": "3 days",
-  // 只開這三個 manager：
-  // - kubernetes：清單裡寫死 tag／digest 的 `image:`。
+  // 只開這四個 manager：
+  // - kubernetes：清單裡寫死 tag／digest 的 `image:`（含 CNPG ImageCatalog）。
   // - argocd：Application 的 Helm chart `targetRevision`。
   // - github-actions：workflow 的 `uses:`，一律釘 commit SHA 並註解版本（config:best-practices 含 pinGitHubActionDigests）。
+  // - custom.regex：跟著 PostGIS 映像一起改的 Database postgis version（見 customManagers）。
   // kustomize 不開：它讀的是 overlay `images:`，那裡全是專案自建映像，由 Image Updater（staging）與
   // promote-prod（prod）寫入，Renovate 不該碰。dockerfile 不開：本庫沒有 Dockerfile，
   // CI 工具映像（ci/tool-images.env）不在追蹤範圍：promtool 要跟叢集的 Prometheus 同版，trivy 要跟程式碼庫同版，由人升。
-  "enabledManagers": ["kubernetes", "argocd", "github-actions"],
+  "enabledManagers": ["kubernetes", "argocd", "github-actions", "custom.regex"],
   "kubernetes": {
     // 無預設檔案樣式，必須自己指定。clusters/ 不放 workload，不用掃。
     "managerFilePatterns": ["/^(apps|infrastructure)/.+\\.ya?ml$/"]
@@ -38,6 +39,20 @@
     // 追的是本庫自己的 main／prod/v* tag，不是依賴。
     "managerFilePatterns": ["/^clusters/(staging|prod)/application-.+\\.ya?ml$/"]
   },
+  "customManagers": [
+    {
+      // 版本取自 PostGIS 映像 tag 的 X.Y.Z。`^18` 與 `standard-trixie` 是 imagecatalog-postgres.yaml 那行 image 的
+      // major 與 TYPE-OS：換 PG major 或 distro 時兩處一起改，否則這裡會去追別條線的 PostGIS 版本。
+      "customType": "regex",
+      "description": "Database app 的 postgis extension version（必須等於 ImageCatalog 映像 tag 內的 PostGIS 版本）",
+      "managerFilePatterns": ["/^infrastructure/base/cnpg-core/database-app\\.yaml$/"],
+      "matchStrings": ["- name: postgis\\n\\s+ensure: present\\n\\s+version: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/cloudnative-pg/postgis",
+      "extractVersionTemplate": "^18\\.\\d+-(?<version>\\d+\\.\\d+\\.\\d+)-standard-trixie$",
+      "versioningTemplate": "semver"
+    }
+  ],
   "vulnerabilityAlerts": {
     "enabled": true,
     "labels": ["security", "renovate"],
@@ -74,6 +89,36 @@
         "kc"
       ],
       "enabled": false
+    },
+    {
+      "description": "CNPG PostGIS 映像（ImageCatalog）只認浮動 tag `MM.mm-X.Y.Z-TYPE-OS`：PG minor 與 PostGIS 版本都參與比較，TYPE-OS 不變；PostGIS 大版本不自動提（停在 3.x）",
+      "matchManagers": ["kubernetes"],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/postgis"],
+      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)-(?<patch>\\d+)\\.(?<build>\\d+)\\.(?<revision>\\d+)-(?<compatibility>(?:minimal|standard|system)-[a-z]+)$",
+      "allowedVersions": "/^\\d+\\.\\d+-3\\./"
+    },
+    {
+      "description": "PG 大版本要 pg_upgrade，不自動提",
+      "matchManagers": ["kubernetes"],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/postgis"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "映像與 Database 的 postgis version 同一個 PR（契約守門要求兩者一致）。合併前還要應用倉的 tested_postgres_image 換成同一張並進 staging，守門才會綠；落後 main 就 rebase，Image Updater 推進 main 後檢查會重跑",
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/postgis"],
+      "groupName": "CNPG PostGIS",
+      "automerge": true,
+      // ghcr 沒有發布時間，沿用全域值會永遠 pending；把關的是契約守門（app 要先測過同一張映像）。
+      "minimumReleaseAge": null,
+      "rebaseWhen": "behind-base-branch"
+    },
+    {
+      "description": "postgis version 那側與映像側一樣停在 3.x，兩側放寬要一起改。不釘 digest：X.Y.Z 不是真的 tag，查不到 digest 時 Renovate 會丟掉這筆更新",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/postgis"],
+      "allowedVersions": "/^3\\./",
+      "pinDigests": false
     },
     {
       "description": "LiteLLM 只釘 digest、沒有 tag（版本要靠反查 digest 才知道），Renovate 對這種釘法會追 latest。LiteLLM 的版本由人決定（官方建議釘 vX.Y.Z 或 digest），不交給 Renovate",

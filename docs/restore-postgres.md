@@ -47,10 +47,10 @@ kill $PF
 
 ### 2. 建立暫時的還原 Cluster
 
-映像與線上相同，儲存用 `chepb-standard`（reclaim 是 `Delete`）：`chepb-ssd` 是 `Retain`，刪掉 Cluster 後 PV 與資料會留在節點上。`seaweedfs-access` 標籤讓 pod 通過 SeaweedFS 的 NetworkPolicy。
+映像與線上相同（取 `status.image`：線上 Cluster 經 ImageCatalog 解析映像，`spec` 裡沒有映像字串），儲存用 `chepb-standard`（reclaim 是 `Delete`）：`chepb-ssd` 是 `Retain`，刪掉 Cluster 後 PV 與資料會留在節點上。`seaweedfs-access` 標籤讓 pod 通過 SeaweedFS 的 NetworkPolicy。
 
 ```bash
-IMG=$(k get cluster chepb-postgres -o jsonpath='{.spec.imageName}')
+IMG=$(k get cluster chepb-postgres -o jsonpath='{.status.image}')
 k apply -f - <<YAML
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster

@@ -28,7 +28,7 @@ flowchart LR
 |------|------|
 | 映像 | 該區 backend 含 `chepb.cli.rename_kb_escaped_documents`；缺少時以 `No module named` 失敗、不寫入 |
 | 執行端 | 互動終端機（`--apply` 要輸入 namespace 名稱） |
-| context | prod 為 `twcc-prod`；staging 以 `KUBE_CONTEXT=envcite-staging` 指定（腳本預設值是 `default`） |
+| context | 腳本依環境參數選 `twcc-prod` 或 `envcite-staging`；名稱不同時以 `KUBE_CONTEXT` 覆寫 |
 
 ## 步驟
 
@@ -60,7 +60,7 @@ SQL
 ### 2. 乾跑
 
 ```bash
-KUBE_CONTEXT=envcite-staging scripts/ops/run-rename-kb-escaped-documents.sh staging
+scripts/ops/run-rename-kb-escaped-documents.sh staging
 ```
 
 | 參數 | 作用 |
@@ -81,7 +81,7 @@ KUBE_CONTEXT=envcite-staging scripts/ops/run-rename-kb-escaped-documents.sh stag
 ### 3. 寫入
 
 ```bash
-KUBE_CONTEXT=envcite-staging scripts/ops/run-rename-kb-escaped-documents.sh staging --apply
+scripts/ops/run-rename-kb-escaped-documents.sh staging --apply
 ```
 
 每份文件一個交易；失敗的標 `failed`、Job 非零結束。寫入冪等，查明後可重跑。

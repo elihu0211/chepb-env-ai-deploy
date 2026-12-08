@@ -23,7 +23,7 @@ flowchart LR
 | `--realm` | namespace | context | clientId |
 |-----------|-----------|---------|----------|
 | `chepb` | `chepb` | `twcc-prod` | `chepb-admin` |
-| `chepb-staging` | `chepb-staging` | `default` | `chepb-staging-admin` |
+| `chepb-staging` | `chepb-staging` | `envcite-staging` | `chepb-staging-admin` |
 
 對照寫死在 [`lib.sh`](lib.sh)；本機 staging context 名稱不同時，需先改名或修改該檔。
 

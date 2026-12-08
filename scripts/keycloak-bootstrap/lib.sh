@@ -7,9 +7,8 @@
 set -euo pipefail
 
 # 明確指定 kubectl --context：本機 ambient context 常停在無關叢集（如 labserver），
-# 不指定會靜默打到錯的 cluster 或報 namespace not found。chepb-staging 在 staging-server
-# （本機 context 名稱固定叫 default）；chepb（prod）自 TWCC 遷移後改叫 twcc-prod——
-# 兩者是不同實體叢集，不可共用同一個 context 名稱硬編碼。
+# 不指定會靜默打到錯的 cluster 或報 namespace not found。chepb-staging 與 chepb（prod）
+# 是不同實體叢集，context 分別是 envcite-staging 與 twcc-prod。
 KCADM_BIN="/opt/keycloak/bin/kcadm.sh"
 KCADM_CONFIG="/tmp/kcadm-bootstrap-$$.config"
 NAMESPACE=""
@@ -29,7 +28,7 @@ resolve_namespace() {
 resolve_context() {
   case "$1" in
     chepb) echo "twcc-prod" ;;
-    chepb-staging) echo "default" ;;
+    chepb-staging) echo "envcite-staging" ;;
     *)
       echo "ERROR: unknown --realm '$1', expected 'chepb' or 'chepb-staging'" >&2
       exit 1

@@ -50,7 +50,7 @@
 #   scripts/ops/run-golden-eval.sh --extract-cri-log < 節點上的 0.log > report.json   # 取不到報告時的復原
 #   scripts/ops/run-golden-eval.sh --self-test
 #
-# 叢集：預設 staging（NAMESPACE=chepb-staging、KUBE_CONTEXT=default）；正式區用
+# 叢集：預設 staging（NAMESPACE=chepb-staging、KUBE_CONTEXT=envcite-staging）；正式區用
 #   NAMESPACE=chepb KUBE_CONTEXT=twcc-prod scripts/ops/run-golden-eval.sh ...
 #   兩區的 CronJob 範本都來自 apps/components/golden-eval（env／標籤／掛載與
 #   chepb-backend 同源、帶一天的 ttlSecondsAfterFinished），不需要另外修補 spec。
@@ -925,7 +925,7 @@ fi
 
 NS="${NAMESPACE:-chepb-staging}"
 CRONJOB=chepb-run-golden-eval
-CONTEXT="${KUBE_CONTEXT:-default}"
+CONTEXT="${KUBE_CONTEXT:-envcite-staging}"
 
 # 題庫隨映像出貨，本機只需要同一棵樹裡的那份來數題數（進度分母）。實際跑的是**映像內**的版本：
 # 用 --image 釘同一個映像、或 --overlay-file 換成本機檔案時，這個題數可能與實際不同，以報告為準。

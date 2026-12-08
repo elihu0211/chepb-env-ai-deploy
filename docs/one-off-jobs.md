@@ -52,6 +52,5 @@ kubectl -n "$NS" create configmap "$JOB-code" --from-file=<檔案> --dry-run=cli
 | `run-manual-penalty-sync.sh` | 由 CronJob 建立，另加 TTL |
 | `run-manual-kg-extraction.sh`、`run-manual-interpretation-skos-reprocess.sh` | 由 CronJob 建立 |
 | `run-force-sync-moj.sh` | 用 `job-force-sync-moj.yaml`，自帶 TTL 與上限 |
-| `run-rename-kb-escaped-documents.sh` | 自帶 TTL 與上限，預設乾跑（[說明](rename-kb-escaped-documents.md)） |
 
 各腳本參數見檔頭。**一律明確指定 context**，不依賴 `current-context`。

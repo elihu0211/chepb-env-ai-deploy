@@ -93,7 +93,7 @@ case "$ENV" in
     REGISTRY="ghcr.io/kmenv/chepb-env-ai/backend"
     ;;
   staging)
-    CTX="${KUBE_CONTEXT:-default}"
+    CTX="${KUBE_CONTEXT:-envcite-staging}"
     NAMESPACE="chepb-staging"
     REGISTRY="ghcr.io/kmenv/chepb-env-ai/backend"
     ;;

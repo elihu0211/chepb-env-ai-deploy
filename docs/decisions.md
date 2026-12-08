@@ -263,7 +263,7 @@ applies-to: staging, prod
 
 ## D22 CI 收斂到只需要 `GHCR_TOKEN`：不用 GitHub App，機密改手動封裝，晉升直接推 `main`
 
-- 狀態：已採用（2026-12-02）；取代 D21 的第 3 點「建 `prod/*` tag 只有 CI App 做得到」、第 4 點（晉升 PR）、第 5 點（權杖），以及 D1 的第 2、3 點（晉升時掃描、分支 pipeline）；第 4 點與取捨提到的程式碼庫 `build`，現在是程式碼庫 `main` 上 `ci` run 內的 `build / …` job 群，由 D25 補充
+- 狀態：已採用（2026-12-02）；取代 D21 的第 3 點「建 `prod/*` tag 只有 CI App 做得到」、第 4 點（晉升 PR）、第 5 點（權杖），以及 D1 的第 2、3 點（晉升時掃描、分支 pipeline）；第 4 點與取捨提到的程式碼庫 `build`，現在是程式碼庫 `main` 上 `ci` run 內的 `build / …` job 群，由 D25 補充；取捨中 Renovate platformAutomerge 一句由 D30 取代
 - 背景：D21 的設計靠一個 GitHub App（App 設定、private key、兩個 secrets、兩個 ruleset 的繞過清單）、`SOPS_AGE_KEY`、`SEALED_SECRETS_CERT_PROD`、`APP_REPO_TOKEN`，另加 `GHCR_TOKEN`。方針是走主流、最小化，不依賴 GitHub App、組織 owner 設定或一堆自訂 secrets（程式碼庫的 autofix 也因為需要 App 而整個移除）。逐一核對各項實際用途：
   - CI App：只為了「推出去的東西要能觸發 `ci`」——開晉升 PR、設 auto-merge、建 tag、推機密封裝的 commit。
   - `SOPS_AGE_KEY`、`SEALED_SECRETS_CERT_PROD`：只給 `reseal-secrets`。機密很少改，卻要把 age 私鑰放進 CI。
@@ -446,3 +446,10 @@ applies-to: staging, prod
 - 被否決：
   - **用版本算術推基底（`v0.104.1` 的基底是 `v0.104.0`）**：回退建的 patch tag 也可能指向 hotfix 的 commit（`v0.105.1` 回到 `v0.104.1`），這時 `v0.105.0` 是另一個 commit，推錯基底。
   - **hotfix 改走 minor＋1 的晉升 tag（`v0.105.0`）**：`v0.104.1` 已建立且 tag 不能改、不能刪，而且工具要能處理它。
+
+## D30 Renovate 自己等檢查通過才合併，不用 platformAutomerge
+
+- 狀態：已採用（2026-12-02）；取代 D22 取捨中的 Renovate platformAutomerge 一句
+- 脈絡：`main` 不設必要檢查（D22），GitHub 原生 auto-merge 會在檢查完成前就合併。
+- 決定：`renovate.jsonc` 設 `platformAutomerge: false`，由 Renovate 等檢查通過後合併；資料層與狀態型元件仍由人合併（清單在該檔）。
+- 後果：低風險升版仍無人值守；合併時點取決於 Renovate 的執行週期，前提是倉庫已安裝 Renovate GitHub App。

@@ -1,100 +1,179 @@
 # chepb-deploy
 
-chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於 git，由 Argo CD 同步至叢集。規則見 [`AGENTS.md`](AGENTS.md)。
+chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單，以 GitOps 管理：期望狀態寫在 git，由各叢集的 Argo CD 同步。本文給部署與維運人員；coding agent 的規則見 [`AGENTS.md`](AGENTS.md)，操作文件見 [`docs/`](docs/README.md)。
 
-## 現況
+## 系統全貌
 
-| 環境 | 叢集 | 同步來源 | 新映像怎麼上線 |
-|------|------|----------|----------------|
-| staging | staging-server | 本庫 `main`（`clusters/staging/`） | Argo CD Image Updater 寫回 overlay，自動上線 |
-| prod | TWCC | 本庫最高版本的 `prod/v*` tag（`clusters/prod/`） | 人按 `promote-prod`，見 [`docs/promote-prod.md`](docs/promote-prod.md) |
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    code["程式碼庫<br/>KMENV/chepb-env-ai"] -->|"ci、建置、掃描"| ghcr[("ghcr.io 映像")]
+    ghcr -->|"偵測新 tag"| iu["Argo CD Image Updater"]
+    iu -->|"commit images:"| main["本庫 main"]
+    main -->|"同步"| staging["staging 叢集"]
+    main -->|"人執行 promote-prod"| tag["tag prod/vX.Y.Z"]
+    tag -->|"追最高版本"| prod["prod 叢集"]
+    platform["cluster-deploy<br/>平台層"] -.-> staging
+    platform -.-> prod
+```
 
-## 目錄結構
+## 環境
+
+| 項目 | staging | prod |
+|------|---------|------|
+| 叢集 | staging-server | TWCC |
+| namespace | `chepb-staging`、`langfuse` | `chepb`、`langfuse-prod` |
+| Argo CD 同步來源 | `main` | 最高版本的 `prod/vX.Y.Z` tag |
+| 新映像上線 | Image Updater 自動 | 人執行 [`promote-prod`](docs/promote-prod.md) |
+| 清單改動生效 | 合併即同步 | 下一次晉升 |
+| 上線紀錄 | `main` 的 commit | Releases、Deployments `production`、tag 訊息 |
+| 容量設定 | [`capacity/staging-server.yaml`](capacity/staging-server.yaml) | [`capacity/twcc-prod.yaml`](capacity/twcc-prod.yaml) |
+
+兩個叢集各跑一套本地 Argo CD，不跨叢集部署。
+
+## 變更如何上線
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TD
+    pr["清單 PR"] --> ci{"ci-ok 通過？"}
+    ci -->|"否"| pr
+    ci -->|"是"| merge["squash 合併進 main"]
+    merge --> stg["staging 同步"]
+    img["程式碼庫發布新映像"] --> iu["Image Updater 寫入 main"] --> stg
+    stg --> ready{"驗收完成？"}
+    ready -->|"是"| promote["人執行 promote-prod"]
+    promote --> gate{"晉升門禁通過？"}
+    gate -->|"否"| stop["停止，prod 不變"]
+    gate -->|"是"| live["建 prod/vX.Y.Z，prod 換版"]
+    live --> smoke{"smoke test 退步？"}
+    smoke -->|"是"| rollback["自動回退"]
+    smoke -->|"否"| done["完成"]
+```
+
+| 追溯問題 | 看哪裡 |
+|----------|--------|
+| staging 跑哪些映像 | `apps/overlays/staging/kustomization.yaml` 的 `images:`；Image Updater 的 commit 訊息 |
+| prod 跑哪一版 | 最高版本的 `prod/v*` tag；資源標籤 `app.kubernetes.io/version`（[查法](docs/promote-prod.md#目前上線版本)） |
+| 為什麼這樣設計 | [`docs/decisions.md`](docs/decisions.md) |
+
+## 目錄
 
 | 路徑 | 內容 |
 |------|------|
-| `apps/` | 應用工作負載（Backend、Frontend、Keycloak、LiteLLM、Embedding、Parse Worker 等）與各區 Langfuse 的 infra prereqs；Kustomize base／components／overlays |
-| `infrastructure/` | 租戶自管的平台層：資料儲存、namespace、RBAC、網路；叢集共用的儲存類別、監控堆疊與平台告警在 `cluster-deploy`，節點的主機層設定在 `cluster-deploy` 的 `hosts/k8s-node/` |
-| `clusters/` | 本庫在各叢集的 Argo CD 物件，見 [clusters/README.md](clusters/README.md) |
-| `docs/` | 操作文件，索引見 [docs/README.md](docs/README.md) |
-| `components/` | 跨層共用的 Kustomize Component（對外網域、git source URL） |
-| `capacity/` | 叢集容量 profile，見 [capacity/README.md](capacity/README.md) |
-| `ci/scripts/`、`ci/security/` | 部署門禁（容量與配額、NetworkPolicy、Argo CD、應用契約、LiteLLM 不變式、釘 digest 映像存在性）與 trivy 設定豁免政策；路徑常數集中在 `_paths.py` |
-| `ci/schemas/` | kubeconform 使用的 vendored schema，見 [ci/schemas/README.md](ci/schemas/README.md) |
-| `.github/workflows/` | CI、每週映像稽核、prod 晉升與回退；倉庫設定見 [docs/github-settings.md](docs/github-settings.md) |
-| `ci/release/` | workflow 呼叫的發布腳本：prod 晉升與回退 |
-| `tests/prometheus-rules/` | Prometheus 告警規則的單元測試，以 `run.sh` 執行 |
-| `scripts/ops/` | 叢集操作腳本（本機重新封裝 Secret、容量同步、手動 Job、還原、叢集狀況速查 `chepb-check.sh`、上游 LLM structured output 檢查 `llm-structured-check.sh`） |
-| `scripts/keycloak-bootstrap/` | Keycloak 管理 client 與初始管理員的冪等建立腳本，見 [scripts/keycloak-bootstrap/README.md](scripts/keycloak-bootstrap/README.md) |
+| `apps/` | 應用工作負載：`base/<unit>/`、`components/`、`overlays/<env>/` |
+| `infrastructure/` | 租戶自管的資料層（PostgreSQL、Valkey、SeaweedFS）、namespace、RBAC、網路 |
+| `clusters/` | 各環境的 Argo CD 物件（[說明](clusters/README.md)） |
+| `components/` | 跨層共用的 Kustomize Component（對外網域、資料保留期限、git 來源） |
+| `capacity/` | 叢集容量設定（[說明](capacity/README.md)） |
+| `ci/scripts/`、`ci/security/` | 部署門禁與 trivy 豁免政策；路徑常數在 `ci/scripts/_paths.py` |
+| `ci/release/` | prod 晉升與回退腳本 |
+| `ci/schemas/` | kubeconform 的本地 schema（[說明](ci/schemas/README.md)） |
+| `.github/workflows/` | CI、映像稽核、晉升、回退 |
+| `tests/prometheus-rules/` | 告警規則單元測試 |
+| `scripts/` | 人在本機執行的維運腳本 |
+| `docs/` | 操作指南、參考與決策紀錄 |
 
-`apps/` 與 `infrastructure/` 的分界：應用層放業務相關的 Deployment、Service、ConfigMap、Job、CronJob 與應用自己的告警規則（`apps/base/alerts/`）；資料儲存（PostgreSQL、Valkey、SeaweedFS）與網路屬平台層。
+叢集共用物件（Argo CD、CNI、Gateway、cert-manager、CNPG operator、儲存類別、監控堆疊、平台告警）與節點主機設定屬於平台庫 `cluster-deploy`。
 
-## Kustomize 結構
+## Kustomize 組成
 
-```
-apps/
-├── base/<unit>/       單一部署單元的通用資源，與環境無關
-├── components/        可選功能模組（kind: Component），由 overlay 按需引用
-└── overlays/<env>/    一個環境一個 overlay：namespace、image tag 與環境差異的 patch
-    └── langfuse/      該區 Langfuse 的 infra prereqs（base/langfuse + 環境差異）
-```
-
-- 所有 overlay 直接繼承 `base/<unit>/`，不做 base 疊加。
-- Image tag 只寫在 `overlays/<env>/kustomization.yaml` 的 `images:` 區塊；`base/` 不含環境特定的 tag。Image tag 為 content-addressed（含內容雜湊），僅在自身內容變動時才產生新 tag。
-- ConfigMap 由 `configMapGenerator` 從單一來源產生，不維護重複副本。
-
-## 部署流程
-
-```
-程式碼庫 main 合併
-  → 程式碼庫 main 上 `ci` 全綠後建置映像（content-addressed tag）並推上 ghcr.io
-  → staging：Argo CD Image Updater 偵測新 tag，把 apps/overlays/staging 的 images: commit 進本庫 main
-    → Argo CD 依本庫 main 同步 staging
-  → prod（驗收、晉升時由人按 promote-prod）：映像釘 digest → 契約實檢 → 晉升 commit 在 job 內過部署門禁
-    → 直接推 main 並建 prod/vX.Y.Z → Argo CD 追最高的 prod/v* tag 同步 prod
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    base["apps/base/&lt;unit&gt;"] --> overlay["apps/overlays/&lt;env&gt;"]
+    comp["apps/components"] --> overlay
+    shared["components/"] --> overlay
+    ibase["infrastructure/base"] --> ioverlay["infrastructure/overlays/&lt;env&gt;"]
+    shared --> ioverlay
+    overlay --> app1["chepb-apps-&lt;env&gt;"]
+    ioverlay --> app2["chepb-infrastructure-&lt;env&gt;"]
 ```
 
-- staging 追本庫 `main`；prod（`chepb-root` 與工作負載）追最高版本的 `prod/v*` tag，`main` 上的清單改動要等晉升才進 prod。清單變更走 PR。
-- staging 只會收到程式碼庫 `main` 上 `ci` 全綠、且映像掃描與契約實檢都過才加 tag 的映像；每週 base 重建與手動觸發的 `build` 不等 `ci`（理由與取捨見 [`docs/decisions.md`](docs/decisions.md) D25）。
-- 追溯某次部署：staging 看本庫 `main` 的 commit（Image Updater 的 commit 訊息列出映像與 tag）；prod 看 GitHub 的 Deployments（environment `production`）、Releases 與 `prod/v*` tag 的訊息。
-- 晉升、回退、dry-run見 [`docs/promote-prod.md`](docs/promote-prod.md)，理由見 [`docs/decisions.md`](docs/decisions.md)。
-- Image Updater 的設定、tag 規則與限制見 [`clusters/staging/image-updater.yaml`](clusters/staging/image-updater.yaml)；憑證見 [`docs/argocd-repository.md`](docs/argocd-repository.md)。
-
-## CI
-
-`.github/workflows/` 在 PR 驗證清單（`promote-prod` 晉升前對要發的 `main` commit 再驗一次），不套用。CI 只用一個 secret（`GHCR_TOKEN`），不依賴 GitHub App。倉庫設定（ruleset、environment、secrets）見 [`docs/github-settings.md`](docs/github-settings.md)：
-
-| Workflow | 內容 |
-|----------|------|
-| `ci`（`pull_request`；`promote-prod` 以 `workflow_call` 呼叫） | `validate`：`ci/scripts/validate-kustomize.sh`（建置每個 build root、輸出 `rendered/`）、`ci/scripts/run-deploy-gates.sh`（部署門禁與各守門 `--selftest`）、抽出 PrometheusRule、`rendered/` 的 kubeconform 嚴格驗證、kube-linter（`.kube-linter.yaml`）、promtool（`promtool check rules` 與 `tests/prometheus-rules/*.test.yaml`）、trivy 的 K8s 設定掃描（CRITICAL/HIGH；豁免只走 `--ignore-policy ci/security/trivy-ignore.rego`，綁規則 ID＋資源，格式由 `check-trivy-ignore-policy.py` 守門，不用全域 `.trivyignore`）；`renovate-config`：動到 `renovate.jsonc` 時驗證；`ci-ok`：匯總，PR 看它一個即可（`main` 不設必要檢查，見 [`docs/github-settings.md`](docs/github-settings.md)）。工具以 `ci/tool-images.env` 釘 digest 的映像執行 |
-| `audit`（每週排程、手動） | 重掃叢集實際在跑的映像（`list-deployed-images`、`scan-deployed-images`；自建五張由程式碼庫 container-scan 負責）。有可修復漏洞只出 warning，有映像掃不起來才紅燈 |
-| `promote-prod`、`rollback-prod` | 手動執行（`workflow_dispatch`，environment `production`，內建 `GITHUB_TOKEN`）：晉升（staging 映像釘 digest、契約實檢、晉升 commit 在 job 內過部署門禁、直接推 `main` 並建 `prod/vX.Y.Z` 與 Release、smoke test；不掃描映像，掃描把關見 [`docs/promote-prod.md`](docs/promote-prod.md)）、回退；兩者都有 dry-run |
-
-## 前提
-
-| 工具 | 用途 |
+| 規則 | 說明 |
 |------|------|
-| kubectl | `kubectl kustomize` 本機渲染；叢集存取 |
-| kubeconform、kube-linter、promtool | 對應的 CI 檢查（promtool 可選） |
-| python3 + pyyaml | 部署門禁 |
-| gh（已登入，`gh auth refresh -s read:packages`） | 本機跑 `run-deploy-gates.sh` 時讀映像上的應用契約；或設環境變數 `GHCR_TOKEN` |
-| sops、age、kubeseal | 管理 `.sops.yaml` 定義的加密來源檔、封裝 SealedSecret |
+| base 與環境無關 | namespace、priority class、Secret、對外路由、容量等差異放 overlay，用 patch 表達 |
+| 映像 tag 只在 overlay | `overlays/<env>/kustomization.yaml` 的 `images:`；自建映像以內容雜湊命名 |
+| 設定單一來源 | ConfigMap 由 `configMapGenerator` 產生；對外網域在 `components/cluster-domain` |
 
-## 依賴程式碼庫的檔案
+## 自動化
 
-| 本庫 | 依賴 | 取得方式 |
-|------|------|----------|
-| `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用 backend 映像的 OCI label `tw.gov.chepb.deploy-contract`，經 ghcr.io 的 OCI API 讀取：CI 用 secret `GHCR_TOKEN`（`read:packages`），本機用已登入 gh 的 token。實檢的 overlay 列在 `_app_contract.CONTRACT_OVERLAYS`；backend 映像不在 ghcr.io 的 overlay 直接報錯 |
-| `scripts/ops/run-golden-eval.sh` | 程式碼庫的 `backend/src/chepb/cli/golden_sets/` | 需在程式碼庫 checkout 中執行 |
-| `scripts/ops/llm-structured-check.sh` | backend 映像內的 `chepb.shared.infrastructure.llm.client`、`classify_and_extract`、`prompts` 模組 | 在 staging backend pod 內用映像裡的程式碼執行；程式碼庫改名或搬移這些模組時要同步改 |
+| Workflow | 觸發 | 工作 | 失敗時 |
+|----------|------|------|--------|
+| [`ci`](.github/workflows/ci.yml) | PR；晉升時呼叫 | 建置全部 build root、部署門禁、kubeconform、kube-linter、promtool、trivy 設定掃描、Renovate 設定驗證 | `ci-ok` 紅燈 |
+| `ci` 的 `automerge` job | PR 帶 `automerge` 標籤 | `ci-ok` 通過後 squash 合併並刪分支 | 不合併 |
+| [`audit`](.github/workflows/audit.yml) | 每週、手動 | 重掃已部署的第三方映像與 Keycloak | 掃不起來才紅燈；有漏洞只警告 |
+| [`promote-prod`](.github/workflows/promote-prod.yml) | 手動 | 晉升、建版本 tag 與 Release、smoke test | 推送前停止，或自動回退 |
+| [`rollback-prod`](.github/workflows/rollback-prod.yml) | 手動 | 回到先前的版本 | 不建 tag |
+
+只需一個 secret `GHCR_TOKEN`；倉庫端設定見 [`docs/github-settings.md`](docs/github-settings.md)。工具映像以 digest 釘在 [`ci/tool-images.env`](ci/tool-images.env)。
+
+### 部署門禁
+
+清單以 [`ci/scripts/run-deploy-gates.sh`](ci/scripts/run-deploy-gates.sh) 為準。
+
+| 類別 | 擋下的問題 |
+|------|------------|
+| 容量 | ResourceQuota 與節點預算不符、PVC 超過上限、資料庫儲存縮小 |
+| 網路 | 工作負載缺連線標籤或出口政策、路由沒有對應的 ingress、前端 CSP 兩區不一致 |
+| Argo CD 與平台 | AppProject 未涵蓋來源或種類、sync hook 風險、Helm chart 渲染失敗 |
+| 應用契約 | 清單不滿足所引用映像的要求 |
+| 映像與機密 | 釘選的 digest 不存在、沒人使用的 `images:` 項目、SealedSecret 密文格式錯誤 |
+| 守門自測 | 帶 `--selftest` 的腳本先自我驗證 |
+
+## 與程式碼庫的介面
+
+| 本庫使用者 | 依賴 | 取得方式 |
+|------------|------|----------|
+| 應用契約守門 | 程式碼庫從程式推導的需求 | overlay 引用的 backend 映像之 OCI label `tw.gov.chepb.deploy-contract`；讀不到即失敗 |
+| `scripts/ops/run-golden-eval.sh` | 隨映像出貨的題庫 | 在叢集內以 Job 執行 |
+| `scripts/ops/llm-structured-check.sh` | backend 映像內的 LLM client 與 prompt 模組 | 在 staging backend pod 內執行；模組搬移時要同步改 |
 
 ## Secrets
 
-Secret 以 SealedSecret 形式納入版控；明文來源以 SOPS 加密，人只編輯加密來源檔，再**在本機**由腳本重新封裝（CI 不碰 age 私鑰，[`docs/reseal-prod-secret.md`](docs/reseal-prod-secret.md)）：
-
-```bash
-sops apps/overlays/<env>/sealed-secrets/.env.<env>.enc
-bash scripts/ops/reseal-secrets.sh <env>
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    src[".env.&lt;env&gt;.enc<br/>SOPS 加密來源"] -->|"reseal-secrets.sh（本機）"| sealed["SealedSecret"]
+    sealed -->|"PR 合併、Argo CD 同步"| ctrl["sealed-secrets controller"]
+    ctrl --> secret["Secret"]
 ```
 
-提交後由 Argo CD 套用。不將明文 Secret 提交進版控。
+明文不進版控，CI 不持有解密金鑰。步驟見 [`docs/reseal-prod-secret.md`](docs/reseal-prod-secret.md)。
+
+## 本機工具
+
+| 工具 | 用途 |
+|------|------|
+| `kubectl` | 渲染清單、叢集存取 |
+| `python3`＋`pyyaml` | 部署門禁 |
+| `gh`（含 `read:packages`）或環境變數 `GHCR_TOKEN` | 守門讀取映像 label 與 digest |
+| `kubeconform`、`kube-linter`、`trivy`、`promtool` | 重現 CI 檢查 |
+| `sops`、`age`、`kubeseal` | 機密管理 |
+| `jq` | 手動 Job 與部分維運步驟 |
+
+驗證指令見 [`AGENTS.md`](AGENTS.md#commands)。
+
+## 常用維運
+
+| 任務 | 入口 |
+|------|------|
+| 晉升前確認 staging 就緒 | `scripts/ops/check-staging-ready.sh` |
+| 查告警、失敗 Job、錯誤日誌 | `scripts/ops/chepb-check.sh` |
+| 檢查上游 LLM structured output | `scripts/ops/llm-structured-check.sh` |
+| 節點擴充後同步容量 | [`capacity/README.md`](capacity/README.md) |
+| 手動資料作業 | `scripts/ops/run-*.sh`；規則見 [`docs/one-off-jobs.md`](docs/one-off-jobs.md) |
+| Keycloak 管理 client 與首位管理員 | [`scripts/keycloak-bootstrap/`](scripts/keycloak-bootstrap/README.md) |
+| 晉升、回退、還原、憑證 | [`docs/README.md`](docs/README.md) |

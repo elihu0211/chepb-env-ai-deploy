@@ -58,7 +58,7 @@ uv run --no-project --with pyyaml sh tests/prometheus-rules/run.sh   # 需要 pr
 - **容量**：只改 `capacity/<cluster>.yaml`，ResourceQuota 的 `hard` 由 `check-*-quota-headroom.py --write` 寫回，見 [`capacity/README.md`](capacity/README.md)。
 - 升級含 CRD 的 Helm chart 時，先更新 CRD，再升級 operator。
 - **chart 升版 PR 的綠燈要有意義**：Application 的 `chart:` 來源由叢集上的 repo-server 渲染，kustomize 門禁看不到；`check-helm-chart-render.py` 在 PR 階段用同一份 values `helm template`，渲染失敗（缺 CRD、values 結構改版）就擋下。資料層與狀態型 chart 的大版本仍須人工合併，並先在 staging 驗證（`renovate.jsonc`）。
-- **第三方映像與 Helm chart 版本由 Renovate 追蹤**（`renovate.jsonc`，由倉庫上的 Renovate GitHub App 執行；本庫 workflow 的 GitHub Actions 一併追蹤並釘 commit SHA）。專案自建映像、LiteLLM（只釘 digest）與 `bitnamilegacy` 刻意排除；CNPG `imageName`、CI 工具映像（`ci/tool-images.env`）不在追蹤範圍。Renovate 合併進 `main` 的改動同樣要等下一次晉升才進 prod。
+- **第三方映像與 Helm chart 版本由 Renovate 追蹤**（`renovate.jsonc`，由倉庫上的 Renovate GitHub App 執行；本庫 workflow 的 GitHub Actions 一併追蹤並釘 commit SHA）。專案自建映像、LiteLLM（只釘 digest）與 `bitnamilegacy` 刻意排除；CNPG PostGIS 映像（`ImageCatalog`）與 Database 的 postgis `version` 同一組 PR 更新，要等應用契約換成同一張映像才會綠；CNPG `imageName`（Langfuse）、CI 工具映像（`ci/tool-images.env`）不在追蹤範圍。Renovate 合併進 `main` 的改動同樣要等下一次晉升才進 prod。
 
 ## Safety
 

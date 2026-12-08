@@ -16,8 +16,10 @@ check-app-deploy-contract.py
   - 指標：backend Deployment 掛了 PROMETHEUS_MULTIPROC_DIR 目錄，且是 emptyDir。
   - 本機同步：`.env` 同步腳本向叢集讀的每個 Secret key／ConfigMap key，清單裡都有宣告
     （SealedSecret 的 encryptedData、kustomize 的 configMapGenerator／ConfigMap、CNPG Cluster）。
-  - 資料庫映像：Postgres Cluster 的 imageName == 應用測試所用的映像（CI 與正式區不得分岔）；
-    只對 staging overlay 實檢，理由見 POSTGRES_IMAGE_OVERLAYS。
+  - 資料庫映像：Postgres Cluster 經 imageCatalogRef 解析出的 ImageCatalog 映像 == 應用測試所用的映像
+    （CI 與正式區不得分岔）；只對 staging 實檢，理由見 POSTGRES_IMAGE_OVERLAYS。
+  - PostGIS 版本（與契約無關，兩個 infra overlay 都驗）：Database 的 postgis version == 上述映像 tag 內的
+    PostGIS 版本。不一致時 operator 不會升級 extension，或全新資料庫建不起來。
   - 排空預算：preStop sleep + workers-kill-timeout < terminationGracePeriodSeconds（留時間讓 granian
     自己收尾，而不是整個容器被 kubelet SIGKILL）。
   - KEDA：ScaledObject 閾值 == 每 Pod 閘門容量 × 目標使用率；查詢只指向 active backend 且含兩個飽和訊號。
@@ -29,7 +31,7 @@ Usage（從倉庫根）：
   python3 ci/scripts/check-app-deploy-contract.py --selftest
 
 Exit 0: 清單滿足契約。Exit 1: 有違反。
-Dependencies: python3 + pyyaml；registry 認證見 _app_contract.py
+Dependencies: python3 + pyyaml + kubectl（渲染 infra overlay）；registry 認證見 _app_contract.py
 """
 from __future__ import annotations
 
@@ -41,6 +43,7 @@ from typing import Any
 
 import yaml
 import _app_contract
+from _np_manifest_lib import INFRA_OVERLAYS, kustomize_build
 
 SCRIPT_NAME = "check-app-deploy-contract"
 SUPPORTED_SCHEMA = _app_contract.SUPPORTED_SCHEMA
@@ -54,20 +57,27 @@ OVERLAYS = Path("apps") / "overlays"
 STAGING_SEALED = OVERLAYS / "staging" / "sealed-secrets"
 CONFIGMAP_KUSTOMIZE_DIRS = (Path("apps") / "base" / "backend", OVERLAYS / "staging")
 INFRASTRUCTURE = Path("infrastructure")
-POSTGRES_CLUSTER = INFRASTRUCTURE / "base" / "cnpg-core" / "cluster-postgres.yaml"
 # 清單指名的 CLI 模組只對這些 overlay 實檢（見 docs/decisions.md D8）。清單 base 兩區共用，staging 驗的就是同一批
 # CLI 名稱（掃的是 apps/ 全部 yaml，含 prod 專屬檔）。prod 不實檢，理由同 POSTGRES_IMAGE_OVERLAYS：prod 追 tag，
 # main 上新增的 CronJob 要等下一次晉升才進 prod，而晉升同時把 prod 的 backend 改成 staging 當下的那張；拿 main 的清單
 # 去比 prod 目前（舊）映像的契約，新增 CLI 時必紅，而 promote-prod 又 needs: validate——prod 要晉升才有新模組、
 # 晉升要 validate 綠，死鎖。prod 將要跑的組合是「main 的清單 ＋ staging 的 backend」，staging 的比對已涵蓋它。
 CLI_MODULES_REQUIRED_OVERLAYS = ("apps/overlays/staging",)
-# 資料庫映像一致性只對這些 overlay 實檢。Cluster 的 imageName 寫在兩區共用的 base，prod 追 tag：
+# 資料庫映像一致性只對這些 overlay 實檢（app overlay → 它的資料庫所在的 infra overlay）。資料庫映像寫在兩區共用的
+# base（ImageCatalog），prod 追 tag：
 # main 上的 base 要等下一次晉升才進 prod，而晉升同時把 prod 的 backend 改成 staging 當下的那張。
 # 所以 prod 將要跑的組合是「main 的 base ＋ staging 的 backend」，與 staging 的契約比對就涵蓋了它；
 # 拿 main 的 base 去比 prod 目前（舊）backend 的契約，只在兩區穩態相同時成立。換 Postgres 映像時
 # 兩區的 backend 契約必然有一段不同（staging 已是新映像、prod 還沒晉升），若 prod 也實檢，
 # 就沒有任何順序能讓 base 同時等於兩邊：app 倉先改 → staging 紅；base 先改 → 兩邊紅；晉升也會被擋。
-POSTGRES_IMAGE_OVERLAYS = ("apps/overlays/staging",)
+POSTGRES_IMAGE_OVERLAYS: dict[str, str] = {"apps/overlays/staging": "infrastructure/overlays/staging"}
+CNPG_GROUP = "postgresql.cnpg.io"
+POSTGRES_CLUSTER_NAME = "chepb-postgres"
+# cloudnative-pg/postgis 的浮動 tag `MM.mm-X.Y.Z-TYPE-OS`（X.Y.Z 是 PostGIS 版本）。Renovate 的 versioning 也只認
+# 這個形狀；帶建置時間戳的不可變 tag 不接受，否則 Renovate 不會追蹤。
+_POSTGIS_IMAGE = re.compile(
+    r"^[^@]+:\d+\.\d+-(?P<postgis>\d+\.\d+\.\d+)-(?:minimal|standard|system)-[a-z]+(?:@sha256:[0-9a-f]{64})?$"
+)
 _CLI_REF = re.compile(r"chepb\.cli\.([A-Za-z_][A-Za-z0-9_]*)")
 APPS = Path("apps")
 # CNPG 依 Cluster 自動產生的 `<cluster>-app` Secret，不經 SealedSecret；改驗 Cluster 有宣告。
@@ -255,17 +265,93 @@ def check_metrics_mount(contract: dict[str, Any], pod_spec: dict[str, Any]) -> l
     return [] if "emptyDir" in volume else [f"{path} 的 volume 不是 emptyDir：{volume}"]
 
 
-def check_postgres_image(contract: dict[str, Any], cluster_text: str) -> list[str]:
+def _is_cnpg(doc: dict[str, Any], kind: str) -> bool:
+    return doc.get("kind") == kind and str(doc.get("apiVersion", "")).startswith(f"{CNPG_GROUP}/")
+
+
+def postgres_catalog_image(docs: list[dict[str, Any]]) -> tuple[str, str]:
+    """渲染後的 infra overlay 中，chepb-postgres 經 imageCatalogRef 解析出的 (映像, namespace)；解析不出來就 ValueError。
+
+    只接受同 namespace 的 ImageCatalog。imageName 一律拒絕：Renovate 的 kubernetes manager 只讀 `image:`，
+    imageName 不會被追蹤；ClusterImageCatalog 是叢集範圍、不在本庫，守門看不到它的內容。
+    """
+    clusters = [d for d in docs if _is_cnpg(d, "Cluster") and d["metadata"]["name"] == POSTGRES_CLUSTER_NAME]
+    if len(clusters) != 1:
+        raise ValueError(f"找到 {len(clusters)} 個 Cluster {POSTGRES_CLUSTER_NAME}（預期 1）：守門會空轉")
+    spec = clusters[0].get("spec") or {}
+    if "imageName" in spec:
+        raise ValueError(
+            f"Cluster {POSTGRES_CLUSTER_NAME} 用了 imageName：映像改由 ImageCatalog 管理（Renovate 只追蹤 `image:`），"
+            "改用 imageCatalogRef"
+        )
+    ref = spec.get("imageCatalogRef") or {}
+    if ref.get("apiGroup") != CNPG_GROUP or ref.get("kind") != "ImageCatalog":
+        raise ValueError(
+            f"Cluster {POSTGRES_CLUSTER_NAME} 的 imageCatalogRef 必須指向本庫的 ImageCatalog（apiGroup {CNPG_GROUP}），"
+            f"實際：{ref or '沒有'}"
+        )
+    namespace = clusters[0]["metadata"].get("namespace")
+    catalogs = [
+        d
+        for d in docs
+        if _is_cnpg(d, "ImageCatalog")
+        and d["metadata"]["name"] == ref.get("name")
+        and d["metadata"].get("namespace") == namespace
+    ]
+    if not catalogs:
+        raise ValueError(f"與 Cluster 同 namespace（{namespace}）找不到 ImageCatalog {ref.get('name')}")
+    entries = (catalogs[0].get("spec") or {}).get("images") or []
+    images = [e.get("image") for e in entries if e.get("major") == ref.get("major")]
+    if len(images) != 1 or not images[0]:
+        raise ValueError(f"ImageCatalog {ref.get('name')} 沒有恰好一個 major {ref.get('major')} 的映像（找到 {len(images)} 個）")
+    return images[0], namespace
+
+
+def check_postgres_image(contract: dict[str, Any], infra_docs: list[dict[str, Any]]) -> list[str]:
     expected = contract["backend"]["tested_postgres_image"]
-    match = re.search(r"(?m)^\s*imageName:[ \t]+(\S+)", cluster_text)
-    if not match:
-        return ["Postgres Cluster 找不到 imageName（欄位改名或格式變動？）"]
-    if match.group(1) != expected:
+    try:
+        image, _ = postgres_catalog_image(infra_docs)
+    except ValueError as exc:
+        return [str(exc)]
+    if image != expected:
         return [
-            f"Postgres Cluster 的 imageName {match.group(1)} != 應用測試所用的映像 {expected}。"
-            "兩處必須是同一張；Renovate 會一起升級，手動升級時連同應用契約一起改"
+            f"Postgres ImageCatalog 的映像 {image} != 應用測試所用的映像 {expected}。"
+            "兩處必須是同一張；手動升級時連同應用契約一起改，Renovate 的 PR 要等新契約進 staging 才會綠"
         ]
     return []
+
+
+def check_postgis_extension_version(infra_docs: list[dict[str, Any]]) -> list[str]:
+    """Database 宣告的 postgis version 必須等於映像 tag 內的 PostGIS 版本。
+
+    version 與已安裝版本不同時 operator 才會 ALTER EXTENSION UPDATE；映像只帶當版的安裝腳本，
+    寫舊版號會讓全新資料庫 CREATE EXTENSION 失敗。換映像與改 version 必須同一個 PR。
+    """
+    try:
+        image, namespace = postgres_catalog_image(infra_docs)
+    except ValueError as exc:
+        return [str(exc)]
+    match = _POSTGIS_IMAGE.match(image)
+    if not match:
+        return [f"資料庫映像 {image} 的 tag 不是 `MM.mm-X.Y.Z-TYPE-OS`：讀不出 PostGIS 版本，Renovate 也不會追蹤它"]
+    want = match["postgis"]
+    declared = [
+        (db["metadata"]["name"], ext.get("version"))
+        for db in infra_docs
+        if _is_cnpg(db, "Database")
+        and db["metadata"].get("namespace") == namespace
+        and ((db.get("spec") or {}).get("cluster") or {}).get("name") == POSTGRES_CLUSTER_NAME
+        for ext in (db["spec"].get("extensions") or [])
+        if ext.get("name") == "postgis" and ext.get("ensure", "present") == "present"
+    ]
+    if not declared:
+        return [f"找不到宣告 postgis 的 Database（cluster {POSTGRES_CLUSTER_NAME}）：守門會空轉"]
+    return [
+        f"Database {name} 的 postgis version {version!r} != 映像 tag 內的 PostGIS {want}（{image}）。"
+        "兩者要同一個 PR 一起改"
+        for name, version in declared
+        if version != want
+    ]
 
 
 def sealed_secret_keys(root: Path) -> dict[str, set[str]]:
@@ -352,8 +438,13 @@ def requires_postgres_image_check(overlay: str) -> bool:
 
 
 def run(
-    contract: dict[str, Any], root: Path, *, cli_modules_required: bool = True, postgres_image_required: bool = True
+    contract: dict[str, Any],
+    root: Path,
+    *,
+    postgres_docs: list[dict[str, Any]] | None,
+    cli_modules_required: bool = True,
 ) -> list[str]:
+    """postgres_docs：該 overlay 資料庫所在 infra overlay 的渲染結果；None＝不實檢資料庫映像（見 POSTGRES_IMAGE_OVERLAYS）。"""
     if contract.get("schema_version") != SUPPORTED_SCHEMA:
         return [f"契約 schema_version {contract.get('schema_version')} 不是本腳本支援的 {SUPPORTED_SCHEMA}"]
     errors = check_shutdown(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT)))
@@ -368,8 +459,10 @@ def run(
     llm_lines = (root / LLM_CONFIG_ENV).read_text(encoding="utf-8").splitlines()
     errors.extend(check_required_config_env(contract, llm_lines))
     errors.extend(check_metrics_mount(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT))))
-    if postgres_image_required:
-        errors.extend(check_postgres_image(contract, (root / POSTGRES_CLUSTER).read_text(encoding="utf-8")))
+    if postgres_docs is None:
+        info("略過資料庫映像檢查（本 overlay 不在 POSTGRES_IMAGE_OVERLAYS：base 的映像要等晉升才配上這個 overlay 的 backend）")
+    else:
+        errors.extend(check_postgres_image(contract, postgres_docs))
     errors.extend(
         check_env_sync_sources(
             contract,
@@ -383,6 +476,16 @@ def run(
 
 def main() -> int:
     failed = False
+    rendered = functools.cache(kustomize_build)
+    # 與契約無關：先驗，契約讀不到時也照樣跑。
+    for infra in INFRA_OVERLAYS:
+        errors = check_postgis_extension_version(rendered(infra))
+        for err in errors:
+            info(f"ERROR: {infra}: {err}")
+        if errors:
+            failed = True
+        else:
+            info(f"{infra}: postgis extension version matches the catalog image ✓")
     for overlay in _app_contract.CONTRACT_OVERLAYS:
         try:
             image, contract = _app_contract.load(overlay)
@@ -390,11 +493,12 @@ def main() -> int:
             info(f"ERROR: {overlay}: {exc}")
             failed = True
             continue
+        infra = POSTGRES_IMAGE_OVERLAYS.get(overlay)
         errors = run(
             contract,
             Path.cwd(),
+            postgres_docs=rendered(infra) if infra else None,
             cli_modules_required=overlay in CLI_MODULES_REQUIRED_OVERLAYS,
-            postgres_image_required=requires_postgres_image_check(overlay),
         )
         for err in errors:
             info(f"ERROR: {overlay}（契約來自 {image}）: {err}")
@@ -447,7 +551,7 @@ def _selftest() -> int:
     assert check_autoscaling(contract, so("5", good_q)), "閾值不符必須擋"
     assert check_autoscaling(contract, so("4", good_q.replace("chepb-backend-active", "x"))), "缺 job 必須擋"
     assert check_autoscaling(contract, so("4", 'a_metric{job="chepb-backend-active"}')), "缺訊號必須擋"
-    assert run({**contract, "schema_version": 2}, Path.cwd()), "未知 schema 版本必須擋"
+    assert run({**contract, "schema_version": 2}, Path.cwd(), postgres_docs=None), "未知 schema 版本必須擋"
 
     assert _bytes_of("8Gi") == 8 * 2**30 and _bytes_of("512m") == 512 * 2**20 and _bytes_of("536870912") == 536870912
     ok_policies = {"a": 536870912, "b": 512 * 2**20}
@@ -490,13 +594,58 @@ def _selftest() -> int:
     assert check_metrics_mount(contract, {**mount_pod, "volumes": [{"name": "m", "persistentVolumeClaim": {}}]})
     assert check_metrics_mount(contract, {"containers": [{"name": "backend"}]}), "沒掛目錄必須擋"
 
-    image = "ghcr.io/cloudnative-pg/postgis:18.6-3.6.4-system-bookworm@sha256:" + "a" * 64
+    image = "ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-standard-trixie@sha256:" + "a" * 64
     pg_contract = {"backend": {"tested_postgres_image": image}}
-    assert check_postgres_image(pg_contract, f"spec:\n  imageName: {image}\n") == []
-    assert check_postgres_image(pg_contract, f"spec:\n  imageName: {image.replace('18.6', '18.7')}\n"), "映像分岔必須擋"
-    assert check_postgres_image(pg_contract, "# imageName 只在註解\nspec: {}\n"), "找不到欄位必須擋（不能靜默略過）"
+
+    def ref(kind: str = "ImageCatalog", major: int = 18) -> dict[str, Any]:
+        return {"apiGroup": CNPG_GROUP, "kind": kind, "name": "cat", "major": major}
+
+    def pg_docs(
+        catalog_image: str = image,
+        *,
+        catalog_ref: dict[str, Any] | None = None,
+        catalog_ns: str = "ns",
+        cluster_extra: dict[str, Any] | None = None,
+        postgis: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        api = f"{CNPG_GROUP}/v1"
+        postgis = {"name": "postgis", "ensure": "present", "version": "3.7.0"} if postgis is None else postgis
+        cluster_spec = {"imageCatalogRef": catalog_ref or ref(), **(cluster_extra or {})}
+        catalog_images = [{"major": 17, "image": "x:17"}, {"major": 18, "image": catalog_image}]
+        db_spec = {"cluster": {"name": POSTGRES_CLUSTER_NAME}, "extensions": [{"name": "vector"}, postgis]}
+        return [
+            {"apiVersion": api, "kind": "Cluster", "metadata": {"name": POSTGRES_CLUSTER_NAME, "namespace": "ns"},
+             "spec": cluster_spec},
+            {"apiVersion": api, "kind": "ImageCatalog", "metadata": {"name": "cat", "namespace": catalog_ns},
+             "spec": {"images": catalog_images}},
+            {"apiVersion": api, "kind": "Database", "metadata": {"name": "app", "namespace": "ns"}, "spec": db_spec},
+        ]
+
+    assert check_postgres_image(pg_contract, pg_docs()) == []
+    assert check_postgres_image(pg_contract, pg_docs(image.replace("18.7", "18.8"))), "映像分岔必須擋"
+    assert check_postgres_image(pg_contract, pg_docs(cluster_extra={"imageName": image})), (
+        "imageName 舊格式一律拒絕：Renovate 追不到，且與 imageCatalogRef 互斥"
+    )
+    assert check_postgres_image(pg_contract, pg_docs(catalog_ref=ref("ClusterImageCatalog"))), (
+        "ClusterImageCatalog 必須擋（不在本庫，守門看不到）"
+    )
+    assert check_postgres_image(pg_contract, pg_docs(catalog_ns="other")), "catalog 不在 Cluster 的 namespace 必須擋"
+    assert check_postgres_image(pg_contract, pg_docs(catalog_ref=ref(major=19))), "catalog 沒有該 major 必須擋"
+    dup = pg_docs()
+    dup[1]["spec"]["images"].append({"major": 18, "image": image})
+    assert check_postgres_image(pg_contract, dup), "同一 major 有兩個映像必須擋（不知道 operator 取哪個）"
+    assert check_postgres_image(pg_contract, pg_docs()[1:]), "找不到 Cluster 必須擋（不能靜默略過）"
+    assert check_postgres_image(pg_contract, [pg_docs()[0]]), "找不到 catalog 必須擋（不能靜默略過）"
+    assert check_postgis_extension_version(pg_docs()) == []
+    assert check_postgis_extension_version(pg_docs(postgis={"name": "postgis", "version": "3.6.4"})), "版本落後映像必須擋"
+    assert check_postgis_extension_version(pg_docs(postgis={"name": "postgis"})), "沒寫 version 必須擋（operator 不會升級）"
+    assert check_postgis_extension_version(pg_docs(postgis={"name": "pg_trgm"})), "沒有 postgis 宣告時守門空轉必須擋"
+    immutable = image.replace("3.7.0-", "3.7.0-202612071010-")
+    assert check_postgis_extension_version(pg_docs(immutable)), "不可變 tag 讀不出形狀（Renovate 不追）必須擋"
+    assert check_postgis_extension_version(pg_docs(cluster_extra={"imageName": image})), "解析不出映像必須擋"
     assert requires_postgres_image_check("apps/overlays/staging"), "staging 必須實檢資料庫映像"
     assert not requires_postgres_image_check("apps/overlays/prod"), "prod 不實檢：晉升前 base 與 prod 舊 backend 的契約本來就會不同"
+    assert set(POSTGRES_IMAGE_OVERLAYS.values()) <= set(INFRA_OVERLAYS), "資料庫映像比對的 infra overlay 必須存在"
     sealed = {"app-secret": {"K1", "K2"}}
     cm = {"llm-cm": {"M1"}}.get
     assert check_env_sync_sources(contract, sealed, {"chepb-postgres"}, lambda n: cm(n, set())) == []

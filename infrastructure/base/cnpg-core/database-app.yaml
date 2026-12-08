@@ -22,7 +22,7 @@ spec:
     #
     # 與已退役的 pgvector 不同——pg_trgm 是標準 contrib
     # module，不需要 shared_preload_libraries 或客製 image（見 cluster-postgres.yaml
-    # imageName 註解），standard CNPG PG18 image 本身已內建，純粹是 CREATE EXTENSION
+    # 映像註解），standard CNPG PG18 image 本身已內建，純粹是 CREATE EXTENSION
     # 層級的宣告，不牽動 Cluster.spec.postgresql.extensions 那個已移除的區塊。
     #
     # ensure: present 明確帶出來（雖是 CRD schema 預設值）：databases.postgresql.cnpg.io
@@ -33,10 +33,9 @@ spec:
     # 不改變任何行為，純粹讓兩邊比對得出來一致。
     - name: pg_trgm
       ensure: present
-    # vector（pgvector）：裁罰案例相似度語意訊號（軌道 B）。跟 pg_trgm 不同，pgvector
-    # 不是標準 image 內建 — 依賴 cluster-postgres.yaml 的 postgresql.extensions（Image
-    # Volume Extensions）先把 .so 掛進去，這裡的宣告只負責在該擴充可用後執行 CREATE
-    # EXTENSION，兩者缺一不可。
+    # vector（pgvector）：裁罰案例相似度語意訊號（軌道 B）。.so 由 postgis 映像內建的 PGDG
+    # postgresql-18-pgvector 提供（見 cluster-postgres.yaml postgresql 區塊的註解），這裡的宣告只負責
+    # CREATE EXTENSION。
     #
     # 這是重新導入前先根治的歷史真實教訓：先前兩次 pgvector 嘗試（陳情文字相似度
     # commit 19233b00e、裁罰案例本身 commit d9c377af0）都卡在同一個坑——Alembic
@@ -45,13 +44,21 @@ spec:
     # 權限，只有 superuser 才能執行，migration 因此必然失敗。改用 Database CRD 的
     # extensions[] 宣告，讓 CNPG operator 自己（非 app 角色）執行 CREATE EXTENSION，
     # 完全繞開這道權限牆，不是重試同一招。
+    #
+    # 不寫 version：映像的 pgvector 版本不在 tag 上，Renovate 與守門都追不到，寫死會在映像升 pgvector 後
+    # 讓全新資料庫的 CREATE EXTENSION 失敗（映像只帶當版的安裝腳本）。已安裝的 SQL 版本因此停在建立當時，
+    # .so 隨映像更新；0.8.6→0.8.7 的升級腳本只有 COMMENT ON，不影響功能。
     - name: vector
       ensure: present
     # postgis：陳情地點的空間比對（行政區界、案件座標、距離查詢）。與 vector 同理，.so 來自
-    # cluster-postgres.yaml 的 postgis 映像，這裡的宣告讓 CNPG operator 以 superuser 建立
+    # imagecatalog-postgres.yaml 的 postgis 映像，這裡的宣告讓 CNPG operator 以 superuser 建立
     # extension，app 角色（含 Alembic）沒有這個權限，migration 只能假設它已存在。
     # 不指定 schema：建在 public（預設），ST_* 函式與 spatial_ref_sys 對 app 角色可見；
-    # 業務表仍在各自的 schema（reg 等）。不指定 version：跟著映像內的 PostGIS 走，
-    # 映像升 PostGIS 後要另外以 version 欄位（或 ALTER EXTENSION postgis UPDATE）升級。
+    # 業務表仍在各自的 schema（reg 等）。
+    # version 必須等於 imagecatalog-postgres.yaml 映像 tag 內的 PostGIS 版本（check-app-deploy-contract.py
+    # 守門；Renovate 同一個 PR 一起改）：與已安裝版本不同時 operator 執行 ALTER EXTENSION postgis UPDATE TO；
+    # 映像只帶當版的安裝腳本，寫舊版號會讓全新資料庫 CREATE EXTENSION 失敗。換映像與改 version 同時同步時，
+    # 舊 pod 上的 ALTER 會失敗，operator 每 30 秒重試，新 pod 起來後完成。
     - name: postgis
       ensure: present
+      version: "3.7.0"

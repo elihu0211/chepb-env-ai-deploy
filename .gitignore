@@ -1,6 +1,92 @@
+# 本倉是公開倉庫：機密檔一旦推上去就視為外洩，只能輪替，刪檔或改寫歷史都收不回。
+#
+# 寫法
+#   開頭帶 /   只比對倉庫根目錄
+#   結尾帶 /   只比對目錄
+#   開頭帶 !   排除例外（把前面忽略掉的檔案加回來）
+#
+# 改完以下列指令確認沒有誤蓋已追蹤的檔案（應無輸出）
+#   git ls-files -ci --exclude-standard
+# 查某個檔案被哪一行忽略
+#   git check-ignore -v <路徑>
+
+# ── 機密：解密後的明文 ────────────────────────────────────────────
+# 版控裡只放密文：sops 加密的 .env.<環境>.enc 與 SealedSecret。
+# 不可寫成 *.env：apps/ 下的 *-config.env 是一般設定，必須追蹤。
+.env
+.env.*
+!.env.*.enc
+
+# 手動解密時沿用 scripts/ops/reseal-secrets.sh 的暫存檔名
+keys-*.env
+
+# ── 機密：金鑰、憑證與叢集存取 ────────────────────────────────────
+# sops 的 age 私鑰（慣例檔名與本專案檔名）
+keys.txt
+chepb-secrets.txt
+*.agekey
+
+# 私鑰與憑證。sealed-secrets 的公鑰憑證雖非機密，也不需進版控
+*.key
+*.pem
+*.p12
+*.pfx
+
+# kubeconfig 內含叢集憑證。docs/argocd-repository.md 的步驟會在工作目錄產生一份
+*.kubeconfig
+kubeconfig
+
+# ── 清單渲染與 CI 產物（可由原始檔重建）──────────────────────────
+# validate-kustomize.sh 的 RENDER_OUT
 rendered/
+
+# extract-prometheus-rules.py 抽出的告警規則。限定根目錄，tests/prometheus-rules/ 要追蹤
 /prometheus-rules/
-.kc-schema-cache/
+
+# Trivy 的漏洞資料庫快取
 .trivy-cache/
-/trivy-deployed-images/
+
+# audit workflow：已部署映像清單與逐張掃描報告
 /deployed-images.txt
+/trivy-deployed-images/
+
+# promote-prod 的中間檔（ci/release/prepare-prod-promotion.sh）
+/promote/
+
+# ── 本機驗證與量測輸出 ────────────────────────────────────────────
+# ci/release/smoke_prod.py run --out 的結果
+/smoke*.json
+
+# run-golden-eval.sh 的報告可能含評測內容，不公開。
+# 預設寫在 git 目錄內；這裡擋的是以 GOLDEN_EVAL_OUT_DIR 指到工作樹，或手動取回的報告。
+# golden-eval-trend.json 是 Grafana 儀表板，要追蹤
+golden-eval-*.json
+!golden-eval-trend.json
+/report.json
+
+# 指令輸出與叢集 log
+*.log
+
+# ── Python（ci/ 與 tests/ 的腳本）────────────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# ── 開發工具的本機狀態 ────────────────────────────────────────────
+# 程式索引與 agent 工具的快取
+.codegraph/
+.serena/
+
+# 個人層級的 agent 設定，不與他人共用
+.claude/settings.local.json
+CLAUDE.local.md
+
+# ── 編輯器與作業系統 ──────────────────────────────────────────────
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

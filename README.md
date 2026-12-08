@@ -24,7 +24,7 @@ chepb 的 Kubernetes 部署清單，以 GitOps 管理：宣告式設定存放於
 | `.github/workflows/` | CI、每週映像稽核、prod 晉升與回退；倉庫設定見 [docs/github-settings.md](docs/github-settings.md) |
 | `ci/release/` | workflow 呼叫的發布腳本：prod 晉升與回退 |
 | `tests/prometheus-rules/` | Prometheus 告警規則的單元測試，以 `run.sh` 執行 |
-| `scripts/ops/` | 叢集操作腳本（本機重新封裝 Secret、容量同步、手動 Job、還原） |
+| `scripts/ops/` | 叢集操作腳本（本機重新封裝 Secret、容量同步、手動 Job、還原、狀況速查） |
 | `scripts/keycloak-bootstrap/` | Keycloak 管理 client 與初始管理員的冪等建立腳本，見 [scripts/keycloak-bootstrap/README.md](scripts/keycloak-bootstrap/README.md) |
 
 `apps/` 與 `infrastructure/` 的分界：應用層放業務相關的 Deployment、Service、ConfigMap、Job、CronJob 與應用自己的告警規則（`apps/base/alerts/`）；資料儲存（PostgreSQL、Valkey、SeaweedFS）與網路屬平台層。
@@ -85,6 +85,7 @@ apps/
 |------|------|----------|
 | `ci/scripts/check-app-deploy-contract.py`、`check-workload-connection-labels.py` | 應用契約（程式碼庫從程式推導） | 取自 overlay `images:` 所引用 backend 映像的 OCI label `tw.gov.chepb.deploy-contract`，經 ghcr.io 的 OCI API 讀取：CI 用 secret `GHCR_TOKEN`（`read:packages`），本機用已登入 gh 的 token。實檢的 overlay 列在 `_app_contract.CONTRACT_OVERLAYS`；backend 映像不在 ghcr.io 的 overlay 直接報錯 |
 | `scripts/ops/run-golden-eval.sh` | 程式碼庫的 `backend/src/chepb/cli/golden_sets/` | 需在程式碼庫 checkout 中執行 |
+| `scripts/ops/check-llm-structured-output.sh` | backend 映像內的 `chepb.shared.infrastructure.llm.client`、`ClassifyAndExtractOutput` 與 `classify_and_extract` prompt | 在 staging backend pod 內執行；程式碼庫改了這些模組路徑就會 ImportError |
 
 ## Secrets
 

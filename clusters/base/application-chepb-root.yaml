@@ -2,13 +2,11 @@ apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: chepb-root
-  # app-of-apps: manages all chepb Application + AppProject CRs in clusters/base/.
-  # Bootstrap: kubectl apply -f this file (once). Subsequent changes via git push.
-  # No finalizer: cascading delete would wipe all chepb apps.
-  # project: default (not chepb) — root app must use default project to avoid
-  # bootstrap deadlock: if appproject-chepb loses Application whitelist, chepb-root
-  # can no longer sync itself. default project has unrestricted cluster access,
-  # mitigated by path scoping (clusters/base/) and branch protection on git.
+  # app-of-apps：管理 clusters/ 底下的 Argo CD 物件。
+  # 首次建立要用 clusters/<env> 渲染出的版本：本檔的 repoURL 留空、path 由環境 overlay 指回自己。
+  # 不加 finalizer：串聯刪除會清掉全部 chepb Application。
+  # project 用 default 而非 chepb：chepb-root 管理 AppProject chepb，若隸屬於它，白名單改壞後就無法自行同步回來。
+  # default 由平台庫 cluster-deploy 定義並限縮（來源、目的 namespace、資源種類），本庫的門禁看不到。
   namespace: argocd
 spec:
   project: default

@@ -12,6 +12,8 @@ namespace、valuesObject 與釘住的版本。渲染失敗就擋下合併。
 
 不傳 `--api-versions`：叢集沒有的 CRD，chart 的 CRD 檢查就該在這裡失敗，不是上線後才失敗。
 
+`--out <目錄>`：另把每個渲染結果寫成一個檔案，供 list-deployed-images.sh 抽映像給 `audit` 掃描。
+
 需要網路（從 chart repo 下載）與 helm（CI 的 alpine/k8s 映像內建）。
 """
 
@@ -62,8 +64,8 @@ def helm_args(app: dict, src: dict, values_file: str) -> list[str]:
     ]
 
 
-def render(app: dict, src: dict) -> str | None:
-    """渲染成功回 None，失敗回錯誤訊息。"""
+def render(app: dict, src: dict) -> tuple[str, str | None]:
+    """回（渲染結果, 錯誤訊息）；成功時錯誤訊息為 None。"""
     with tempfile.NamedTemporaryFile("w", suffix=".yaml") as vf:
         yaml.safe_dump((src.get("helm") or {}).get("valuesObject") or {}, vf)
         vf.flush()
@@ -75,8 +77,8 @@ def render(app: dict, src: dict) -> str | None:
                 timeout=HELM_TIMEOUT_S,
             )
         except subprocess.TimeoutExpired:
-            return f"helm template 逾時（{HELM_TIMEOUT_S}s）"
-    return None if r.returncode == 0 else r.stderr.strip()
+            return "", f"helm template 逾時（{HELM_TIMEOUT_S}s）"
+    return r.stdout, None if r.returncode == 0 else r.stderr.strip()
 
 
 def selftest() -> int:
@@ -114,7 +116,13 @@ def selftest() -> int:
 def main() -> int:
     if "--selftest" in sys.argv:
         return selftest()
-    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(".")
+    args = sys.argv[1:]
+    out_dir = None
+    if "--out" in args:
+        i = args.index("--out")
+        out_dir = Path(args[i + 1])
+        del args[i : i + 2]
+    root = Path(args[0]) if args else Path(".")
     checked = 0
     failures: list[str] = []
     for f in manifest_files(root):
@@ -122,11 +130,14 @@ def main() -> int:
             for src in helm_chart_sources(doc):
                 checked += 1
                 label = f"{f}: {src['chart']}@{src['targetRevision']}"
-                err = render(doc, src)
+                manifest, err = render(doc, src)
                 if err:
                     failures.append(f"{label}\n{err}")
-                else:
-                    print(f"ok  {label}")
+                    continue
+                print(f"ok  {label}")
+                if out_dir:
+                    # 流水號：兩區是同名 chart，不能互相覆蓋。
+                    (out_dir / f"{checked:02d}-{src['chart']}.yaml").write_text(manifest)
     if not checked:
         print("❌ 找不到任何 Helm chart 來源——守門失效或清單搬動，請確認 clusters/ 的 Application")
         return 1

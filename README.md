@@ -124,7 +124,7 @@ flowchart LR
 | 類別 | 擋下的問題 |
 |------|------------|
 | 容量 | ResourceQuota 與節點預算不符、PVC 超過上限、資料庫儲存縮小 |
-| 網路 | 工作負載缺連線標籤或出口政策、路由沒有對應的 ingress、前端 CSP 兩區不一致 |
+| 網路 | 工作負載缺連線標籤或出口政策、路由沒有對應的 ingress、路由公開 API 規格、前端 CSP 兩區不一致 |
 | Argo CD 與平台 | AppProject 未涵蓋來源或種類、sync hook 風險、Helm chart 渲染失敗 |
 | 應用契約 | 清單不滿足所引用映像的要求 |
 | 映像與機密 | 釘選的 digest 不存在、沒人使用的 `images:` 項目、SealedSecret 密文格式錯誤 |

@@ -73,47 +73,6 @@ spec:
           kind: Service
           weight: 1
           port: 8080
-    # OpenAPI schema 對外暴露於 /api/openapi.json，供 DAST（api_security）掃描實際對外攻擊面；
-    # FastAPI 的 openapi_url 在 app 根目錄 /openapi.json（與 /api/v1 業務路由無關），
-    # 這裡用 Exact + URLRewrite 把公開路徑改寫成 backend 實際路徑。
-    - matches:
-        - path:
-            type: Exact
-            value: /api/openapi.json
-      filters:
-        - type: URLRewrite
-          urlRewrite:
-            path:
-              type: ReplaceFullPath
-              replaceFullPath: /openapi.json
-        - type: ResponseHeaderModifier
-          responseHeaderModifier:
-            # set 而非 add：後端 SecurityHeadersMiddleware 也設同一批標頭，用 add
-            # 會讓每個 API 回應都送出兩份（2026-09-03 對正式區實測：CSP／HSTS／
-            # X-Frame-Options 等 6 個標頭各重複一次）。弱點掃描器會把重複的安全
-            # 標頭列為命中項，且瀏覽器對重複 CSP 是取兩者交集——日後若只放寬其中
-            # 一側，實際生效的政策不動，會變成「改了卻沒效」的難查故障。
-            # set 讓 Gateway 成為唯一權威值，不論後端送什麼都覆寫成這一份；後端
-            # 那層保留，是給繞過 Gateway 的叢集內存取當防線。
-            set:
-              - name: X-Content-Type-Options
-                value: nosniff
-              - name: X-Frame-Options
-                value: DENY
-              - name: Content-Security-Policy
-                value: "default-src 'none'; frame-ancestors 'none'"
-              - name: Strict-Transport-Security
-                value: "max-age=31536000; includeSubDomains"
-              - name: Referrer-Policy
-                value: strict-origin-when-cross-origin
-              - name: Permissions-Policy
-                value: "geolocation=(), microphone=(), camera=()"
-      backendRefs:
-        - name: chepb-waf
-          group: ""
-          kind: Service
-          weight: 1
-          port: 8080
     - matches:
         - path:
             type: PathPrefix

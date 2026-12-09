@@ -36,9 +36,9 @@ spec:
           type: RuntimeDefault
       containers:
       - name: clickhouse-ttl-apply
-        # 與 langfuse-clickhouse-shard0 部署的版本一致（bitnamilegacy/clickhouse:25.2.1），
-        # 確保 clickhouse-client 協定版本相容。
-        image: docker.io/bitnamilegacy/clickhouse:25.7.5-debian-12-r0@sha256:2261b50861e29ad3a15d427db96ebf23aabb3be5b12b870192862777246cb349
+        # 只用裡面的 clickhouse-client 連 chart 部署的 ClickHouse，不碰它的資料目錄；
+        # 版本不必跟伺服器相同。腳本需要 bash，不能換 distroless 變體。
+        image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71faa7a8c738407bc8af6451314ad4768d691624e74371d3de017ec5a6
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false

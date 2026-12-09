@@ -62,14 +62,14 @@ spec:
           type: RuntimeDefault
       containers:
         - name: modsecurity-crs
-          # 這個 repo 的第三方 image 一律 digest pin（同 gotenberg/gotenberg:8@sha256:…）。
+          # 這個 repo 的第三方 image 一律 digest pin。
           # 用的是 manifest-list digest 而非 platform-specific digest，讓 runtime
           # 自行挑平台。
           #
           # ⚠ owasp/modsecurity-crs 沒有不帶日期的 rolling tag：官方 tag 一律是
           # `<CRS版本>-apache-<date>`，`4-apache` 這種字面值不存在，寫了會
           # ImagePullBackOff。升版時到 Docker Hub 取新的帶日期 tag 與其 digest。
-          image: docker.io/owasp/modsecurity-crs:4.28.0-apache-202608131208@sha256:a7aff2f12712f10248e8de7ac675466e9ddf8c999df09328bd5b4ad8df50223d
+          image: docker.io/owasp/modsecurity-crs:4.31.0-apache-202612090212@sha256:25128110a6000b4b8bc4990ee6cd6b3052f5454d947de9447a99b5c12f96e011
           env:
             - name: SERVERNAME
               value: chepb-staging-waf

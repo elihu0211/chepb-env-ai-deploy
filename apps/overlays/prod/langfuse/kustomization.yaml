@@ -66,9 +66,9 @@ patches:
 # 對應 Job/CronJob（已用 kubectl 直查證實：SHOW CREATE TABLE 無 TTL 子句、
 # langfuse-prod namespace 下 job/cronjob 皆為空）。
 #
-# ClickHouse 自己的 system.* 日誌表不在這裡管：2026-09-22 起改由 Helm values 的
-# clickhouse.extraOverrides（server config）移除／設 TTL，見
-# clusters/base/application-langfuse-helm.yaml。原本用 PostSync Job 對 system.*
+# ClickHouse 自己的 system.* 日誌表不在這裡管：2026-09-22 起改由 ClickHouse 的 server config
+# 移除／設 TTL（D31 起是 apps/base/langfuse/clickhouse/server.xml；之前寫在 chart 的
+# clickhouse.extraOverrides）。原本用 PostSync Job 對 system.*
 # 下 ALTER TABLE MODIFY TTL 的做法會在 ClickHouse 重啟時被改名成 *_N 舊表而失效，已刪除。
 #
 # 2026-09-29：remove="1" 停掉的日誌表（trace_log 等）只是不再寫入，磁碟上的舊表不會自己消失

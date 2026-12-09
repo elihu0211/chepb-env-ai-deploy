@@ -88,7 +88,7 @@
       "enabled": false
     },
     {
-      "description": "Langfuse v4 要先換儲存與 chart，且預設寫入模式會讓後端在用的舊 API 回 404；遷移另案處理前不提 v4",
+      "description": "Langfuse v4 要先換 chart（儲存已在 D31 換成自管的 ClickHouse），且預設寫入模式會讓後端在用的舊 API 回 404；遷移另案處理前不提 v4",
       "matchPackageNames": ["langfuse/langfuse"],
       "matchUpdateTypes": ["major"],
       "enabled": false
@@ -139,11 +139,6 @@
     {
       "description": "LiteLLM 只釘 digest、沒有 tag（版本要靠反查 digest 才知道），Renovate 對這種釘法會追 latest。LiteLLM 的版本由人決定（官方建議釘 vX.Y.Z 或 digest），不交給 Renovate",
       "matchPackageNames": ["ghcr.io/berriai/litellm-non_root"],
-      "enabled": false
-    },
-    {
-      "description": "bitnamilegacy 已凍結（Bitnami 公告不再有更新），Langfuse 內建資料層正在規劃遷移到上游維護的方案，期間不追蹤",
-      "matchPackageNames": ["docker.io/bitnamilegacy/**"],
       "enabled": false
     }
   ],

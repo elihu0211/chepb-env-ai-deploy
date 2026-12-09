@@ -13,8 +13,8 @@ data:
   # （bucket entry 被舊版 entrypoint 覆寫後規則是空的；只改註解不會產生 manifest diff）。
   S3_EVENTS_LIFECYCLE_PREFIX: "events/"
   TABLE_COLUMNS: "traces:timestamp,observations:start_time,scores:timestamp,blob_storage_file_log:created_at"
-  # ClickHouse server config 用 remove="1" 停掉的系統日誌（application-langfuse-prod-helm.yaml
-  # 的 clickhouse.extraOverrides 那一串 <xxx_log remove="1"/>）在磁碟上留下的舊表。
+  # ClickHouse server config 用 remove="1" 停掉的系統日誌（apps/base/langfuse/clickhouse/server.xml
+  # 那一串 <xxx_log remove="1"/>）在磁碟上留下的舊表。
   # 兩處清單必須一致：那邊是「不再寫入」，這裡是「把已寫入的殘留 drop 掉」。
   # remove="1" 只讓 ClickHouse 不再建表／寫入，不會刪已存在的表；2026-09-22 停掉之後
   # system.trace_log 約 21.2GiB、text_log 451MiB、metric_log 360MiB、asynchronous_metric_log

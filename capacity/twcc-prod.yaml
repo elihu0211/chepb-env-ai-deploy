@@ -38,6 +38,9 @@ spec:
   # 2026-09-29 追蹤：叢集內舊 ZooKeeper 孤兒 PVC 3×8Gi 已清除（它們本來就不在 git 推導值內，所以
   # 這個 ceiling 不變）。叢集實況（kube-state-metrics）從 237Gi 降到 213Gi = 本檔推導的 205Gi ＋
   # langfuse redis 的 chart 預設值 PVC 8Gi（未明寫、無法由 git 推導），仍是實體 195.8GiB 的 109%。
+  # 2026-12-09（D31）：Langfuse 的 ClickHouse 與 Valkey 改成 apps/base/langfuse 的自管 StatefulSet，
+  # PVC 明寫在 git、已計入推導值，不再有「chart 預設值、推導不到」的部分；chart 時期留下的舊 PVC 仍在叢集內，
+  # 不在 git，由人清除。
   dataDisk:
     size: 392Gi
     declaredPvcCeiling: 392Gi

@@ -1,0 +1,153 @@
+# Langfuse 自管的 Valkey（官方映像），取代 Helm chart 內建的 Bitnami Valkey。理由同
+# statefulset-clickhouse.yaml。Langfuse 拿它當 BullMQ 佇列與快取，不需要搬資料：切換前讓 worker
+# 把佇列排空，新的 Valkey 從空的開始。
+apiVersion: v1
+kind: Service
+metadata:
+  name: langfuse-valkey
+  namespace: langfuse
+spec:
+  selector:
+    app: langfuse-valkey
+  ports:
+  - name: redis
+    port: 6379
+    targetPort: redis
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: langfuse-valkey
+  namespace: langfuse
+  annotations:
+    argocd.argoproj.io/compare-options: ServerSideDiff=false
+spec:
+  serviceName: langfuse-valkey
+  replicas: 1
+  podManagementPolicy: OrderedReady
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: langfuse-valkey
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: langfuse-valkey
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: valkey
+        image: valkey/valkey:8.0.13@sha256:3a1994e6054d97ec975adfaf05eea3c9be77aef47e61696030491a515b44f9fc
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        # 密碼不放進行程參數（會被 kubelet 展開進 OCI runtime spec）：寫進記憶體型 emptyDir 的
+        # 設定檔再用 --include 讀，做法與理由同 infrastructure/base/datastores/statefulset-valkey.yaml。
+        # exec 讓 valkey-server 成為 PID 1，SIGTERM 直接送到它。`valkey` 是 $0，其餘旗標由 "$@" 帶入。
+        command:
+        - sh
+        - -c
+        - |
+          umask 077
+          {
+            printf 'requirepass "'
+            printf '%s' "$VALKEY_PASSWORD" | sed 's/[\\"]/\\&/g'
+            printf '"\n'
+          } > /run/valkey/auth.conf
+          exec valkey-server --include /run/valkey/auth.conf "$@"
+        - valkey
+        # noeviction：佇列沒有 TTL，被淘汰就是掉工作；寫滿時拒絕寫入、靠告警叫人擴容。
+        - --maxmemory
+        - 256mb
+        - --maxmemory-policy
+        - noeviction
+        # 只開 AOF（每秒 fsync），不存 RDB：資料是佇列與快取，重啟後從 AOF 還原即可。
+        - --appendonly
+        - "yes"
+        - --appendfsync
+        - everysec
+        - --save
+        - ""
+        # chart 內建的 Valkey 預設就停用這兩個指令；Langfuse 不需要它們。
+        - --rename-command
+        - FLUSHDB
+        - ""
+        - --rename-command
+        - FLUSHALL
+        - ""
+        - --dir
+        - /data
+        env:
+        - name: VALKEY_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_VALKEY_PASSWORD
+        - name: REDISCLI_AUTH
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_VALKEY_PASSWORD
+        ports:
+        - name: redis
+          containerPort: 6379
+        # liveness 只看埠（PING 會在長指令期間失敗，重啟反而丟佇列）；readiness 用 PING 分辨 LOADING／NOAUTH。
+        livenessProbe:
+          tcpSocket:
+            port: redis
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command: ["valkey-cli", "-e", "ping"]
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 2
+        # memory limit = 2× maxmemory：留給 AOF 重寫 fork 的寫時複製。不設 limits.cpu。
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 512Mi
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        - name: run
+          mountPath: /run/valkey
+      volumes:
+      - name: run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 1Mi
+  volumeClaimTemplates:
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 2Gi
+    status:
+      phase: Pending

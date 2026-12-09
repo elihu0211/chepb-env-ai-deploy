@@ -454,3 +454,22 @@ applies-to: staging, prod
 - 脈絡：`main` 不設必要檢查（D22），GitHub 原生 auto-merge 會在檢查完成前就合併。
 - 決定：`renovate.jsonc` 設 `platformAutomerge: false`，由 Renovate 等檢查通過後合併；資料層與狀態型元件仍由人合併（清單在該檔）。
 - 後果：低風險升版仍無人值守；合併時點取決於 Renovate 的執行週期，前提是倉庫已安裝 Renovate GitHub App。
+
+## D31 Langfuse 的 ClickHouse 與 Valkey 搬出 chart，改用自管的官方映像
+
+- 狀態：進行中（2026-12-09）。第一步：自管儲存與 chart 內建的並存，資料複製過去，Langfuse 還沒切換。第二步（切換、清掉舊的）另開變更，完成後把本行改成已採用。
+- 背景：chart 1.5.41 的 ClickHouse、Valkey 都是 `bitnamilegacy` 映像，已停止更新，`audit` 掃出一批可修復的 CRITICAL／HIGH；Langfuse v3 的安全更新到 2027-01-31，v4 需要 ClickHouse ≥25.12。Bitnami 的啟動腳本寫死 `/opt/bitnami`，chart 內無法把映像換成官方的。
+- 決定：
+  1. 自管 StatefulSet 放 `apps/base/langfuse/`：`clickhouse/clickhouse-server`、`valkey/valkey`，都釘 digest，單副本、不分叢集，以唯讀根檔系統、非 root 執行。Service 名稱 `langfuse-ch`、`langfuse-valkey`，避開 chart 的 Service。
+  2. 資料以 `remote()` 邏輯複製，不複製資料目錄：舊伺服器不必停機，可重複執行，可在切換前一再補差量。Valkey 的內容是佇列與快取，不複製，切換前讓 worker 排空。
+  3. 複製是 PostSync hook 的 Job（`job-clickhouse-copy.yaml`、`clickhouse/copy.sh`），兩區各自在 sync 時跑；prod 只在晉升後才跑。
+  4. 系統日誌表的設定（移除與 30 天 TTL）從 chart 的 `extraOverrides` 搬到 `clickhouse/server.xml`，兩處在切換完成前必須一致。
+- 取捨：
+  - 並存期間多佔 requests 約 1.2Gi 記憶體與 52Gi 的 PVC 宣告，`langfuse-quota` 記憶體 hard 因此提高到 6Gi，切換完成後可調回。
+  - 複製在來源仍有寫入時只保證「補得上」，不保證某一刻完全一致；切換前最後一次在來源停寫後以 `STRICT=true` 驗證。
+  - ClickHouse 從 25.2 直接到 26.8：Langfuse 3.227.1 的 37 支 migration 在本機對 26.8 建表、複製、重複複製都通過；Langfuse 本身對 26.x 的行為要在 staging 切換後驗證。
+- 被否決：
+  - **整個資料目錄複製後原地升版**：本機可行，但舊伺服器必須先停，Bitnami 目錄裡的 `tmp` 符號連結要排除，回退也要停機。
+  - **改用 Altinity 或 ClickHouse operator**：多一組控制器與 CRD，單副本不需要；Langfuse chart v2 才要求 operator，到那一步再評估。
+  - **繼續用 Bitnami 映像、只升版本**：`bitnamilegacy` 不再發布新映像。
+

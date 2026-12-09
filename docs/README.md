@@ -38,3 +38,4 @@
 | Argo CD 行為與清單結構 | D4、D7、D10、D13、D17 |
 | 應用契約與工作負載 | D8、D11、D12、D14、D15、D16、D27 |
 | 備份 | D28 |
+| Langfuse 儲存（ClickHouse、Valkey） | D31 |

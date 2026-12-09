@@ -1,0 +1,17 @@
+<clickhouse>
+  <users>
+    <default>
+      <!-- 密碼取自環境變數（langfuse-secrets 的 LANGFUSE_CLICKHOUSE_PASSWORD），不寫進檔案或 command。 -->
+      <password from_env="LANGFUSE_CH_PW"/>
+      <networks>
+        <ip>::/0</ip>
+      </networks>
+    </default>
+  </users>
+  <profiles>
+    <default>
+      <!-- 沒有 limits.cpu（節流會讓同 cgroup 的背景 merge 一起被凍住）；改在這裡限制單一查詢的執行緒數。 -->
+      <max_threads>4</max_threads>
+    </default>
+  </profiles>
+</clickhouse>

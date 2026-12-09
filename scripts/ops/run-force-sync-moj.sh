@@ -10,7 +10,8 @@
 #   ./scripts/ops/run-force-sync-moj.sh prod bk-abc1234def56
 #
 # 需求：
-#   - kubectl 已設定 kubeconfig 指向目標 cluster（<SERVER_IP>:6443）
+#   - kubeconfig 內有目標叢集的 context：prod＝twcc-prod、staging＝envcite-staging（本機名稱不同時設
+#     KUBE_CONTEXT）。kubectl 一律帶 --context，不依賴共用的 current-context。
 #   - 對目標 namespace 具有 create/delete Job 權限
 
 set -euo pipefail
@@ -24,11 +25,13 @@ JOB_MANIFEST="$SCRIPT_DIR/job-force-sync-moj.yaml"
 case "$ENV" in
   prod)
     NAMESPACE="chepb"
+    CTX="twcc-prod"
     DB_SECRET="chepb-postgres-app"
     REGISTRY="ghcr.io/kmenv/chepb-env-ai/backend"
     ;;
   staging)
     NAMESPACE="chepb-staging"
+    CTX="envcite-staging"
     DB_SECRET="chepb-postgres-app"
     REGISTRY="ghcr.io/kmenv/chepb-env-ai/backend"
     ;;
@@ -38,26 +41,29 @@ case "$ENV" in
     ;;
 esac
 
-echo "==> force-sync-moj: env=$ENV namespace=$NAMESPACE image=$REGISTRY:$IMAGE_TAG"
+CTX="${KUBE_CONTEXT:-$CTX}"
+K() { kubectl --context "$CTX" "$@"; }
+
+echo "==> force-sync-moj: env=$ENV context=$CTX namespace=$NAMESPACE image=$REGISTRY:$IMAGE_TAG"
 
 # 刪除先前殘留的同名 Job（若有）
-kubectl delete job -n "$NAMESPACE" chepb-force-sync-moj-laws --ignore-not-found
+K delete job -n "$NAMESPACE" chepb-force-sync-moj-laws --ignore-not-found
 
 # 替換 placeholder 並 apply
 sed \
   -e "s|BACKEND_IMAGE_PLACEHOLDER|$REGISTRY:$IMAGE_TAG|g" \
   -e "s|DB_SECRET_PLACEHOLDER|$DB_SECRET|g" \
   "$JOB_MANIFEST" \
-  | kubectl apply -n "$NAMESPACE" -f -
+  | K apply -n "$NAMESPACE" -f -
 
 echo "==> Job started. 監看 logs："
-echo "    kubectl logs -n $NAMESPACE -l app=chepb-sync-moj-laws -f"
+echo "    kubectl --context $CTX logs -n $NAMESPACE -l app=chepb-sync-moj-laws -f"
 echo ""
 
-kubectl wait -n "$NAMESPACE" \
+K wait -n "$NAMESPACE" \
   --for=condition=complete \
   --timeout=3600s \
   job/chepb-force-sync-moj-laws
 
 echo "==> force-sync-moj 完成。清理 Job："
-kubectl delete job -n "$NAMESPACE" chepb-force-sync-moj-laws
+K delete job -n "$NAMESPACE" chepb-force-sync-moj-laws

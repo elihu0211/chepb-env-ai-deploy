@@ -1,6 +1,6 @@
-# SeaweedFS（chepb／chepb-staging）。這個單副本 pod 是 backend 原檔、Langfuse 物件與 etcd 快照
+# SeaweedFS（chepb／chepb-staging）。這個單副本 pod 是 backend 原檔、Postgres 備份、Langfuse 物件與 etcd 快照
 # 離站備份的唯一落點，但在此之前完全沒有指標與告警：2026-11-03 重啟時 CNPG WAL 歸檔失敗約
-# 20 次，是從 Postgres 那側才看得到（Postgres 備份已於 2026-11-06 整個移除）。
+# 20 次，是從 Postgres 那側才看得到。
 # 指標來自 weed server -metricsPort=9327（servicemonitor-seaweedfs.yaml），名稱以同版
 # 映像（4.39）本機實測為準：SeaweedFS_s3_request_total{bucket,code,type}、
 # SeaweedFS_volumeServer_file_write_failures。

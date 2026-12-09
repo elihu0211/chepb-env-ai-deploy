@@ -20,7 +20,7 @@
 # 別的環境的 cert 頂替（那只會製造出解不開的密文，比完全不產出更糟）。兩邊
 # 各自獨立失敗不互相阻擋。
 #
-# prod 的 controller 只走內部管理網路（Tailscale）：用 `kubeseal --fetch-cert --context twcc-prod` 現取憑證。
+# prod 的 controller 只走內部管理網路：用 `kubeseal --fetch-cert --context twcc-prod` 現取憑證。
 # controller 每 30 天換新金鑰但保留舊的，用較舊的憑證封裝仍解得開。
 #
 # staging 走公鑰憑證的公開 URL（`kubeseal --cert <URL>`，sealed-secrets 官方
@@ -29,8 +29,8 @@
 # 免 --context」這條路徑打的會是別的叢集自己另一套不相干的
 # sealed-secrets（長得像 RBAC 403，實際是打錯叢集）。公鑰憑證本身不是機密
 # （只用來加密，私鑰仍只在 controller 內），公開曝露這份憑證是官方預期用法，
-# 見 infrastructure/overlays/staging/cluster-network/
-# sealed-secrets-cert-expose.yaml。此舉同時讓本機手動重簽 staging 也不再需要
+# 端點的清單在平台庫 cluster-deploy 的
+# manifests/overlays/staging-server/cluster-network/sealed-secrets-cert-expose.yaml。此舉同時讓本機手動重簽 staging 也不再需要
 # `default` kubectl context。
 set -uo pipefail
 

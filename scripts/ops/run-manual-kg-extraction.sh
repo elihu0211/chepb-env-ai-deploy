@@ -5,10 +5,13 @@
 # securityContext / volumes / env / NP labels 全部對齊，不需手動指定。
 #
 # 用法：
-#   scripts/ops/run-manual-kg-extraction.sh [prod|staging] [job-name]
+#   scripts/ops/run-manual-kg-extraction.sh <prod|staging> [job-name]
+#
+# kubectl 一律帶 --context（prod＝twcc-prod、staging＝envcite-staging，本機名稱不同時設 KUBE_CONTEXT）：
+# current-context 是共用狀態。環境必填，省略不會落到任何一區。
 #
 # 範例：
-#   scripts/ops/run-manual-kg-extraction.sh               # prod，名稱 manual-interp-kg-restart
+#   scripts/ops/run-manual-kg-extraction.sh prod           # prod，名稱 manual-interp-kg-restart
 #   scripts/ops/run-manual-kg-extraction.sh staging        # staging，名稱 manual-interp-kg-staging
 #   scripts/ops/run-manual-kg-extraction.sh prod my-job    # prod，自訂名稱
 #   scripts/ops/run-manual-kg-extraction.sh staging my-job # staging，自訂名稱
@@ -20,21 +23,23 @@
 
 set -euo pipefail
 
-ENV="${1:-prod}"
+ENV="${1:-}"
 case "$ENV" in
-  prod)    NS="chepb";         DEFAULT_JOB="manual-interp-kg-restart" ;;
-  staging) NS="chepb-staging"; DEFAULT_JOB="manual-interp-kg-staging" ;;
+  prod)    NS="chepb";         CTX="twcc-prod";       DEFAULT_JOB="manual-interp-kg-restart" ;;
+  staging) NS="chepb-staging"; CTX="envcite-staging"; DEFAULT_JOB="manual-interp-kg-staging" ;;
   *)
-    echo "ERROR: 第一個參數只接受 prod 或 staging，收到：$ENV" >&2
-    echo "用法：$0 [prod|staging] [job-name]" >&2
+    echo "ERROR: 第一個參數只接受 prod 或 staging，收到：${ENV:-（空）}" >&2
+    echo "用法：$0 <prod|staging> [job-name]" >&2
     exit 1
     ;;
 esac
 
 JOB="${2:-$DEFAULT_JOB}"
 CRONJOB=chepb-kg-extraction
+CTX="${KUBE_CONTEXT:-$CTX}"
+K() { kubectl --context "$CTX" "$@"; }
 
-IMAGE=$(kubectl get cronjob "$CRONJOB" -n "$NS" \
+IMAGE=$(K get cronjob "$CRONJOB" -n "$NS" \
   -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')
 
 if [[ -z "$IMAGE" ]]; then
@@ -43,6 +48,7 @@ if [[ -z "$IMAGE" ]]; then
 fi
 
 echo "env   : ${ENV}"
+echo "ctx   : ${CTX}"
 echo "ns    : ${NS}"
 echo "image : ${IMAGE}"
 echo "job   : ${JOB}"
@@ -50,11 +56,11 @@ echo ""
 
 # 刪除舊 Job（若存在）。--force --grace-period=0 立即終止舊 pod，
 # 避免同名 Job 已存在而 create 失敗。
-kubectl delete job "$JOB" -n "$NS" --ignore-not-found --force --grace-period=0
+K delete job "$JOB" -n "$NS" --ignore-not-found --force --grace-period=0
 
 # --from=cronjob/ 繼承整份 pod spec：securityContext / volumes / env / NP labels 全部對齊，
 # 不需手動維護 YAML，永不出現 PodSecurity restricted 拒絕。
-kubectl create job "$JOB" -n "$NS" --from=cronjob/"$CRONJOB"
+K create job "$JOB" -n "$NS" --from=cronjob/"$CRONJOB"
 echo ""
 echo "✓  ${NS}/${JOB} created"
-echo "   kubectl logs -n ${NS} -l job-name=${JOB} -f"
+echo "   kubectl --context ${CTX} logs -n ${NS} -l job-name=${JOB} -f"

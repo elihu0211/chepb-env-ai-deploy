@@ -28,8 +28,8 @@ data:
   hostname-langfuse-staging: chepb-langfuse-staging.envkm.thu.edu.tw
   url-langfuse-staging: https://chepb-langfuse-staging.envkm.thu.edu.tw
 
-  # ── sealed-secrets 公鑰憑證（staging；kubeseal --cert <URL> 專用，見
-  # infrastructure/overlays/staging/cluster-network/sealed-secrets-cert-expose.yaml）──
+  # ── sealed-secrets 公鑰憑證（staging；kubeseal --cert <URL> 專用，見平台庫
+  # cluster-deploy 的 manifests/overlays/staging-server/cluster-network/sealed-secrets-cert-expose.yaml）──
   hostname-sealed-secrets-staging: chepb-sealed-secrets-staging.envkm.thu.edu.tw
 
   # ── envcite SaaS platform（staging）──

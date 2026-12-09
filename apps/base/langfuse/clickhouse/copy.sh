@@ -6,6 +6,10 @@
 # 沒有 id 欄的表只在目標為空時複製。
 # 新舊伺服器的連線密碼相同（LANGFUSE_CLICKHOUSE_PASSWORD，由環境變數 CLICKHOUSE_PASSWORD 帶入）。
 #
+# 有 TTL 的表只處理還沒過期的列：舊版（25.2）只在背景 merge 清過期列，兩次 merge 之間來源一直留著一批；
+# 新版（26.x）的 INSERT 會立刻套 TTL，過期列根本寫不進目標。照單全收地比對，來源永遠多出那一批，
+# 嚴格驗證就會失敗，與資料有沒有遺失無關。TTL 運算式從目標的表定義取，不寫死保留天數。
+#
 # 環境變數：SRC_HOST、DST_HOST、STRICT（true 時驗證不過就失敗；來源仍有寫入時別開）、
 # WAIT_SECONDS（兩邊都連上之後先等這麼久，讓舊的寫入者結束）、
 # SKIP_IF_SOURCE_ABSENT（true 且來源的 DNS 已不存在＝舊儲存已被移除，直接成功結束；
@@ -72,6 +76,19 @@ create_missing() {
 for t in "${TABLES[@]}"; do create_missing "${t}"; done
 for v in "${VIEWS[@]}"; do create_missing "${v}"; done
 
+# 表的 TTL 運算式（目標表定義的表層 TTL，只認「到期就刪除」這一種；沒有 TTL 回空字串）。
+# 其他形式（搬到別的磁碟、GROUP BY、多條規則）過期與否不能只靠一個運算式判斷，直接停下來，
+# 不要默默拿錯的標準去比對。
+ttl_expr() {
+  local t="$1" expr
+  expr="$(dst --query "SELECT extract(engine_full, 'TTL (.+?)(?: SETTINGS .*)?\$') FROM system.tables WHERE database = 'default' AND name = '${t}'")"
+  if [[ "${expr}" =~ (^|[[:space:]])(TO|GROUP|RECOMPRESS|WHERE|DELETE)([[:space:]]|$) ]]; then
+    echo "✗ ${t} 的 TTL（${expr}）不是單純的到期刪除，這支腳本不處理" >&2
+    exit 1
+  fi
+  echo "${expr}"
+}
+
 # 表的「唯一鍵」運算式：Replacing／Aggregating 用排序鍵（引擎自己依它去重）；
 # 其他引擎的排序鍵不保證唯一，改用 id 欄；兩者都沒有就回空字串。
 dedupe_key() {
@@ -90,9 +107,10 @@ dedupe_key() {
 }
 
 copy_table() {
-  local t="$1" engine key where=""
+  local t="$1" engine key ttl where=""
   engine="$(dst --query "SELECT engine FROM system.tables WHERE database = 'default' AND name = '${t}'")"
   key="$(dedupe_key "${t}")"
+  ttl="$(ttl_expr "${t}")"
   case "${engine}" in
     Replacing* | Aggregating*) ;;
     *)
@@ -105,6 +123,10 @@ copy_table() {
       fi
       ;;
   esac
+  # 過期的列不複製（目標的 TTL 反正會刪）；一小時的餘裕留給驗證，複製這裡只排除已經過期的。
+  if [ -n "${ttl}" ]; then
+    if [ -n "${where}" ]; then where="${where} AND (${ttl}) > now()"; else where="WHERE (${ttl}) > now()"; fi
+  fi
   local started=${SECONDS}
   # 單一區塊大小設小：observations 的 input／output 欄位很寬，預設一百萬列的區塊會超過記憶體上限。
   dst --multiquery --param_src_pw "${CLICKHOUSE_PASSWORD}" <<SQL
@@ -121,7 +143,8 @@ for t in "${TABLES[@]}"; do copy_table "${t}"; done
 
 # 驗證：來源每個排序鍵都要在目標找得到。來源仍有寫入時，數量可能差幾筆（目標比來源少）；
 # 目標比來源多是切換後新寫入的資料。STRICT=true（來源已停寫）時，目標少於來源就失敗。
-echo "── 驗證（不重複排序鍵的數量）"
+# 有 TTL 的表只比「一小時後仍未過期」的列：已過期的目標不會留，剛好在複製與驗證之間過期的也不算缺。
+echo "── 驗證（不重複排序鍵的數量；有 TTL 的表只比一小時後仍未過期的列）"
 bad=0
 for t in "${TABLES[@]}"; do
   key="$(dedupe_key "${t}")"
@@ -130,8 +153,11 @@ for t in "${TABLES[@]}"; do
   else
     expr="count()"
   fi
-  s="$(src --query "SELECT ${expr} FROM default.${t}" || echo "?")"
-  d="$(dst --query "SELECT ${expr} FROM default.${t}" || echo "?")"
+  ttl="$(ttl_expr "${t}")"
+  where=""
+  if [ -n "${ttl}" ]; then where="WHERE (${ttl}) > now() + INTERVAL 1 HOUR"; fi
+  s="$(src --query "SELECT ${expr} FROM default.${t} ${where}" || echo "?")"
+  d="$(dst --query "SELECT ${expr} FROM default.${t} ${where}" || echo "?")"
   if [ "${s}" = "?" ] || [ "${d}" = "?" ] || [ "${d}" -lt "${s}" ]; then
     flag="差異"
     bad=$((bad + 1))

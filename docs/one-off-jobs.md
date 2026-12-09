@@ -54,4 +54,4 @@ kubectl -n "$NS" create configmap "$JOB-code" --from-file=<檔案> --dry-run=cli
 | `run-manual-interpretation-skos-reprocess.sh` | 由 CronJob 建立 | 參數選環境（預設 staging） |
 | `run-force-sync-moj.sh` | 用 `job-force-sync-moj.yaml`，自帶 TTL 與上限 | 第一個參數選環境（必填） |
 
-各腳本參數見檔頭。`current-context` 是共用狀態，腳本一律帶 `--context`：後三支由環境推得（prod＝`twcc-prod`、staging＝`envcite-staging`），本機名稱不同時以 `KUBE_CONTEXT` 覆寫。手打的 `kubectl` 也要指定 `--context`。
+各腳本參數見檔頭。`current-context` 是共用狀態，腳本一律帶 `--context`：以參數選環境的腳本由環境推得（prod＝`twcc-prod`、staging＝`envcite-staging`），本機名稱不同時以 `KUBE_CONTEXT` 覆寫。手打的 `kubectl` 也要指定 `--context`。

@@ -23,12 +23,12 @@ flowchart TD
 
 ## 環境
 
-| 環境 | 目錄 | 追蹤 | namespace |
-|------|------|------|-----------|
-| staging | `staging/` | `main` | `chepb-staging`、`langfuse` |
-| prod | `prod/` | `prod/v*` 最高版本（`targetRevision: v*`、`tagPrefix: prod/`） | `chepb`、`langfuse-prod` |
+| 環境 | 目錄 | 追蹤 |
+|------|------|------|
+| staging | `staging/` | `main` |
+| prod | `prod/` | `prod/v*` 最高版本（`targetRevision: v*`、`tagPrefix: prod/`） |
 
-每個叢集跑自己的 Argo CD，不跨叢集部署。
+namespace、叢集與上線方式見[首頁的環境表](../README.md#環境)。
 
 ## 組成規則
 

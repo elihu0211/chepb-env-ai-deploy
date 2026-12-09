@@ -2,24 +2,6 @@
 
 [← chepb-env-ai-deploy](../README.md)
 
-## 依情境找文件
-
-```mermaid
----
-config:
-  look: neo
----
-flowchart LR
-    q{"要做什麼"}
-    q -->|"發版或退版"| p["promote-prod"]
-    q -->|"資料庫救回"| r["restore-postgres"]
-    q -->|"改機密"| s["reseal-prod-secret"]
-    q -->|"Argo CD 讀不到庫或映像"| a["argocd-repository"]
-    q -->|"設定倉庫"| g["github-settings"]
-    q -->|"跑一次性 Job"| j["one-off-jobs"]
-    q -->|"理解設計"| d["decisions"]
-```
-
 ## 全部文件
 
 | 文件 | 類型 | 內容 | 適用 |

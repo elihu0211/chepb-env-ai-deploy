@@ -21,8 +21,9 @@ spec:
               kubernetes.io/metadata.name: chepb
           # golden eval Job（components/golden-eval）寫 golden-eval 環境的 trace 與實驗；對側
           # egress 見 overlays/prod/network/allow-backend-to-langfuse.yaml。
+          # chepb-housekeeping-daily 清除到期的 👎 候選案例。
           podSelector:
             matchExpressions:
               - key: app
                 operator: In
-                values: [chepb-backend, chepb-run-golden-eval]
+                values: [chepb-backend, chepb-run-golden-eval, chepb-housekeeping-daily]

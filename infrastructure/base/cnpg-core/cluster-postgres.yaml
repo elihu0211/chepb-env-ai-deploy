@@ -6,11 +6,8 @@ metadata:
 spec:
   instances: 1
   priorityClassName: chepb-prod
-  # 沒有 spec.backup 時 CNPG 仍維持 archive_mode=on、archive_command 照舊指向
-  # `/controller/manager wal-archive`，該指令在沒有備份設定時直接回報成功（實測
-  # langfuse-postgres：無備份設定，archive_mode=on，pg_stat_archiver failed_count 0），
-  # WAL 照常回收、不堆積。archive_mode 屬 operator 固定參數，不能用 YAML 關掉。
-  # 內建 barman 自 CNPG 1.32 起移除；Cluster 沒有備份設定，operator 升級不再受它阻擋。
+  # 備份與 WAL 歸檔不在 base 宣告：兩區 overlay 以 Barman Cloud plugin 掛上（spec.plugins，docs/decisions.md D28）。
+  # 不用內建的 spec.backup.barmanObjectStore（CNPG 1.32 移除）。
   # https://cloudnative-pg.io/docs/devel/supported_releases
   #
   # 映像由 imagecatalog-postgres.yaml 的 ImageCatalog 提供（major 18），版本、digest 與同步規則見該檔。

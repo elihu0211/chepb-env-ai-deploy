@@ -2,7 +2,7 @@
 # 冪等建立/驗證後端 Admin API 用的 confidential client（Service Account + realm-management
 # 角色：manage-users / view-users / view-realm）於指定的目標應用 realm。clientId 依環境
 # 而異（chepb → chepb-admin；chepb-staging → chepb-staging-admin，見 lib.sh resolve_client_id）。
-# 取代 KC Admin Console 手動點擊步驟（見 handbook C02-Keycloak-Admin-Client-Runbook）。
+# 正常流程由 config-cli 依 realm 匯入檔建立這個 client（見同目錄 README.md）；本腳本供手動補建。
 #
 # Usage: bash scripts/keycloak-bootstrap/ensure-admin-client.sh --realm <chepb|chepb-staging>
 set -euo pipefail
@@ -59,4 +59,4 @@ for ROLE in manage-users view-users view-realm; do
 done
 
 echo "✓ $CLIENT_ID client 已建立（id=$NEW_ID），已指派 realm-management 角色：manage-users, view-users, view-realm"
-echo "後續：至 Clients → $CLIENT_ID → Credentials 複製 client secret，依 C02 runbook 步驟 4 注入 SealedSecret"
+echo "後續：不必複製 client secret；下一次 Argo CD 同步會以 SealedSecret 的 KEYCLOAK_ADMIN_CLIENT_SECRET 覆寫（見 scripts/keycloak-bootstrap/README.md）"

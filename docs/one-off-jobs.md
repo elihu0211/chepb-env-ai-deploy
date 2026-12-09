@@ -50,20 +50,8 @@ kubectl -n "$NS" create configmap "$JOB-code" --from-file=<檔案> --dry-run=cli
 |------------------------|------|----------|
 | `run-golden-eval.sh` | 由 CronJob 範本建立後摘掉 owner，補上限；ConfigMap 掛 Job | 環境變數 `KUBE_CONTEXT`、`NAMESPACE`，預設 staging |
 | `run-manual-penalty-sync.sh` | 由 CronJob 建立，另加 TTL | 第一個參數（必填） |
-| `run-manual-kg-extraction.sh` | 由 CronJob 建立 | 只能選環境（**預設 prod**）；叢集取 `current-context` |
-| `run-manual-interpretation-skos-reprocess.sh` | 由 CronJob 建立 | 只能選環境（預設 staging）；叢集取 `current-context` |
-| `run-force-sync-moj.sh` | 用 `job-force-sync-moj.yaml`，自帶 TTL 與上限 | 只能選環境（必填）；叢集取 `current-context` |
+| `run-manual-kg-extraction.sh` | 由 CronJob 建立 | 第一個參數選環境（必填） |
+| `run-manual-interpretation-skos-reprocess.sh` | 由 CronJob 建立 | 參數選環境（預設 staging） |
+| `run-force-sync-moj.sh` | 用 `job-force-sync-moj.yaml`，自帶 TTL 與上限 | 第一個參數選環境（必填） |
 
-各腳本參數見檔頭。`current-context` 是共用狀態，其他終端機會改到它。取 `current-context` 的腳本，用只含目標叢集的暫時 kubeconfig 執行（以 KG 抽取為例）：
-
-```bash
-kubectl config view --minify --flatten --context <context> > ./ops.kubeconfig
-```
-
-```bash
-KUBECONFIG=./ops.kubeconfig bash scripts/ops/run-manual-kg-extraction.sh <prod|staging>
-```
-
-```bash
-rm -f ./ops.kubeconfig
-```
+各腳本參數見檔頭。`current-context` 是共用狀態，腳本一律帶 `--context`：後三支由環境推得（prod＝`twcc-prod`、staging＝`envcite-staging`），本機名稱不同時以 `KUBE_CONTEXT` 覆寫。手打的 `kubectl` 也要指定 `--context`。

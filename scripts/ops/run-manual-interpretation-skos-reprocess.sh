@@ -8,6 +8,9 @@
 # 用法：
 #   scripts/ops/run-manual-interpretation-skos-reprocess.sh [prod|staging] [--reprocess]
 #
+# kubectl 一律帶 --context（prod＝twcc-prod、staging＝envcite-staging，本機名稱不同時設 KUBE_CONTEXT）：
+# current-context 是共用狀態。
+#
 # 範例：
 #   scripts/ops/run-manual-interpretation-skos-reprocess.sh staging
 #   scripts/ops/run-manual-interpretation-skos-reprocess.sh prod --reprocess
@@ -29,8 +32,8 @@ for arg in "$@"; do
 done
 
 case "$ENV" in
-  prod)    NS="chepb";         JOB="manual-interp-skos-prod" ;;
-  staging) NS="chepb-staging"; JOB="manual-interp-skos-staging" ;;
+  prod)    NS="chepb";         CTX="twcc-prod";       JOB="manual-interp-skos-prod" ;;
+  staging) NS="chepb-staging"; CTX="envcite-staging"; JOB="manual-interp-skos-staging" ;;
   *)
     echo "ERROR: 環境只接受 prod 或 staging，收到：$ENV" >&2
     exit 1
@@ -38,13 +41,15 @@ case "$ENV" in
 esac
 
 CRONJOB=chepb-synonym-term-generation
+CTX="${KUBE_CONTEXT:-$CTX}"
+K() { kubectl --context "$CTX" "$@"; }
 CMD=(python -m chepb.cli.generate_synonym_terms --source interpretation)
 if [[ "$REPROCESS" -eq 1 ]]; then
   CMD+=(--reprocess-interpretations)
   JOB="${JOB}-reprocess"
 fi
 
-IMAGE=$(kubectl get cronjob "$CRONJOB" -n "$NS" \
+IMAGE=$(K get cronjob "$CRONJOB" -n "$NS" \
   -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')
 
 if [[ -z "$IMAGE" ]]; then
@@ -53,26 +58,28 @@ if [[ -z "$IMAGE" ]]; then
 fi
 
 echo "env   : ${ENV}"
+echo "ctx   : ${CTX}"
 echo "ns    : ${NS}"
 echo "image : ${IMAGE}"
 echo "job   : ${JOB}"
 echo "cmd   : ${CMD[*]}"
 echo ""
 
-kubectl delete job "$JOB" -n "$NS" --ignore-not-found --force --grace-period=0
+K delete job "$JOB" -n "$NS" --ignore-not-found --force --grace-period=0
 
-python3 - "$NS" "$JOB" "$CRONJOB" "${CMD[@]}" <<'PY'
+python3 - "$CTX" "$NS" "$JOB" "$CRONJOB" "${CMD[@]}" <<'PY'
 import json, subprocess, sys
 
-ns, job, cronjob, *cmd = sys.argv[1:]
+ctx, ns, job, cronjob, *cmd = sys.argv[1:]
+kubectl = ["kubectl", "--context", ctx]
 raw = subprocess.check_output(
-    ["kubectl", "create", "job", job, "-n", ns, f"--from=cronjob/{cronjob}", "--dry-run=client", "-o", "json"],
+    [*kubectl, "create", "job", job, "-n", ns, f"--from=cronjob/{cronjob}", "--dry-run=client", "-o", "json"],
     text=True,
 )
 spec = json.loads(raw)
 spec["spec"]["template"]["spec"]["containers"][0]["command"] = cmd
 subprocess.run(
-    ["kubectl", "apply", "-n", ns, "-f", "-"],
+    [*kubectl, "apply", "-n", ns, "-f", "-"],
     input=json.dumps(spec),
     text=True,
     check=True,
@@ -81,4 +88,4 @@ PY
 
 echo ""
 echo "✓  ${NS}/${JOB} created"
-echo "   kubectl logs -n ${NS} -l job-name=${JOB} -f"
+echo "   kubectl --context ${CTX} logs -n ${NS} -l job-name=${JOB} -f"

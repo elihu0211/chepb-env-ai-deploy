@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 冪等建立第一個 system_admin 帳號於指定的目標應用 realm。已存在時略過建立，
-# 不覆寫既有密碼。取代 handbook「第一個管理員帳號（手動建立）」的手動點擊步驟。
+# 不覆寫既有密碼。
 #
 # Usage: bash scripts/keycloak-bootstrap/ensure-system-admin.sh --realm <chepb|chepb-staging> --username <name>
 set -euo pipefail

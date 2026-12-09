@@ -100,4 +100,7 @@ run_check "Pinned Image Digests Exist" python3 ci/scripts/check-pinned-image-dig
 # 兩區各一份區塊；少一條 kustomize 照樣 build 成功，這支比對 render 結果。純部署側（只讀清單）。
 run_check "Golden Eval Derives From Backend" python3 ci/scripts/check-golden-eval-derives-from-backend.py
 
+# 手動 Job 腳本的 kubectl 呼叫都帶 --context（假的 kubectl 實跑，不碰叢集）。
+run_check "Ops Scripts Kube Context" bash ci/scripts/check-ops-kube-context.sh
+
 run_checks_finish

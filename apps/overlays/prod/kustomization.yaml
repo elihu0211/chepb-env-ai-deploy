@@ -343,7 +343,7 @@ images:
     newTag: bk-c9c006aeee7f382b@sha256:9c34ec38cf20326994cfa322ac6927d2e8948c0b1dbf60b1fd1e23c67a15d50f
   - name: frontend
     newName: ghcr.io/kmenv/chepb-env-ai/frontend
-    newTag: fe-dee89e0ce1bfb505@sha256:691a21acbaeaf8c30e60304041929f82e987e5bcb0b879863215197e44d247dd
+    newTag: fe-567d045728f99284@sha256:15073b6c14905dd498c4595df8c7b86fde075aa5bbc04ae56a50d9f10cb747e7
   - name: embedding
     newName: ghcr.io/kmenv/chepb-env-ai/embedding
     newTag: emb-1d68762a21d214da@sha256:5d29ba7abc55439d8ae3c62235df2a67b1177eeb191f229a312179efe0b3fd10

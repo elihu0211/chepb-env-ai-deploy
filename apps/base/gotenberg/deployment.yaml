@@ -28,17 +28,17 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gotenberg
-          # 8.40.0（= 當下的 :8）。8.40.0 是 Gotenberg 8 的最後一版，9.x 發佈說明要求升級前先釘 :8；
-          # 9 尚未評估，之後的安全修補只會出在 9。換 digest 時一併核對 tag 與版本。
-          image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
+          # libreoffice 變體不含 Chromium：本服務只做 Office→PDF，Chromium 路由與其漏洞都不需要帶著。
+          # Gotenberg 9 移除了 8 的後處理表單欄位（如 pdfa，改用 stages），呼叫端送舊欄位會收到 400。
+          image: gotenberg/gotenberg:9.13.0-libreoffice@sha256:a38a3414a8b22b78eb8f912a6160907907a6c9fd66db0bd2c0295089b469d33a
           args:
             - gotenberg
             # ponytail: restart LibreOffice every 5 converts to prevent memory leak
             - --libreoffice-restart-after=5
             - --api-timeout=30s
             # 不設併發旗標：LibreOffice 因 lock 機制本就單實例序列化（併發恆=1，
-            # 故 Gotenberg 8 無 libreoffice-max-concurrency 旗標）。先前的
-            # --api-max-concurrency 在 v8 不存在 → unknown flag → CrashLoop。
+            # 沒有 libreoffice-max-concurrency 旗標。不存在的旗標（例如 --api-max-concurrency）
+            # 會以 unknown flag 啟動失敗而 CrashLoop。
             # 本服務僅供 Office→PDF（走 LibreOffice），原生序列化即達省記憶體原意。
           ports:
             - containerPort: 3000

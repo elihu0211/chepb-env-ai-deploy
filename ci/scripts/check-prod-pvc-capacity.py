@@ -25,8 +25,8 @@ ceiling 只能在同一支 PR 內被明文提高，且要在 PR 描述說明為�
      本地 path source（例如 langfuse-prod 的 CNPG Cluster）一併 render
 
 推導不到的（輸出會逐條註明）：chart 預設值不在 git 的 PVC，以及已存在於叢集內、
-不在 git 的孤兒 PVC（例如 langfuse-prod 的 ZooKeeper 3×8Gi，chart 早已
-zookeeper.enabled=false，PVC 是舊殘留）——所以本守門的推導值是叢集實況的下限。
+不在 git 的孤兒 PVC（例如 D31 切換後保留的 langfuse-prod 舊 ClickHouse、Valkey PVC，
+由人清除）——所以本守門的推導值是叢集實況的下限。
 
 資料碟大小描述這台機器，與 allocatable 同屬手填欄位，SSOT：
 capacity/twcc-prod.yaml
@@ -172,23 +172,15 @@ def loki_pvcs(v: dict) -> tuple[list[Row], list[str]]:
 
 
 def langfuse_pvcs(v: dict) -> tuple[list[Row], list[str]]:
-    """Langfuse chart 的 ClickHouse、Valkey 有部署時才從 values 推導；
-    `deploy: false` 時它們是本地目錄的 StatefulSet（apps/base/langfuse，D31），由 manifest_pvcs 計入。"""
-    rows: list[Row] = []
-    notes: list[str] = []
-    if dig(v, "clickhouse.deploy") is not False:
-        size = dig(v, "clickhouse.persistence.size")
-        shards, reps = dig(v, "clickhouse.shards"), dig(v, "clickhouse.replicaCount")
-        if size is None or shards is None or reps is None:
-            notes.append("langfuse clickhouse：persistence.size／shards／replicaCount 未全部明寫，chart 預設值不在 git，無法推導")
-        else:
-            n = int(shards) * int(reps)
-            rows.append((n * parse_mem(size), f"langfuse clickhouse persistence ×{n}"))
-        if dig(v, "clickhouse.zookeeper.enabled") is not False:
-            notes.append("langfuse clickhouse.zookeeper.enabled 未明寫 false：ZooKeeper PVC 數量與大小是 chart 預設值，無法推導")
-    if dig(v, "redis.deploy") and dig(v, "redis.primary.persistence.size") is None:
-        notes.append("langfuse redis：未明寫 primary.persistence.size，chart 預設值不在 git，無法推導")
-    return rows, notes
+    """Langfuse 的 ClickHouse、Valkey 是本地目錄的 StatefulSet（apps/base/langfuse，D31），PVC 由 manifest_pvcs 計入；
+    chart 只該以 `deploy: false` 連過去。哪一個沒寫 `deploy: false`，chart 就會自己部署並建 PVC，
+    大小是 chart 預設值、git 推導不到，只能註明。"""
+    notes = [
+        f"langfuse {name}：chart 自己部署（deploy 不是 false），PVC 大小是 chart 預設值，無法推導"
+        for name in ("clickhouse", "redis")
+        if dig(v, f"{name}.deploy") is not False
+    ]
+    return [], notes
 
 
 # Application 名稱 → 萃取函式。只認路徑被明寫的值，新增持久化元件時在這裡加一行。
@@ -240,7 +232,7 @@ def evaluate(rows: list[Row], notes: list[str], disk: int, ceiling: int) -> int:
     info(f"合計 {fmt_gi(total)}；資料碟 {fmt_gi(disk)}；debt ceiling {fmt_gi(ceiling)}")
     for n in notes:
         info(f"未計入：{n}")
-    info("未計入：叢集內、不在 git 的孤兒 PVC（例如 langfuse-prod 的 ZooKeeper 3×8Gi，以及 D31 切換後保留的舊 ClickHouse、Valkey PVC）")
+    info("未計入：叢集內、不在 git 的孤兒 PVC（例如 D31 切換後保留的 langfuse-prod 舊 ClickHouse、Valkey PVC）")
 
     rc = 0
     if ceiling < disk:
@@ -346,11 +338,7 @@ spec:
     - chart: langfuse
       helm:
         valuesObject:
-          clickhouse:
-            shards: 1
-            replicaCount: 1
-            persistence: {size: 50Gi}
-            zookeeper: {enabled: false}
+          clickhouse: {deploy: false}
           redis: {deploy: true}
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -376,29 +364,26 @@ def selftest() -> int:
     apps = load_docs(_SELFTEST_APPS)
     hrows, notes = helm_pvcs(apps)
     got = sorted(b // _GI for b, _ in hrows)
-    # prometheus 10 + alertmanager 2×5 + loki 20 + clickhouse 50；unrelated 不計
-    if got != [10, 10, 20, 50]:
+    # prometheus 10 + alertmanager 2×5 + loki 20；unrelated 不計；langfuse 的儲存不從 values 推導
+    if got != [10, 10, 20]:
         error(f"selftest: helm valuesObject 萃取錯誤 {got}")
         return 1
     if len(notes) != 1 or "redis" not in notes[0]:
-        error(f"selftest: redis 未明寫大小應只註明無法推導，得到 {notes}")
+        error(f"selftest: redis 沒寫 deploy: false 應只註明無法推導，得到 {notes}")
         return 1
     # kube-prometheus-stack 的 {path: x} 與 langfuse 的本地目錄都取；chart source 與 unrelated 不取
     if local_sources(apps) != [Path("x"), Path("apps/overlays/prod/langfuse")]:
         error("selftest: 應只取萃取對象 Application 的本地 path source")
         return 1
-    zk_on = langfuse_pvcs({"clickhouse": {"shards": 1, "replicaCount": 1, "persistence": {"size": "1Gi"}}})
-    if not any("zookeeper" in n for n in zk_on[1]):
-        error("selftest: zookeeper.enabled 未明寫 false 必須註明無法推導")
-        return 1
-    partial = langfuse_pvcs({"clickhouse": {"persistence": {"size": "50Gi"}, "zookeeper": {"enabled": False}}})
-    if partial[0]:
-        error("selftest: shards／replicaCount 沒明寫時不可猜預設值")
-        return 1
-    # D31：chart 不再部署 ClickHouse／Valkey 時，values 沒有大小也不該被當成「無法推導」
+    # D31：chart 不部署 ClickHouse／Valkey 時，values 沒有大小也不該被當成「無法推導」
     external = langfuse_pvcs({"clickhouse": {"deploy": False, "host": "x"}, "redis": {"deploy": False, "host": "y"}})
     if external != ([], []):
         error(f"selftest: deploy:false 時不該有 PVC 或註記，得到 {external}")
+        return 1
+    # 任一個沒寫 deploy: false，chart 會自己部署：各自註明無法推導，不可猜預設值
+    undeclared = langfuse_pvcs({})
+    if undeclared[0] or [("clickhouse" in n, "redis" in n) for n in undeclared[1]] != [(True, False), (False, True)]:
+        error(f"selftest: clickhouse、redis 沒寫 deploy: false 必須各註明一次且不推導大小，得到 {undeclared}")
         return 1
 
     def run(total_gi: int, disk_gi: int, ceiling_gi: int) -> tuple[int, str]:

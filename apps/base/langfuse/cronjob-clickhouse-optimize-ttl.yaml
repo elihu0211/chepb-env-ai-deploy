@@ -61,7 +61,7 @@ spec:
             args:
             - |
               set -euo pipefail
-              CH_ARGS="--host langfuse-clickhouse --port 9000 --user default"
+              CH_ARGS="--host langfuse-ch --port 9000 --user default"
               # 保留期限"前一天"對應的月份 partition — 只處理已完全跨過期限的月份，
               # 不動到當月未滿期的資料。
               TARGET_PARTITION=$(date -u -d "-${RETENTION_DAYS} days" +%Y%m)

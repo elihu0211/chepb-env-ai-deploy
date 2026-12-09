@@ -129,62 +129,23 @@ spec:
             secretKeys:
               userPasswordKey: password
 
+        # ClickHouse 與 Valkey 不由 chart 部署：改用 apps/base/langfuse/ 的自管 StatefulSet
+        # （官方映像，docs/decisions.md D31）。系統日誌表的設定與來龍去脈在
+        # apps/base/langfuse/clickhouse/server.xml。
         clickhouse:
-          deploy: true
-          shards: 1
-          replicaCount: 1
-          persistence:
-            size: 50Gi
+          deploy: false
+          host: langfuse-ch
+          clusterEnabled: false
           auth:
             existingSecret: langfuse-secrets
             existingSecretKey: LANGFUSE_CLICKHOUSE_PASSWORD
-          resources:
-            requests:
-              cpu: 200m
-              memory: 1Gi
-            limits:
-              cpu: "2"
-              memory: 6Gi
-          # ZooKeeper 與系統日誌表兩段的依據、根因與人工收尾事項同測試區
-          # application-langfuse-helm.yaml（兩份 Application 各自獨立、值須保持一致）。
-          # 單一 replica、CLICKHOUSE_CLUSTER_ENABLED=false、無 Replicated* 表 → 不需要 ZK。
-          zookeeper:
-            enabled: false
-          # 2026-09-02 曾用 usersExtraOverrides 關掉 query_profiler_{real,cpu}_time，但 trace_log
-          # 之後仍以 Memory／MemoryPeak 取樣（memory profiler，不歸那兩個設定管）長回約 20GiB，
-          # 來源是 metric_log merge 超出記憶體上限的無限重試。改為依 Langfuse 官方移除
-          # trace_log：沒有 trace_log 時 ClickHouse 不初始化 TraceCollector，所有 profiler
-          # 一併停擺，原本那段設定已無作用，故移除。
-          extraOverrides: |
-            <clickhouse>
-              <trace_log remove="1"/>
-              <text_log remove="1"/>
-              <opentelemetry_span_log remove="1"/>
-              <asynchronous_metric_log remove="1"/>
-              <metric_log remove="1"/>
-              <latency_log remove="1"/>
-              <query_metric_log remove="1"/>
-              <query_log>
-                <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
-              </query_log>
-              <part_log>
-                <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
-              </part_log>
-              <error_log>
-                <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
-              </error_log>
-            </clickhouse>
 
         redis:
-          deploy: true
-          architecture: standalone
+          deploy: false
+          host: langfuse-valkey
           auth:
-            enabled: true
             existingSecret: langfuse-secrets
             existingSecretPasswordKey: LANGFUSE_VALKEY_PASSWORD
-          primary:
-            extraFlags:
-              - "--maxmemory-policy noeviction"
 
   destination:
     server: https://kubernetes.default.svc

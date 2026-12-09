@@ -6,12 +6,22 @@
 # 沒有 id 欄的表只在目標為空時複製。
 # 新舊伺服器的連線密碼相同（LANGFUSE_CLICKHOUSE_PASSWORD，由環境變數 CLICKHOUSE_PASSWORD 帶入）。
 #
-# 環境變數：SRC_HOST、DST_HOST、STRICT（true 時驗證不過就失敗；來源仍有寫入時別開）。
+# 環境變數：SRC_HOST、DST_HOST、STRICT（true 時驗證不過就失敗；來源仍有寫入時別開）、
+# WAIT_SECONDS（兩邊都連上之後先等這麼久，讓舊的寫入者結束）、
+# SKIP_IF_SOURCE_ABSENT（true 且來源的 DNS 已不存在＝舊儲存已被移除，直接成功結束；
+# 只看 DNS，連得上卻回錯誤、或解析得到卻連不上，一律照常失敗）。
 set -euo pipefail
 
 SRC_HOST="${SRC_HOST:-langfuse-clickhouse}"
 DST_HOST="${DST_HOST:-langfuse-ch}"
 STRICT="${STRICT:-false}"
+WAIT_SECONDS="${WAIT_SECONDS:-0}"
+SKIP_IF_SOURCE_ABSENT="${SKIP_IF_SOURCE_ABSENT:-false}"
+
+if [ "${SKIP_IF_SOURCE_ABSENT}" = "true" ] && ! getent hosts "${SRC_HOST}" >/dev/null; then
+  echo "來源 ${SRC_HOST} 的 DNS 已不存在（舊儲存已移除），略過複製"
+  exit 0
+fi
 
 src() { clickhouse-client --host "${SRC_HOST}" --user default "$@"; }
 dst() { clickhouse-client --host "${DST_HOST}" --user default "$@"; }
@@ -31,6 +41,11 @@ wait_ready() {
 wait_ready "來源 ${SRC_HOST}" src
 wait_ready "目標 ${DST_HOST}" dst
 echo "來源 $(src --query 'SELECT version()')、目標 $(dst --query 'SELECT version()')"
+
+if [ "${WAIT_SECONDS}" -gt 0 ]; then
+  echo "等 ${WAIT_SECONDS} 秒，讓舊的 web／worker 結束寫入"
+  sleep "${WAIT_SECONDS}"
+fi
 
 # 物化視圖需要連同內部表一起處理，這支腳本不支援；Langfuse 的最終 schema 沒有，出現就停。
 mv_count="$(src --query "SELECT count() FROM system.tables WHERE database = 'default' AND engine = 'MaterializedView'")"

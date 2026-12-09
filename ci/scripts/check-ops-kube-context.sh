@@ -13,8 +13,6 @@ echo "$*" >> "$KUBECTL_LOG"
 case " $* " in
   *" -f - "*) cat > /dev/null ;;
   *" get cronjob "*) echo "registry.invalid/backend:test" ;;
-  *" get statefulset "*) echo "registry.invalid/clickhouse:test" ;;
-  *" get configmap "*) echo "configmap/langfuse-ch-copy-script-test" ;;
   *" --dry-run=client "*) echo '{"spec":{"template":{"spec":{"containers":[{}]}}}}' ;;
 esac
 SH
@@ -56,12 +54,6 @@ expect_context twcc-prod       run-manual-interpretation-skos-reprocess.sh prod 
 
 expect_context envcite-staging run-force-sync-moj.sh staging bk-test
 expect_context twcc-prod       run-force-sync-moj.sh prod bk-test
-
-expect_context envcite-staging run-langfuse-ch-reverse-copy.sh staging --yes
-expect_context twcc-prod       run-langfuse-ch-reverse-copy.sh prod --yes
-# 會寫入舊的 ClickHouse：沒帶 --yes 或省略環境都要在碰任何 kubectl 之前拒絕
-expect_refusal run-langfuse-ch-reverse-copy.sh prod
-expect_refusal run-langfuse-ch-reverse-copy.sh
 
 # 本機 context 名稱不同時以 KUBE_CONTEXT 覆寫
 KUBE_CONTEXT=other expect_context other run-manual-kg-extraction.sh staging

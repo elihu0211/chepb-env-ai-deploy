@@ -44,14 +44,7 @@ HOOK_VALUES = {"Sync", "PreSync", "SyncFail"}
 # PostSync Jobs are NOT listed here — they are not the anti-pattern (see policy above).
 # Adding a new Sync/PreSync/SyncFail hook: append here in the SAME PR + justify.
 # Do NOT add a Job that mutates Secrets (rule 1 blocks it anyway).
-ALLOWLIST = Exemptions("check-argocd-sync-hook-jobs", {
-    # D31：Langfuse 切換到自管 ClickHouse。兩個 Job 夾住 web／worker 的換版（wave -1 先複製、wave 1
-    # 補最後一次差量並嚴格驗證），非 Sync 階段不行：prune 在 Sync 階段最後、早於 PostSync，PostSync
-    # 時舊的來源已經不在。它們不改 Secret，複製可重複執行；舊 Service 不存在後直接成功。
-    # 切換完成、prod 觀察期過後（見 D31）刪除這兩個 Job 與這兩條。
-    "langfuse-ch-copy": "D31 切換前複製資料：冪等、不碰 Secret，必須排在 web／worker 換版之前（wave -1）",
-    "langfuse-ch-copy-final": "D31 切換時補差量並嚴格驗證：冪等、不碰 Secret，必須排在換版之後、舊儲存被 prune 之前（wave 1）",
-})
+ALLOWLIST = Exemptions("check-argocd-sync-hook-jobs", {})
 # apps/overlays/staging/tei/job-seed-weights.yaml was briefly allowlisted here as a
 # PreSync hook, then converted to a plain sync-wave-ordered resource (no argocd.argoproj.io/hook
 # annotation at all) after 2026-08-19 staging incident: a PreSync hook PVC it depended on got

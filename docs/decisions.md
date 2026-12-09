@@ -457,7 +457,7 @@ applies-to: staging, prod
 
 ## D31 Langfuse 的 ClickHouse 與 Valkey 搬出 chart，改用自管的官方映像
 
-- 狀態：進行中（2026-12-09）。第一步已合併：自管儲存與 chart 內建的並存，資料複製過去。第二步（本次）：兩區 chart 改連自管儲存、切換 sync 內補最後一次資料、清掉舊的；測試區先切換，prod 經晉升。完成並觀察後清掉複製 Job，再把本行改成已採用。
+- 狀態：已採用（2026-12-09）。測試區與 prod 都已切換並驗證；切換用的複製 Job、`copy.sh`、回退腳本與迴歸測試已移除，留在 git 歷史（#68、#69 的合併 commit）。回退不再有現成路徑：舊的 ClickHouse、Valkey PVC 仍保留資料（停在切換前），回退要 revert #68 並手動把資料補回，由人判斷是否值得。舊 PVC 由人刪除。
 - 背景：chart 1.5.41 的 ClickHouse、Valkey 都是 `bitnamilegacy` 映像，已停止更新，`audit` 掃出一批可修復的 CRITICAL／HIGH；Langfuse v3 的安全更新到 2027-01-31，v4 需要 ClickHouse ≥25.12。Bitnami 的啟動腳本寫死 `/opt/bitnami`，chart 內無法把映像換成官方的。
 - 決定：
   1. 自管 StatefulSet 放 `apps/base/langfuse/`：`clickhouse/clickhouse-server`、`valkey/valkey`，都釘 digest，單副本、不分叢集，以唯讀根檔系統、非 root 執行。Service 名稱 `langfuse-ch`、`langfuse-valkey`，避開 chart 的 Service。

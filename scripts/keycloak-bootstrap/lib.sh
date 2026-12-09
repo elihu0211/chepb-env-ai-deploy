@@ -3,7 +3,7 @@
 # 用 master realm 內建 superadmin（KC_BOOTSTRAP_ADMIN_USERNAME/_PASSWORD，pod 內既有
 # 環境變數，對應 chepb-infra-secret 的 KC_ADMIN/KC_ADMIN_PASSWORD）登入，僅作為認證
 # 來源；所有後續操作一律對 --realm 指定的目標應用 realm 下手，不在 master realm 建立任何資源。
-# 由 ensure-admin-client.sh / ensure-system-admin.sh source 使用，不直接執行。
+# 由 ensure-system-admin.sh source 使用，不直接執行。
 set -euo pipefail
 
 # 明確指定 kubectl --context：本機 ambient context 常停在無關叢集（如 labserver），
@@ -29,20 +29,6 @@ resolve_context() {
   case "$1" in
     chepb) echo "twcc-prod" ;;
     chepb-staging) echo "envcite-staging" ;;
-    *)
-      echo "ERROR: unknown --realm '$1', expected 'chepb' or 'chepb-staging'" >&2
-      exit 1
-      ;;
-  esac
-}
-
-# chepb-admin 這個 clientId 因環境而異：base 預設 chepb-admin 在 chepb-staging realm
-# 不存在（見 apps/overlays/staging/patches/backend-deployment.yaml 的註解），
-# staging 後端已 override 成 chepb-staging-admin；不可對兩環境都寫死同一個 clientId。
-resolve_client_id() {
-  case "$1" in
-    chepb) echo "chepb-admin" ;;
-    chepb-staging) echo "chepb-staging-admin" ;;
     *)
       echo "ERROR: unknown --realm '$1', expected 'chepb' or 'chepb-staging'" >&2
       exit 1

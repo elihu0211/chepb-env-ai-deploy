@@ -17,6 +17,7 @@ flowchart LR
 
 | 項目 | 來源 |
 |------|------|
+| clientId | prod `chepb-admin`、staging `chepb-staging-admin`（[`configmap-realm-env.yaml`](../../apps/base/keycloak/configmap-realm-env.yaml) 與 staging patch） |
 | client 與 `realm-management` 角色 | [`chepb-realm-export.json`](../../apps/base/keycloak/chepb-realm-export.json)，由 PostSync Job `chepb-keycloak-config-cli` 匯入 |
 | client secret | `chepb-app-secret` 的 `KEYCLOAK_ADMIN_CLIENT_SECRET`；每次同步以它覆寫 Keycloak 內的值 |
 | `kc-admin-api` scope（[D27](../../docs/decisions.md)） | PostSync Job `chepb-keycloak-seed-config-cli-client` |
@@ -35,10 +36,10 @@ sops apps/overlays/<env>/sealed-secrets/.env.<env>.enc
 
 ## 對照
 
-| `--realm` | namespace | context | clientId |
-|-----------|-----------|---------|----------|
-| `chepb` | `chepb` | `twcc-prod` | `chepb-admin` |
-| `chepb-staging` | `chepb-staging` | `envcite-staging` | `chepb-staging-admin` |
+| `--realm` | namespace | context |
+|-----------|-----------|---------|
+| `chepb` | `chepb` | `twcc-prod` |
+| `chepb-staging` | `chepb-staging` | `envcite-staging` |
 
 對照寫死在 [`lib.sh`](lib.sh)；本機 staging context 名稱不同時，需先改名或修改該檔。
 
@@ -46,13 +47,8 @@ sops apps/overlays/<env>/sealed-secrets/.env.<env>.enc
 
 | 腳本 | 作用 | 已存在時 |
 |------|------|----------|
-| `ensure-admin-client.sh` | 手動補建 admin client 與角色；正常流程由 config-cli 建立，不需要 | 只驗證 service account 已啟用 |
 | `ensure-system-admin.sh` | 建立 `system_admin`，要求改密碼與設定 TOTP | 略過，不重設密碼 |
 | `lib.sh` | 共用函式，不直接執行 | — |
-
-```bash
-bash scripts/keycloak-bootstrap/ensure-admin-client.sh --realm <realm>
-```
 
 ```bash
 bash scripts/keycloak-bootstrap/ensure-system-admin.sh --realm <realm> --username <帳號名稱>

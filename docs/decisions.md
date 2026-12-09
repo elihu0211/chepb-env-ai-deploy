@@ -65,6 +65,7 @@ applies-to: staging, prod
 
 ## D8 清單指名的 CLI 必須在映像的契約內，只對 staging 實檢
 
+- 狀態：已採用
 - 背景：Job／CronJob 以 `python -m chepb.cli.<模組>` 啟動，模組名打錯或被應用刪掉，要到排程跑起來才 `ModuleNotFoundError`。應用契約新增 `backend.cli_modules`（程式碼庫 !4711，由程式推導）。
 - 決定：`check-app-deploy-contract.py` 掃 `apps/` 所有 yaml 的 `chepb.cli.*` 引用，每一個都要在契約的 `cli_modules` 內；掃不到任何引用時視為守門空轉而失敗。
 - 強制範圍：`CLI_MODULES_REQUIRED_OVERLAYS` 只有 staging，其餘 overlay 一律略過並印出訊息。清單 base 兩區共用，掃的是 `apps/` 全部 yaml（含 prod 專屬檔），staging 驗的是同一批 CLI 名稱，沒有漏洞。

@@ -2,7 +2,7 @@
 
 給修改 Argo CD 設定的人。`base/` 是兩個環境共用的 app-of-apps，`staging/`、`prod/` 只放差異。
 
-[← chepb-deploy](../README.md)
+[← chepb-env-ai-deploy](../README.md)
 
 ## 物件關係
 

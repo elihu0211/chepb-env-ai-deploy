@@ -2,7 +2,7 @@
 
 給調整節點規格或工作負載資源的人。每個叢集一份 `ClusterCapacityProfile`（`<cluster>.yaml`），是容量的唯一來源；ResourceQuota 由它推導，門禁驗算。
 
-[← chepb-deploy](../README.md)
+[← chepb-env-ai-deploy](../README.md)
 
 ```mermaid
 ---
@@ -60,7 +60,7 @@ scripts/ops/sync-node-capacity.sh <staging|prod> ssh <ssh-host>
 1. 查 allocatable：
 
    ```bash
-   kubectl get node -o jsonpath='{.status.allocatable.cpu}{" "}{.status.allocatable.memory}{"\n"}'
+   kubectl --context <kubectl-context> get node -o jsonpath='{.status.allocatable.cpu}{" "}{.status.allocatable.memory}{"\n"}'
    ```
 
 2. 改 profile，或改工作負載的 requests。

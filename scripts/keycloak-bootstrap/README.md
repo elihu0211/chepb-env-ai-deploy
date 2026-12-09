@@ -1,8 +1,8 @@
 # Keycloak 管理 client 與首位管理員
 
-給建置新 realm 的維運者：冪等建立後端呼叫 Admin API 用的 client，以及第一個 `system_admin` 帳號。需要目標叢集的 `kubectl` context，且 `chepb-keycloak` StatefulSet 已在執行。
+給建置新 realm 的維運者：後端呼叫 Admin API 用的 client 由清單宣告，本目錄的腳本建立第一個 `system_admin` 帳號。需要目標叢集的 `kubectl` context，且 `chepb-keycloak` StatefulSet 已在執行。
 
-[← chepb-deploy](../../README.md)
+[← chepb-env-ai-deploy](../../README.md)
 
 ```mermaid
 ---
@@ -10,9 +10,24 @@ config:
   look: neo
 ---
 flowchart LR
-    a["ensure-admin-client.sh"] --> b["複製 client secret"] --> c["寫入 .env.&lt;env&gt;.enc"] --> d["reseal-secrets.sh 與 PR"]
-    a --> e["ensure-system-admin.sh"]
+    a["寫入 .env.&lt;env&gt;.enc"] --> b["reseal-secrets.sh 與 PR"] --> c["Argo CD 同步"] --> d["config-cli 匯入 realm 與 client"] --> e["ensure-system-admin.sh"]
 ```
+
+## 後端 admin client
+
+| 項目 | 來源 |
+|------|------|
+| client 與 `realm-management` 角色 | [`chepb-realm-export.json`](../../apps/base/keycloak/chepb-realm-export.json)，由 PostSync Job `chepb-keycloak-config-cli` 匯入 |
+| client secret | `chepb-app-secret` 的 `KEYCLOAK_ADMIN_CLIENT_SECRET`；每次同步以它覆寫 Keycloak 內的值 |
+| `kc-admin-api` scope（[D27](../../docs/decisions.md)） | PostSync Job `chepb-keycloak-seed-config-cli-client` |
+
+換 client secret：改加密來源檔的 `KEYCLOAK_ADMIN_CLIENT_SECRET`，依 [reseal-prod-secret.md](../../docs/reseal-prod-secret.md) 重新封裝並提交。不在 Admin Console 改，下一次同步會蓋回。
+
+```bash
+sops apps/overlays/<env>/sealed-secrets/.env.<env>.enc
+```
+
+新 realm 的第一次同步：scope Job 排在 config-cli 之前，client 剛建立時還沒有 `kc-admin-api`，要再同步一次才補上；補上前後端的帳號管理回 `IDP_AUTH_FAILED`。
 
 ## 認證模型
 
@@ -31,7 +46,7 @@ flowchart LR
 
 | 腳本 | 作用 | 已存在時 |
 |------|------|----------|
-| `ensure-admin-client.sh` | 建立 confidential client，指派 `realm-management` 的 `manage-users`、`view-users`、`view-realm` | 只驗證 service account 已啟用 |
+| `ensure-admin-client.sh` | 手動補建 admin client 與角色；正常流程由 config-cli 建立，不需要 | 只驗證 service account 已啟用 |
 | `ensure-system-admin.sh` | 建立 `system_admin`，要求改密碼與設定 TOTP | 略過，不重設密碼 |
 | `lib.sh` | 共用函式，不直接執行 | — |
 
@@ -42,18 +57,5 @@ bash scripts/keycloak-bootstrap/ensure-admin-client.sh --realm <realm>
 ```bash
 bash scripts/keycloak-bootstrap/ensure-system-admin.sh --realm <realm> --username <帳號名稱>
 ```
-
-## 注入 client secret
-
-腳本不取出 secret，需手動處理：
-
-1. Admin Console → 目標 realm → Clients → 該 client → Credentials，複製 Client secret。
-2. 寫入加密來源檔的 `KEYCLOAK_ADMIN_CLIENT_SECRET`：
-
-   ```bash
-   sops apps/overlays/<env>/sealed-secrets/.env.<env>.enc
-   ```
-
-3. 依 [reseal-prod-secret.md](../../docs/reseal-prod-secret.md) 重新封裝並提交。
 
 臨時密碼只顯示一次：離線交給使用者，不貼到聊天工具、票證系統或任何會留紀錄的地方。

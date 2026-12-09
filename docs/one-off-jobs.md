@@ -46,11 +46,24 @@ kubectl -n "$NS" create configmap "$JOB-code" --from-file=<檔案> --dry-run=cli
 
 ## 現成腳本
 
-| 腳本（`scripts/ops/`） | 建法 |
-|------------------------|------|
-| `run-golden-eval.sh` | 由 CronJob 範本建立後摘掉 owner，補上限；ConfigMap 掛 Job |
-| `run-manual-penalty-sync.sh` | 由 CronJob 建立，另加 TTL |
-| `run-manual-kg-extraction.sh`、`run-manual-interpretation-skos-reprocess.sh` | 由 CronJob 建立 |
-| `run-force-sync-moj.sh` | 用 `job-force-sync-moj.yaml`，自帶 TTL 與上限 |
+| 腳本（`scripts/ops/`） | 建法 | 指定叢集 |
+|------------------------|------|----------|
+| `run-golden-eval.sh` | 由 CronJob 範本建立後摘掉 owner，補上限；ConfigMap 掛 Job | 環境變數 `KUBE_CONTEXT`、`NAMESPACE`，預設 staging |
+| `run-manual-penalty-sync.sh` | 由 CronJob 建立，另加 TTL | 第一個參數（必填） |
+| `run-manual-kg-extraction.sh` | 由 CronJob 建立 | 只能選環境（**預設 prod**）；叢集取 `current-context` |
+| `run-manual-interpretation-skos-reprocess.sh` | 由 CronJob 建立 | 只能選環境（預設 staging）；叢集取 `current-context` |
+| `run-force-sync-moj.sh` | 用 `job-force-sync-moj.yaml`，自帶 TTL 與上限 | 只能選環境（必填）；叢集取 `current-context` |
 
-各腳本參數見檔頭。**一律明確指定 context**，不依賴 `current-context`。
+各腳本參數見檔頭。`current-context` 是共用狀態，其他終端機會改到它。取 `current-context` 的腳本，用只含目標叢集的暫時 kubeconfig 執行（以 KG 抽取為例）：
+
+```bash
+kubectl config view --minify --flatten --context <context> > ./ops.kubeconfig
+```
+
+```bash
+KUBECONFIG=./ops.kubeconfig bash scripts/ops/run-manual-kg-extraction.sh <prod|staging>
+```
+
+```bash
+rm -f ./ops.kubeconfig
+```

@@ -6,15 +6,15 @@ metadata:
 spec:
   instances: 1
   # priorityClassName 由各區 overlay 注入（apps/overlays/<env>/langfuse）。
-  # 2026-09-22 PG 18rc1 → 18.6（staging 先行，langfuse-prod 隨後跟進）。
-  # 舊式 `18-bookworm` tag 上游已停產、至今仍指向 18rc1，改釘新式 tag＋digest
-  # （與不可變的 18.6-202609210816-standard-bookworm 同 digest）。
-  # 選 standard 而非 chepb-postgres 用的 system：本叢集沒有 backup 設定，用不到映像內的
-  # barman-cloud，而 system 已被上游標為棄用；minimal 不含 locales-all，現有 DB 的
-  # lc_messages 等是 en_US.utf8，啟動即 FATAL。standard 的 layer 是 system 的前綴，
-  # 節點上不會多佔映像空間。
+  # 舊式 `18-bookworm` tag 上游已停產、停在 18rc1，一律用新式 tag＋digest
+  # （目前與不可變的 18.7-202612070809-standard-bookworm 同 digest）。
+  # 變體 standard：system 已被上游標為棄用，本叢集沒有 backup 設定、用不到其中的 barman-cloud；
+  # minimal 不含 locales-all，現有 DB 的 lc_messages 等是 en_US.utf8，啟動即 FATAL。
+  # 18.6 → 18.7 同 major，換映像重啟即可。18.7 發佈說明要求 REINDEX 的是無長度限制的 bpchar
+  # btree 索引與 gist_trgm_ops 索引，升版時（2026-12-09）staging 兩者皆無。
+  # https://www.postgresql.org/docs/release/18.7/
   # https://github.com/cloudnative-pg/postgres-containers
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-standard-bookworm@sha256:86f4efdbe93dfdf3eb25d29c38bc1e511a17be6c22568783687c5d5f11b997a8
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-bookworm@sha256:64a809170a15bc779b5627326871719108ce50e7b766cea2f072ee80afe39fc9
 
   enableSuperuserAccess: true
   superuserSecret:

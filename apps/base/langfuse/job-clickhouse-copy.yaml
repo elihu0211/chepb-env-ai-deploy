@@ -1,0 +1,74 @@
+# 把 chart 內建 ClickHouse 的資料複製到自管的 langfuse-ch（腳本：clickhouse/copy.sh）。
+#
+# PostSync hook：每次 sync 後重跑一次。腳本可重複執行（Replacing／Aggregating 表重複 INSERT 不改變
+# 結果，其他表只補目標還沒有的 id），所以重跑只是多花一點讀寫，不會重複資料。目標必須先就緒——
+# PostSync 在所有資源都 Healthy 之後才開始。
+#
+# 來源仍在服務時，驗證列可能出現「目標少於來源」的差異，下一次複製會補上；切換前最後一次
+# 才用 STRICT=true 要求完全一致。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: langfuse-ch-copy
+  namespace: langfuse
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  # 資料量未知（日誌會印出各表大小）：給三小時，卡住的 Job 不會永遠佔著配額。
+  activeDeadlineSeconds: 10800
+  ttlSecondsAfterFinished: 3600
+  backoffLimit: 1
+  template:
+    metadata:
+      labels:
+        app: langfuse-ch-copy
+    spec:
+      restartPolicy: Never
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: copy
+        # 只用裡面的 clickhouse-client；伺服器版本不必相同。腳本需要 bash，不能換 distroless 變體。
+        image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71faa7a8c738407bc8af6451314ad4768d691624e74371d3de017ec5a6
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        command: ["/bin/bash", "/scripts/copy.sh"]
+        env:
+        - name: HOME
+          value: /tmp
+        # clickhouse-client 自動讀 CLICKHOUSE_PASSWORD；來源與目標密碼相同（同一個 Secret 鍵）。
+        - name: CLICKHOUSE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_CLICKHOUSE_PASSWORD
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 512Mi
+        volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: scripts
+        configMap:
+          name: langfuse-ch-copy-script
+      - name: tmp
+        emptyDir:
+          sizeLimit: 10Mi

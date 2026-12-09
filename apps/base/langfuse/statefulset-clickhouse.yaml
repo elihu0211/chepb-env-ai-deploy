@@ -1,0 +1,144 @@
+# Langfuse 自管的 ClickHouse（官方映像），取代 Helm chart 內建的 Bitnami ClickHouse。
+# chart 的 bitnamilegacy 映像已停止更新、有一批可修復的 CRITICAL／HIGH，而且 Bitnami 的啟動腳本寫死
+# /opt/bitnami，無法在 chart 內換成官方映像（見 docs/decisions.md D31）。
+#
+# 這份與 chart 的 langfuse-clickhouse 並存，Langfuse 仍連舊的；資料由同目錄的
+# job-clickhouse-copy.yaml 複製過來，切換在後續變更。Service 名稱用 langfuse-ch，
+# 避免與 chart 的 Service 同名。
+apiVersion: v1
+kind: Service
+metadata:
+  name: langfuse-ch
+  namespace: langfuse
+spec:
+  selector:
+    app: langfuse-ch
+  ports:
+  - name: http
+    port: 8123
+    targetPort: http
+  - name: native
+    port: 9000
+    targetPort: native
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: langfuse-ch
+  namespace: langfuse
+  annotations:
+    # volumeClaimTemplates.status 的 OutOfSync 假陽性，同 infrastructure/base/datastores/statefulset-valkey.yaml。
+    argocd.argoproj.io/compare-options: ServerSideDiff=false
+spec:
+  serviceName: langfuse-ch
+  replicas: 1
+  podManagementPolicy: OrderedReady
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: langfuse-ch
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: langfuse-ch
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: clickhouse
+        image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71faa7a8c738407bc8af6451314ad4768d691624e74371d3de017ec5a6
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        env:
+        # 密碼由 users.xml 的 from_env 讀取；不產生使用者設定檔（根檔系統唯讀）。
+        - name: LANGFUSE_CH_PW
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: LANGFUSE_CLICKHOUSE_PASSWORD
+        - name: CLICKHOUSE_SKIP_USER_SETUP
+          value: "1"
+        ports:
+        - name: http
+          containerPort: 8123
+        - name: native
+          containerPort: 9000
+        # /ping 不需要認證。啟動要載入既有 parts，給五分鐘；之後 liveness 才接手。
+        startupProbe:
+          httpGet:
+            path: /ping
+            port: http
+          periodSeconds: 5
+          failureThreshold: 60
+        livenessProbe:
+          httpGet:
+            path: /ping
+            port: http
+          periodSeconds: 10
+          failureThreshold: 6
+          timeoutSeconds: 3
+        readinessProbe:
+          httpGet:
+            path: /ping
+            port: http
+          periodSeconds: 10
+          failureThreshold: 3
+          timeoutSeconds: 3
+        # 不設 limits.cpu（capacity/README.md；節流會讓背景 merge 一起被凍住），單一查詢的執行緒數由
+        # users.xml 限制。記憶體沿用 chart 時期的值：伺服器上限 = limit × 0.9 ≈ 5.4GiB。
+        resources:
+          requests:
+            cpu: 200m
+            memory: 1Gi
+          limits:
+            memory: 6Gi
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/clickhouse
+        - name: config
+          mountPath: /etc/clickhouse-server/config.d/langfuse.xml
+          subPath: server.xml
+          readOnly: true
+        - name: config
+          mountPath: /etc/clickhouse-server/users.d/langfuse.xml
+          subPath: users.xml
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: config
+        configMap:
+          name: langfuse-ch-config
+      - name: tmp
+        emptyDir:
+          sizeLimit: 256Mi
+  volumeClaimTemplates:
+  # apiVersion／kind／status 明寫，理由同 statefulset-valkey.yaml（K8s 一定會補上它們）。
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 50Gi
+    status:
+      phase: Pending

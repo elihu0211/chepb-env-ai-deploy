@@ -1,0 +1,37 @@
+<clickhouse>
+  <!-- 只寫到 stdout（由 Loki 收）；根檔系統唯讀，不開檔案日誌。 -->
+  <logger>
+    <level>information</level>
+    <console>1</console>
+    <log remove="1"/>
+    <errorlog remove="1"/>
+  </logger>
+
+  <!-- Langfuse 只用 HTTP 8123 與原生 9000；不開 MySQL／PostgreSQL 相容埠。 -->
+  <mysql_port remove="1"/>
+  <postgresql_port remove="1"/>
+
+  <!--
+    系統日誌表：與先前 chart 的 clickhouse.extraOverrides 相同（由那裡搬來，兩處必須一致）。
+    移除 Langfuse 從不讀取的 system.*_log；保留 query_log／part_log／error_log 並設 30 天 TTL
+    （Langfuse v4 會讀 system.query_log）。TTL 只能寫在 config：用 ALTER TABLE ... MODIFY TTL 補，
+    重啟時會被 config 推導的 CREATE 蓋掉並把舊表改名成 *_N。
+    根因與依據：clusters/staging/application-langfuse-helm.yaml 的 extraOverrides 註解。
+  -->
+  <trace_log remove="1"/>
+  <text_log remove="1"/>
+  <opentelemetry_span_log remove="1"/>
+  <asynchronous_metric_log remove="1"/>
+  <metric_log remove="1"/>
+  <latency_log remove="1"/>
+  <query_metric_log remove="1"/>
+  <query_log>
+    <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+  </query_log>
+  <part_log>
+    <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+  </part_log>
+  <error_log>
+    <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+  </error_log>
+</clickhouse>

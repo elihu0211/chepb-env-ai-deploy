@@ -1,4 +1,4 @@
-# chepb-deploy
+# chepb-env-ai-deploy
 
 chepb（環境知識庫／法規諮詢平台）的 Kubernetes 部署清單，以 GitOps 管理：期望狀態寫在 git，由各叢集的 Argo CD 同步。本文給部署與維運人員；coding agent 的規則見 [`AGENTS.md`](AGENTS.md)，操作文件見 [`docs/`](docs/README.md)。
 
@@ -159,6 +159,7 @@ flowchart LR
 |------|------|
 | `kubectl` | 渲染清單、叢集存取 |
 | `python3`＋`pyyaml` | 部署門禁 |
+| `helm` | 部署門禁的 chart 渲染（需網路） |
 | `gh`（含 `read:packages`）或環境變數 `GHCR_TOKEN` | 守門讀取映像 label 與 digest |
 | `kubeconform`、`kube-linter`、`trivy`、`promtool` | 重現 CI 檢查 |
 | `sops`、`age`、`kubeseal` | 機密管理 |

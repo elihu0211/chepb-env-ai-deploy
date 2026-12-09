@@ -1,6 +1,6 @@
 # 文件索引
 
-[← chepb-deploy](../README.md)
+[← chepb-env-ai-deploy](../README.md)
 
 ## 依情境找文件
 
@@ -55,4 +55,4 @@ flowchart LR
 | staging 自動上線的條件 | D2、D25、D26 |
 | Argo CD 行為與清單結構 | D4、D7、D10、D13、D17 |
 | 應用契約與工作負載 | D8、D11、D12、D14、D15、D16、D27 |
-| 備份 | D28、D29 |
+| 備份 | D28 |

@@ -2,7 +2,7 @@
 
 給遇到 schema 錯誤或升級 CRD 的人。本地副本讓驗證不依賴外部 CDN 與匿名限流。
 
-[← chepb-deploy](../../README.md)
+[← chepb-env-ai-deploy](../../README.md)
 
 ## 查找順序
 

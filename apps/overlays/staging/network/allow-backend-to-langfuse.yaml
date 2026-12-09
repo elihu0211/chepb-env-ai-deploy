@@ -9,11 +9,12 @@ metadata:
 spec:
   # golden eval Job（components/golden-eval）的 env 從 chepb-backend 複製，同樣往 Langfuse
   # 送 trace、寫 dataset／實驗；它的 app 標籤不同，列在同一條。
+  # chepb-housekeeping-daily 清除到期的 👎 候選案例。
   podSelector:
     matchExpressions:
       - key: app
         operator: In
-        values: [chepb-backend, chepb-run-golden-eval]
+        values: [chepb-backend, chepb-run-golden-eval, chepb-housekeeping-daily]
   policyTypes:
     - Egress
   egress:

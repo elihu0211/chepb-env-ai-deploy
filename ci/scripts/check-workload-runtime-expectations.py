@@ -2,7 +2,7 @@
 """
 check-workload-runtime-expectations.py
 
-五條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
+六條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
 屬部署側責任）。驗的都是渲染結果，不讀應用原始碼。
 
 1. **探針 CronJob 的 deadline**（staging `chepb-probe-structured-output-window`）：最後一發可能在 duration
@@ -21,6 +21,10 @@ check-workload-runtime-expectations.py
    客戶端（backend、Langfuse、etcd 快照備份）只打 S3；探針若只看 master（9333），S3 listener 起不來或掛了
    pod 照樣 Ready。S3 port 從同一份渲染結果的 entrypoint.sh（`-s3.port=`）推導，不另寫一份常數；路徑限
    S3 gateway 的免簽章健康路由（根路徑 `/` 要簽章，會回 403）。
+6. **兩區 `chepb-housekeeping-daily` 必須接得到 Langfuse**：它清除到期的 👎 候選案例（存在 Langfuse 的個資），
+   缺連線設定時該步驟記 `skipped`、結束碼 0，排程照樣成功，只是永遠不清。連線 env 與 chepb-backend
+   逐項相同；放行 chepb-backend 到 Langfuse 的 egress 與 Langfuse 側 ingress 也要放行它（port 與目標從
+   放行 backend 的那幾條規則推導，不另寫常數）。
 
 Usage:
   python3 ci/scripts/check-workload-runtime-expectations.py
@@ -35,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _np_manifest_lib import kustomize_build
+from _np_manifest_lib import kustomize_build, labels_match_selector, pod_template
 
 SCRIPT_NAME = "check-workload-runtime-expectations"
 STAGING = "apps/overlays/staging"
@@ -58,6 +62,10 @@ SEAWEEDFS = {INFRA_STAGING: "staging-seaweedfs", INFRA_PROD: "chepb-seaweedfs"}
 # S3 gateway 的免簽章健康路由（weed/s3api/s3api_server.go，皆由 StatusHandler 回 200）。
 S3_HEALTH_PATHS = ("/healthz", "/readyz", "/status")
 S3_PORT_RE = re.compile(r"-s3\.port=(\d+)")
+# app overlay → 同區 Langfuse overlay（NetworkPolicy 的 ingress 端在那裡）。
+LANGFUSE = {STAGING: "apps/overlays/staging/langfuse", PROD: "apps/overlays/prod/langfuse"}
+HOUSEKEEPING = "chepb-housekeeping-daily"
+LANGFUSE_ENV = ("OTEL_EXPORTER_OTLP_ENDPOINT", "LANGFUSE_OTLP_AUTH_HEADER")
 
 
 def _find(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any] | None:
@@ -168,6 +176,62 @@ def seaweedfs_probe_violations(docs: list[dict[str, Any]], name: str) -> list[st
     return errs
 
 
+def _env(pod: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {e["name"]: e for c in pod["spec"].get("containers") or [] for e in c.get("env") or []}
+
+
+def housekeeping_langfuse_violations(app: list[dict[str, Any]], langfuse: list[dict[str, Any]]) -> list[str]:
+    backend, job = _find(app, "Deployment", "chepb-backend"), _find(app, "CronJob", HOUSEKEEPING)
+    if backend is None or job is None:
+        return [f"渲染結果沒有 Deployment chepb-backend 或 CronJob {HOUSEKEEPING}"]
+    backend_pod, job_pod = pod_template(backend), pod_template(job)
+    backend_labels, job_labels = backend_pod["metadata"]["labels"], job_pod["metadata"]["labels"]
+    errs: list[str] = []
+
+    want, got = _env(backend_pod), _env(job_pod)
+    for name in LANGFUSE_ENV:
+        if name not in want:
+            errs.append(f"chepb-backend 沒有 {name}，推導不出 {HOUSEKEEPING} 應有的值")
+        elif got.get(name) != want[name]:
+            errs.append(f"{HOUSEKEEPING} 的 {name} 缺少或與 chepb-backend 不同（👎 候選案例的到期清除會默默略過）")
+
+    # egress：app overlay 裡放行 backend 往別的 namespace、且那個 namespace 是 Langfuse 的規則。
+    namespaces = {d["metadata"].get("namespace") for d in langfuse if d.get("kind") == "NetworkPolicy"}
+    egress = [
+        np["spec"]["podSelector"]
+        for np in app
+        if np.get("kind") == "NetworkPolicy"
+        and labels_match_selector(backend_labels, np["spec"].get("podSelector") or {})
+        and any(
+            ((to.get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name")
+            in namespaces
+            for rule in np["spec"].get("egress") or []
+            for to in rule.get("to") or []
+        )
+    ]
+    if not egress:
+        errs.append("找不到放行 chepb-backend 到 Langfuse 的 egress NetworkPolicy")
+    elif not any(labels_match_selector(job_labels, sel) for sel in egress):
+        errs.append(f"{HOUSEKEEPING} 沒有往 Langfuse 的 egress NetworkPolicy（default-deny 下清除會連線逾時）")
+
+    # ingress：Langfuse 側放行本區 backend 的 from 項目。
+    app_ns = backend["metadata"].get("namespace")
+    sources = [
+        src.get("podSelector") or {}
+        for np in langfuse
+        if np.get("kind") == "NetworkPolicy"
+        for rule in np["spec"].get("ingress") or []
+        for src in rule.get("from") or []
+        if ((src.get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name") == app_ns
+        and labels_match_selector(backend_labels, src.get("podSelector") or {})
+    ]
+    if not sources:
+        errs.append(f"Langfuse 側沒有放行 {app_ns} 的 chepb-backend 的 ingress 規則")
+    elif not any(labels_match_selector(job_labels, sel) for sel in sources):
+        errs.append(f"Langfuse 側的 ingress 沒有放行 {app_ns} 的 {HOUSEKEEPING}")
+    return errs
+
+
 def main() -> int:
     errs: list[tuple[str, str]] = []
     staging = kustomize_build(STAGING)
@@ -176,12 +240,13 @@ def main() -> int:
     for overlay, docs in ((STAGING, staging), (PROD, prod)):
         errs += [(overlay, e) for e in data_init_violations(docs, DATA_INIT[overlay])]
         errs += [(overlay, e) for e in parse_worker_violations(docs)]
+        errs += [(overlay, e) for e in housekeeping_langfuse_violations(docs, kustomize_build(LANGFUSE[overlay]))]
     for overlay, name in SEAWEEDFS.items():
         errs += [(overlay, e) for e in seaweedfs_probe_violations(kustomize_build(overlay), name)]
     for overlay, e in errs:
         print(f"[{SCRIPT_NAME}] ERROR: {overlay}: {e}", file=sys.stderr)
     if not errs:
-        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道、SeaweedFS 探針")
+        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道、SeaweedFS 探針、清除排程接得到 Langfuse")
     return 1 if errs else 0
 
 
@@ -303,6 +368,35 @@ def _selftest() -> int:
     ) == [], "S3 port 從 entrypoint.sh 推導，不是寫死 8333"
     assert seaweedfs_probe_violations(seaweed(entrypoint="weed server -filer"), "chepb-seaweedfs"), "推導不出 S3 port 必須擋，不能默默略過"
     assert seaweedfs_probe_violations([], "chepb-seaweedfs"), "StatefulSet 不見必須擋"
+    env = [{"name": n, "value": "v"} for n in LANGFUSE_ENV]
+    both = {"matchExpressions": [{"key": "app", "operator": "In", "values": ["chepb-backend", HOUSEKEEPING]}]}
+    only_backend = {"matchLabels": {"app": "chepb-backend"}}
+    peer = lambda ns: {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": ns}}}  # noqa: E731
+
+    def housekeeping(job_env: list[dict[str, Any]] = env, egress: dict[str, Any] = both, ingress: dict[str, Any] = both) -> list[str]:
+        def pod(app: str, e: list[dict[str, Any]]) -> dict[str, Any]:
+            return {"metadata": {"labels": {"app": app}}, "spec": {"containers": [{"env": e}]}}
+
+        app_docs = [
+            {"kind": "Deployment", "metadata": {"name": "chepb-backend", "namespace": "ns"},
+             "spec": {"template": pod("chepb-backend", env)}},
+            {"kind": "CronJob", "metadata": {"name": HOUSEKEEPING},
+             "spec": {"jobTemplate": {"spec": {"template": pod(HOUSEKEEPING, job_env)}}}},
+            {"kind": "NetworkPolicy", "metadata": {"name": "e"},
+             "spec": {"podSelector": egress, "egress": [{"to": [peer("lf")]}]}},
+        ]
+        lf_docs = [
+            {"kind": "NetworkPolicy", "metadata": {"name": "i", "namespace": "lf"},
+             "spec": {"ingress": [{"from": [{**peer("ns"), "podSelector": ingress}]}]}}
+        ]
+        return housekeeping_langfuse_violations(app_docs, lf_docs)
+
+    assert housekeeping() == []
+    assert len(housekeeping(job_env=[])) == 2, "兩個 env 缺了都要報"
+    assert housekeeping(job_env=[env[0], {"name": LANGFUSE_ENV[1], "value": "other"}]), "值與 backend 不同必須擋"
+    assert housekeeping(egress=only_backend), "egress 沒放行排程必須擋"
+    assert housekeeping(ingress=only_backend), "ingress 沒放行排程必須擋"
+    assert housekeeping_langfuse_violations([], []), "資源不見必須擋"
     print(f"{SCRIPT_NAME} selftest OK")
     return 0
 

@@ -154,6 +154,12 @@ patches:
       version: v1
       kind: ServiceAccount
       name: chepb-keycloak
+  - path: patches/patch-housekeeping-daily-cronjob.yaml
+    target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: chepb-housekeeping-daily
   # PriorityClass injection — every prod workload gets chepb-prod so it survives
   # node memory pressure ahead of staging. One patch per kind (template paths differ).
   - target: {kind: Deployment}

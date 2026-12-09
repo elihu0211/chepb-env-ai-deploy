@@ -92,9 +92,9 @@ copy_table() {
   esac
   local started=${SECONDS}
   # 單一區塊大小設小：observations 的 input／output 欄位很寬，預設一百萬列的區塊會超過記憶體上限。
-  dst --multiquery --param_src_password "${CLICKHOUSE_PASSWORD}" <<SQL
+  dst --multiquery --param_src_pw "${CLICKHOUSE_PASSWORD}" <<SQL
 INSERT INTO default.${t}
-SELECT * FROM remote('${SRC_HOST}:9000', default.${t}, 'default', {src_password:String})
+SELECT * FROM remote('${SRC_HOST}:9000', default.${t}, 'default', {src_pw:String})
 ${where}
 SETTINGS max_threads = 2, max_insert_threads = 1, max_block_size = 8192,
          min_insert_block_size_rows = 100000, min_insert_block_size_bytes = 67108864

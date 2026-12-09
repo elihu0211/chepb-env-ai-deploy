@@ -40,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: s3-lifecycle-apply
-        image: amazon/aws-cli:2.36.1@sha256:406ca32d31e640a56e8d52921b40528cc64bfa59ec9cb4ee1456db6746cb7292
+        image: amazon/aws-cli:2.43.5@sha256:3919b7efc68a94246b3b602a2dfb80ebfe4335374bce8132ba2f5fea6892e184
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false

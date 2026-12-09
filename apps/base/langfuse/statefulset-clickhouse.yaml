@@ -2,14 +2,15 @@
 # chart 的 bitnamilegacy 映像已停止更新、有一批可修復的 CRITICAL／HIGH，而且 Bitnami 的啟動腳本寫死
 # /opt/bitnami，無法在 chart 內換成官方映像（見 docs/decisions.md D31）。
 #
-# 這份與 chart 的 langfuse-clickhouse 並存，Langfuse 仍連舊的；資料由同目錄的
-# job-clickhouse-copy.yaml 複製過來，切換在後續變更。Service 名稱用 langfuse-ch，
-# 避免與 chart 的 Service 同名。
+# Langfuse 連這一份（chart 以 clickhouse.deploy: false 不再部署自己的）。
+# Service 名稱用 langfuse-ch；切換前的資料由同目錄的 job-clickhouse-copy.yaml 複製過來。
 apiVersion: v1
 kind: Service
 metadata:
   name: langfuse-ch
   namespace: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   selector:
     app: langfuse-ch
@@ -29,6 +30,8 @@ metadata:
   annotations:
     # volumeClaimTemplates.status 的 OutOfSync 假陽性，同 infrastructure/base/datastores/statefulset-valkey.yaml。
     argocd.argoproj.io/compare-options: ServerSideDiff=false
+    # 先於複製 Job 與 Langfuse 換版就緒（順序見 job-clickhouse-copy.yaml）。
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   serviceName: langfuse-ch
   replicas: 1

@@ -172,17 +172,20 @@ def loki_pvcs(v: dict) -> tuple[list[Row], list[str]]:
 
 
 def langfuse_pvcs(v: dict) -> tuple[list[Row], list[str]]:
+    """Langfuse chart 的 ClickHouse、Valkey 有部署時才從 values 推導；
+    `deploy: false` 時它們是本地目錄的 StatefulSet（apps/base/langfuse，D31），由 manifest_pvcs 計入。"""
     rows: list[Row] = []
     notes: list[str] = []
-    size = dig(v, "clickhouse.persistence.size")
-    shards, reps = dig(v, "clickhouse.shards"), dig(v, "clickhouse.replicaCount")
-    if size is None or shards is None or reps is None:
-        notes.append("langfuse clickhouse：persistence.size／shards／replicaCount 未全部明寫，chart 預設值不在 git，無法推導")
-    else:
-        n = int(shards) * int(reps)
-        rows.append((n * parse_mem(size), f"langfuse clickhouse persistence ×{n}"))
-    if dig(v, "clickhouse.zookeeper.enabled") is not False:
-        notes.append("langfuse clickhouse.zookeeper.enabled 未明寫 false：ZooKeeper PVC 數量與大小是 chart 預設值，無法推導")
+    if dig(v, "clickhouse.deploy") is not False:
+        size = dig(v, "clickhouse.persistence.size")
+        shards, reps = dig(v, "clickhouse.shards"), dig(v, "clickhouse.replicaCount")
+        if size is None or shards is None or reps is None:
+            notes.append("langfuse clickhouse：persistence.size／shards／replicaCount 未全部明寫，chart 預設值不在 git，無法推導")
+        else:
+            n = int(shards) * int(reps)
+            rows.append((n * parse_mem(size), f"langfuse clickhouse persistence ×{n}"))
+        if dig(v, "clickhouse.zookeeper.enabled") is not False:
+            notes.append("langfuse clickhouse.zookeeper.enabled 未明寫 false：ZooKeeper PVC 數量與大小是 chart 預設值，無法推導")
     if dig(v, "redis.deploy") and dig(v, "redis.primary.persistence.size") is None:
         notes.append("langfuse redis：未明寫 primary.persistence.size，chart 預設值不在 git，無法推導")
     return rows, notes
@@ -237,7 +240,7 @@ def evaluate(rows: list[Row], notes: list[str], disk: int, ceiling: int) -> int:
     info(f"合計 {fmt_gi(total)}；資料碟 {fmt_gi(disk)}；debt ceiling {fmt_gi(ceiling)}")
     for n in notes:
         info(f"未計入：{n}")
-    info("未計入：叢集內、不在 git 的孤兒 PVC（例如 langfuse-prod 的 ZooKeeper 3×8Gi）")
+    info("未計入：叢集內、不在 git 的孤兒 PVC（例如 langfuse-prod 的 ZooKeeper 3×8Gi，以及 D31 切換後保留的舊 ClickHouse、Valkey PVC）")
 
     rc = 0
     if ceiling < disk:
@@ -391,6 +394,11 @@ def selftest() -> int:
     partial = langfuse_pvcs({"clickhouse": {"persistence": {"size": "50Gi"}, "zookeeper": {"enabled": False}}})
     if partial[0]:
         error("selftest: shards／replicaCount 沒明寫時不可猜預設值")
+        return 1
+    # D31：chart 不再部署 ClickHouse／Valkey 時，values 沒有大小也不該被當成「無法推導」
+    external = langfuse_pvcs({"clickhouse": {"deploy": False, "host": "x"}, "redis": {"deploy": False, "host": "y"}})
+    if external != ([], []):
+        error(f"selftest: deploy:false 時不該有 PVC 或註記，得到 {external}")
         return 1
 
     def run(total_gi: int, disk_gi: int, ceiling_gi: int) -> tuple[int, str]:

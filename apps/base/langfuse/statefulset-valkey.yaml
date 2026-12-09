@@ -1,11 +1,13 @@
 # Langfuse 自管的 Valkey（官方映像），取代 Helm chart 內建的 Bitnami Valkey。理由同
-# statefulset-clickhouse.yaml。Langfuse 拿它當 BullMQ 佇列與快取，不需要搬資料：切換前讓 worker
-# 把佇列排空，新的 Valkey 從空的開始。
+# statefulset-clickhouse.yaml。Langfuse 拿它當 BullMQ 佇列與快取，不搬資料：新的 Valkey 從空的開始，
+# 切換時舊佇列裡還沒處理的 job 會遺失（D31）。
 apiVersion: v1
 kind: Service
 metadata:
   name: langfuse-valkey
   namespace: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   selector:
     app: langfuse-valkey
@@ -21,6 +23,7 @@ metadata:
   namespace: langfuse
   annotations:
     argocd.argoproj.io/compare-options: ServerSideDiff=false
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   serviceName: langfuse-valkey
   replicas: 1

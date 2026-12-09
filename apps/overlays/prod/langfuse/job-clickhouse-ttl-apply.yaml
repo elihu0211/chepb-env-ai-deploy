@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: clickhouse-ttl-apply
-        # 只用裡面的 clickhouse-client 連 chart 部署的 ClickHouse，不碰它的資料目錄；
+        # 只用裡面的 clickhouse-client 連自管的 ClickHouse（langfuse-ch），不碰它的資料目錄；
         # 版本不必跟伺服器相同。腳本需要 bash，不能換 distroless 變體。
         image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71faa7a8c738407bc8af6451314ad4768d691624e74371d3de017ec5a6
         imagePullPolicy: IfNotPresent
@@ -64,7 +64,7 @@ spec:
         args:
         - |
           set -euo pipefail
-          CH_ARGS="--host langfuse-clickhouse --port 9000 --user default"
+          CH_ARGS="--host langfuse-ch --port 9000 --user default"
           # 吸收 ClickHouse 因背景 merge 暫時忙碌／連線失敗的暫態，避免單一
           # 尖峰直接判定整個 Job 失敗（2026-08-24 實際發生過，見上方註解）。
           run_with_retry() {

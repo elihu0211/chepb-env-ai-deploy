@@ -25,7 +25,8 @@
   // - kubernetes：清單裡寫死 tag／digest 的 `image:`（含 CNPG ImageCatalog）。
   // - argocd：Application 的 Helm chart `targetRevision`。
   // - github-actions：workflow 的 `uses:`，一律釘 commit SHA 並註解版本（config:best-practices 含 pinGitHubActionDigests）。
-  // - custom.regex：跟著 PostGIS 映像一起改的 Database postgis version（見 customManagers）。
+  // - custom.regex：上面兩個 manager 讀不到的版本（見 customManagers）：跟著 PostGIS 映像一起改的
+  //   Database postgis version，以及 Langfuse chart values 裡的映像 tag。
   // kustomize 不開：它讀的是 overlay `images:`，那裡全是專案自建映像，由 Image Updater（staging）與
   // promote-prod（prod）寫入，Renovate 不該碰。dockerfile 不開：本庫沒有 Dockerfile，
   // CI 工具映像（ci/tool-images.env）不在追蹤範圍：promtool 要跟叢集的 Prometheus 同版，trivy 要跟程式碼庫同版，由人升。
@@ -51,6 +52,15 @@
       "depNameTemplate": "ghcr.io/cloudnative-pg/postgis",
       "extractVersionTemplate": "^18\\.\\d+-(?<version>\\d+\\.\\d+\\.\\d+)-standard-trixie$",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Langfuse web／worker 映像版本（Application valuesObject 的 langfuse.image.tag）；兩個映像同版號發布，查 web 即可",
+      "managerFilePatterns": ["/^clusters/(staging|prod)/application-langfuse.*\\.yaml$/"],
+      "matchStrings": ["langfuse:\\n\\s+image:\\n(?:\\s+#.*\\n)*\\s+tag: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "langfuse/langfuse",
+      "versioningTemplate": "semver"
     }
   ],
   "vulnerabilityAlerts": {
@@ -67,13 +77,19 @@
       "automerge": true
     },
     {
-      "description": "資料層與狀態型元件一律人工合併：SeaweedFS 是知識庫來源檔、Langfuse 事件與 etcd 快照的唯一落點（單副本，重啟會短暫中斷上傳）；Valkey 是佇列與快取；Langfuse chart 動到整個觀測資料層。升版前先讀發佈說明，在 staging 驗證",
-      "matchPackageNames": ["chrislusf/seaweedfs", "valkey/valkey", "langfuse"],
+      "description": "資料層與狀態型元件一律人工合併：SeaweedFS 是知識庫來源檔、Langfuse 事件與 etcd 快照的唯一落點（單副本，重啟會短暫中斷上傳）；Valkey 是佇列與快取；Langfuse chart 與映像動到整個觀測資料層（含資料庫遷移）；clickhouse-server 映像的排程會改寫 Langfuse 資料表。升版前先讀發佈說明，在 staging 驗證",
+      "matchPackageNames": ["chrislusf/seaweedfs", "valkey/valkey", "langfuse", "langfuse/langfuse", "clickhouse/clickhouse-server"],
       "automerge": false
     },
     {
       "description": "Langfuse chart v2 要求叢集先安裝 ClickHouse operator（CRD clickhouse.com/v1alpha1），並把 Valkey ACL 密碼改走 usersExistingSecret；沒有這些前置，Argo CD 渲染直接失敗、Application 同步狀態變 Unknown。遷移另案處理前不提 v2",
       "matchPackageNames": ["langfuse"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Langfuse v4 要先換儲存與 chart，且預設寫入模式會讓後端在用的舊 API 回 404；遷移另案處理前不提 v4",
+      "matchPackageNames": ["langfuse/langfuse"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     },

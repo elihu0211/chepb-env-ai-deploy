@@ -35,7 +35,9 @@ spec:
               type: RuntimeDefault
           containers:
           - name: clickhouse-optimize-ttl
-            image: docker.io/bitnamilegacy/clickhouse:25.7.5-debian-12-r0@sha256:2261b50861e29ad3a15d427db96ebf23aabb3be5b12b870192862777246cb349
+            # 只用裡面的 clickhouse-client。腳本需要 bash 與 GNU date（`date -d`），
+            # 不能換 alpine 或 distroless 變體。
+            image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71faa7a8c738407bc8af6451314ad4768d691624e74371d3de017ec5a6
             imagePullPolicy: IfNotPresent
             securityContext:
               allowPrivilegeEscalation: false

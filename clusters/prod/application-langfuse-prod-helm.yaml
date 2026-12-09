@@ -23,6 +23,10 @@ spec:
       releaseName: langfuse
       valuesObject:
         langfuse:
+          image:
+            # web／worker 版本。chart 1.x 附帶的版本較舊，覆寫成較新的 v3 以修 CVE；兩區一起改。
+            # Renovate 靠 renovate.jsonc 的 custom manager 讀這一行。
+            tag: "3.227.1"
           features:
             # chart 預設 true，langfuse-web 會對外回報遙測；正式區 egress 由 NetworkPolicy 管制，
             # 這條連線每次都被擋（HubblePolicyDeniedDrops 持續亮）。不能與 additionalEnv 的

@@ -25,6 +25,10 @@ spec:
       releaseName: langfuse
       valuesObject:
         langfuse:
+          image:
+            # web／worker 版本。chart 1.x 附帶的版本較舊，覆寫成較新的 v3 以修 CVE；兩區一起改。
+            # Renovate 靠 renovate.jsonc 的 custom manager 讀這一行。
+            tag: "3.227.1"
           features:
             # chart 預設 true，web／worker 會對外回報遙測，egress 被 NetworkPolicy 擋下而持續
             # 計入 HubblePolicyDeniedDrops。不能與 additionalEnv 的 TELEMETRY_ENABLED 並存。

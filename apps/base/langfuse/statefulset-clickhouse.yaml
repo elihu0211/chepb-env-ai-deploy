@@ -3,7 +3,8 @@
 # /opt/bitnami，無法在 chart 內換成官方映像（見 docs/decisions.md D31）。
 #
 # Langfuse 連這一份（chart 以 clickhouse.deploy: false 不再部署自己的）。
-# Service 名稱用 langfuse-ch；切換前的資料由同目錄的 job-clickhouse-copy.yaml 複製過來。
+# Service 名稱用 langfuse-ch。sync-wave -3 讓它與它的設定先於 chart 的 web／worker（wave 0）就緒，
+# 全新環境第一次 sync 時 Langfuse 啟動就連得到資料庫。
 apiVersion: v1
 kind: Service
 metadata:
@@ -30,7 +31,7 @@ metadata:
   annotations:
     # volumeClaimTemplates.status 的 OutOfSync 假陽性，同 infrastructure/base/datastores/statefulset-valkey.yaml。
     argocd.argoproj.io/compare-options: ServerSideDiff=false
-    # 先於複製 Job 與 Langfuse 換版就緒（順序見 job-clickhouse-copy.yaml）。
+    # 先於 Langfuse 的 web／worker 就緒（見檔頭）。
     argocd.argoproj.io/sync-wave: "-3"
 spec:
   serviceName: langfuse-ch

@@ -1,6 +1,5 @@
 # Langfuse 自管的 Valkey（官方映像），取代 Helm chart 內建的 Bitnami Valkey。理由同
-# statefulset-clickhouse.yaml。Langfuse 拿它當 BullMQ 佇列與快取，不搬資料：新的 Valkey 從空的開始，
-# 切換時舊佇列裡還沒處理的 job 會遺失（D31）。
+# statefulset-clickhouse.yaml（含 sync-wave -3 的用意）。Langfuse 拿它當 BullMQ 佇列與快取，沒有需要保留的資料（D31）。
 apiVersion: v1
 kind: Service
 metadata:

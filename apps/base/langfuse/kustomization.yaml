@@ -9,12 +9,11 @@ resources:
   - networkpolicy.yaml
   - cnpg-cluster.yaml
   - cronjob-clickhouse-optimize-ttl.yaml
-  # 自管的 ClickHouse 與 Valkey（官方映像，D31）；切換用的複製 Job 與它們的順序見 job-clickhouse-copy.yaml。
+  # 自管的 ClickHouse 與 Valkey（官方映像，D31）。
   - statefulset-clickhouse.yaml
   - statefulset-valkey.yaml
-  - job-clickhouse-copy.yaml
 
-# 設定與腳本用 generator：內容一變，名稱的雜湊跟著變，StatefulSet／Job 就會跟著換版。
+# 設定用 generator：內容一變，名稱的雜湊跟著變，StatefulSet 就會跟著換版。
 # namespace 寫死 `langfuse`，prod overlay 與其他資源一起 patch 成 langfuse-prod。
 configMapGenerator:
   - name: langfuse-ch-config
@@ -25,10 +24,3 @@ configMapGenerator:
     files:
       - server.xml=clickhouse/server.xml
       - users.xml=clickhouse/users.xml
-  - name: langfuse-ch-copy-script
-    namespace: langfuse
-    options:
-      annotations:
-        argocd.argoproj.io/sync-wave: "-2"
-    files:
-      - copy.sh=clickhouse/copy.sh

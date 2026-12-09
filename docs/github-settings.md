@@ -29,13 +29,7 @@ flowchart LR
 
 ## 觸發
 
-| workflow | 觸發 |
-|----------|------|
-| `ci` | `pull_request`、`workflow_call` |
-| `audit` | 每週排程、手動 |
-| `promote-prod`、`rollback-prod` | 手動 |
-
-沒有 push 觸發，不使用 `pull_request_target`。
+各 workflow 的觸發方式見[首頁的自動化表](../README.md#自動化)。沒有 push 觸發，不使用 `pull_request_target`。
 
 ## Secrets 與 variables
 

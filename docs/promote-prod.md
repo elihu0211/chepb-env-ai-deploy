@@ -124,7 +124,7 @@ kubectl --context twcc-prod -n argocd get application chepb-root chepb-apps-prod
 | 第三方映像、Keycloak | 本庫 `audit`，每週與手動 | CRITICAL／HIGH、有修復版本者；本庫無 CVE 豁免 | 只警告；掃不起來才紅燈 |
 | 清單設定 | 本庫 `ci` 的 trivy 設定掃描 | CRITICAL／HIGH；豁免只走 `ci/security/trivy-ignore.rego` | `ci` 紅燈 |
 
-範圍限制：`audit` 排除自建的 backend、frontend、embedding、basemap、parse-worker（[`list-deployed-images.sh`](../ci/scripts/list-deployed-images.sh)），建置後才揭露的 CVE 要到下次重建才看得到。
+範圍限制：`audit` 排除自建映像（清單在 [`list-deployed-images.sh`](../ci/scripts/list-deployed-images.sh)），建置後才揭露的 CVE 要到下次重建才看得到。
 
 ## 晉升後 smoke test 與自動回退
 

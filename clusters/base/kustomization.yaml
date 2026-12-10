@@ -3,7 +3,7 @@ kind: Kustomization
 # app-of-apps：chepb-root Application sync 此路徑。
 # 叢集控制面與基盤（Argo CD 自我管理、Cilium CNI、Cluster Gateway、Cert-Manager、
 # CNPG、Sealed-Secrets、Reloader、Metrics-Server、KEDA、Observability 等）已完全解耦
-# 遷移至獨立平台倉儲 thuaisse-lab/cluster-deploy（由 cluster-root Application 統一管理）。
+# 遷移至獨立平台倉儲 elihu0211/cluster-deploy（由 cluster-root Application 統一管理）。
 # 本目錄專注於 chepb 業務租戶應用、專屬資料庫與租戶可觀測性。
 resources:
   - application-chepb-root.yaml

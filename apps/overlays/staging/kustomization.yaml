@@ -553,6 +553,71 @@ replacements:
           name: chepb-keycloak-realm-env
         fieldPaths:
           - data.KC_POST_LOGOUT_URIS
+  # 預拉要拉的是本檔 images: 改寫之後的完整參照。kustomize 先套 images 再做
+  # replacements，所以這段寫在 images: 前面仍抄得到改寫後的字串。prod 有同一段；
+  # ci/scripts/check-prefetch-image-refs.py 比對渲染結果。
+  - source:
+      kind: StatefulSet
+      name: chepb-keycloak
+      fieldPath: spec.template.spec.containers.[name=keycloak].image
+    targets:
+      - select:
+          kind: Job
+          name: chepb-prefetch-images
+        fieldPaths:
+          - spec.template.spec.containers.[name=pull].env.[name=IMAGE_KC].value
+  - source:
+      kind: Deployment
+      name: chepb-frontend
+      fieldPath: spec.template.spec.containers.[name=frontend].image
+    targets:
+      - select:
+          kind: Job
+          name: chepb-prefetch-images
+        fieldPaths:
+          - spec.template.spec.containers.[name=pull].env.[name=IMAGE_FRONTEND].value
+  - source:
+      kind: Deployment
+      name: chepb-basemap
+      fieldPath: spec.template.spec.containers.[name=basemap].image
+    targets:
+      - select:
+          kind: Job
+          name: chepb-prefetch-images
+        fieldPaths:
+          - spec.template.spec.containers.[name=pull].env.[name=IMAGE_BASEMAP].value
+  - source:
+      kind: Deployment
+      name: chepb-backend
+      fieldPath: spec.template.spec.containers.[name=backend].image
+    targets:
+      - select:
+          kind: Job
+          name: chepb-prefetch-images
+        fieldPaths:
+          - spec.template.spec.containers.[name=pull].env.[name=IMAGE_BACKEND].value
+  # 一般通道的舊名還留在 oversize／vision 的 previous id 上，選 chepb-parse-worker
+  # 會同時命中三個 Deployment。超大檔通道的現名只有它自己。三個通道同一張映像。
+  - source:
+      kind: Deployment
+      name: chepb-parse-worker-oversize
+      fieldPath: spec.template.spec.containers.[name=parse-worker].image
+    targets:
+      - select:
+          kind: Job
+          name: chepb-prefetch-images
+        fieldPaths:
+          - spec.template.spec.containers.[name=pull].env.[name=IMAGE_PARSE_WORKER].value
+  - source:
+      kind: Deployment
+      name: chepb-embedding
+      fieldPath: spec.template.spec.containers.[name=embedding].image
+    targets:
+      - select:
+          kind: Job
+          name: chepb-prefetch-images
+        fieldPaths:
+          - spec.template.spec.containers.[name=pull].env.[name=IMAGE_EMBEDDING].value
 # 映像在 ghcr.io（應用倉的 build 工作流推送；tag 內容定址，staging 的 tag 由 Image Updater 寫回，
 # clusters/staging/image-updater.yaml）。
 #

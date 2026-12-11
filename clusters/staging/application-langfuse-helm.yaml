@@ -26,9 +26,10 @@ spec:
       valuesObject:
         langfuse:
           image:
-            # web／worker 版本。chart 1.x 附帶的版本較舊，覆寫成較新的 v3 以修 CVE；兩區一起改。
-            # Renovate 靠 renovate.jsonc 的 custom manager 讀這一行。
-            tag: "3.227.1"
+            # web／worker 同 tag。測試區先到 4.82.0：這版的 Postgres schema 還能退回 v3，
+            # 4.83 起不行。儲存已是自管的 ClickHouse 26.8，不必先換 chart v2。
+            # 正式區仍是 3.227.1。寫入模式在 additionalEnv。Renovate 讀這一行。
+            tag: "4.82.0"
           features:
             # chart 預設 true，web／worker 會對外回報遙測，egress 被 NetworkPolicy 擋下而持續
             # 計入 HubblePolicyDeniedDrops。不能與 additionalEnv 的 TELEMETRY_ENABLED 並存。
@@ -65,6 +66,17 @@ spec:
               name: langfuse-secrets
               key: ENCRYPTION_KEY
           additionalEnv:
+            # v4 預設 events_only，現有的 metrics／traces API 會回 404。
+            # dual 同時寫舊表與新表，並打開 v2 讀取。回填先關：ClickHouse 約 16GiB，
+            # 回填要約 3 倍空間，而且必須等 dual 確認健康後才開。
+            - name: LANGFUSE_MIGRATION_V4_WRITE_MODE
+              value: dual
+            - name: LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR
+              value: dual_write
+            - name: LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN
+              value: "true"
+            - name: LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL
+              value: "false"
             - name: LANGFUSE_INIT_ORG_ID
               value: "e22753de-ec58-460d-91c3-2cccc6333929"
             - name: LANGFUSE_INIT_ORG_NAME

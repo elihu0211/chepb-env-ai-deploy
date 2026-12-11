@@ -117,16 +117,23 @@ def check_docs(docs: list[dict[str, Any]], where: str) -> list[str]:
     if lanes and any(img != lanes[0] for img in lanes):
         errs.append(f"{where}: 三個 parse-worker 通道的映像不一致：{lanes}")
     script = ""
+    wait_ann: dict[str, str] = {}
     for doc in docs:
         if doc.get("kind") != "ConfigMap":
             continue
         if not str((doc.get("metadata") or {}).get("name", "")).startswith("chepb-prefetch-wait"):
             continue
         script = ((doc.get("data") or {}).get("wait.sh")) or ""
+        wait_ann = ((doc.get("metadata") or {}).get("annotations")) or {}
     if "chepb-prefetch-status" not in script:
         errs.append(f"{where}: wait.sh 沒有讀 chepb-prefetch-status")
     if "ctr images pull" in script or "hostPath" in script:
         errs.append(f"{where}: wait.sh 不該自己拉映像或掛 hostPath")
+    # 生成的 ConfigMap 不會繼承 Job 的 hook。沒標成更早的 PreSync，Job 會掛到一個還沒建立的名字。
+    if wait_ann.get("argocd.argoproj.io/hook") != "PreSync":
+        errs.append(f"{where}: wait 腳本 ConfigMap 必須是 PreSync hook")
+    if wait_ann.get("argocd.argoproj.io/sync-wave") != "-1":
+        errs.append(f"{where}: wait 腳本 ConfigMap 必須在 Job 之前的 wave -1")
     return errs
 
 

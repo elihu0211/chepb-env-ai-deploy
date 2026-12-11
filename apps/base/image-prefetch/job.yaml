@@ -1,23 +1,17 @@
-# 換版前先把映像拉進節點。PreSync 結束前 Argo 不會套用 Deployment／StatefulSet，
-# 舊 Pod 繼續接流量。單節點、Keycloak 維持一個副本（D32）：StatefulSet 沒有 surge，
-# 不能把唯一的 Pod 留到新的 Ready；映像必須在刪 Pod 之前就在節點上。
+# 換版前先確認六張映像在節點上。PreSync 結束前 Argo 不會套用 Deployment／
+# StatefulSet，舊 Pod 繼續接流量。單節點、Keycloak 維持一個副本（D32）。
 #
-# 不用 kubelet 拉這六張。kubelet 的拉取在 Pod 被刪時取消，containerd 丟掉未完成的
-# layer；這條連結上單層就能超過全域 sync timeout（3600s），下一輪又從零開始。
-# 這裡改由節點上的 k3s ctr --local 下載：客戶端斷線時寫入器是 Close 不是 Abort，
-# 已寫入的位元組留在 content store，下次對同一個 digest 送 HTTP Range 接著下。
-# 一次只拉一張、一條連線、只要 linux/amd64，避免另一個平台的 blob 分掉頻寬。
+# 這個 Job 不下載。chepb namespace enforce baseline，hostPath 被拒，所以
+# ctr 跑在 monitoring 的 chepb-image-puller（cluster-deploy）。那是常駐行程：
+# 這個 Job 到 3000 秒被刪、或全域 sync timeout 把這次同步殺掉，下載都還在，
+# 已寫入的 layer 留下次接著下。這裡只讀 chepb-prefetch-status。
 #
-# activeDeadlineSeconds 是讓出這一次同步的時間，不是下載要完成的期限。它必須低於
-# controller.sync.timeout.seconds：逾時殺死 operation 會走 Terminating，那條路徑
-# 不 retry；Job 自己先失敗，sync retry 才會開下一輪、從留下的位元組繼續。
-# 六張都在節點上才退出 0。沒下完就失敗，舊 Pod 保持原樣。
+# activeDeadlineSeconds 是讓出這一次同步的時間，不是下載要完成的期限。它必須
+# 低於 controller.sync.timeout.seconds：逾時走 Terminating，那條路徑不 retry。
+# Job 自己先失敗，下一輪繼續等。六張都在狀態裡才退出 0。
 #
-# 執行映像是 k3s 自帶的 busybox（節點上已經有，約數 MB）。應用映像只出現在 env，
-# 由 overlay 的 replacements 從工作負載複製，kubelet 不會去拉它們。
-# ctr 要寫節點的 containerd，socket 是 root:root，所以這個容器是 root。
-# 只掛 k3s 執行檔與 socket 目錄，沒有 hostPID、沒有額外 capability。
-# 連線從這個 Pod 出去（internet-egress），認證在 mode 600 的 hosts.toml，不進 argv。
+# 執行映像是節點上已有的 k3s（containerd 清理 CronJob 用的同一張，約 85MB），
+# 只用它的 kubectl。應用映像只出現在 env，由 replacements 從工作負載複製。
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,7 +19,7 @@ metadata:
   annotations:
     argocd.argoproj.io/hook: PreSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
-    ignore-check.kube-linter.io/run-as-non-root: "containerd socket 是 root:root，ctr 必須以 root 把 layer 寫進節點的 content store。沒有 hostPID、沒有額外 capability，根檔案系統唯讀。"
+    argocd.argoproj.io/sync-wave: "0"
 spec:
   activeDeadlineSeconds: 3000
   backoffLimit: 1
@@ -34,19 +28,18 @@ spec:
     metadata:
       labels:
         app: chepb-image-prefetch
-        internet-egress: "true"
     spec:
       restartPolicy: OnFailure
-      serviceAccountName: default
-      automountServiceAccountToken: false
+      serviceAccountName: chepb-prefetch-wait
+      automountServiceAccountToken: true
       securityContext:
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: pull
-          image: docker.io/rancher/mirrored-library-busybox:1.37.0
+          image: ghcr.io/k3s-io/k3s:v1.36.2-k3s1@sha256:6a47cea22c4b834d4ba72c89d291696b79ebe406251f90b446e4dff03513dd87
           imagePullPolicy: IfNotPresent
-          command: ["/bin/sh", "/script/pull.sh"]
+          command: ["sh", "/script/wait.sh"]
           env:
             - name: IMAGE_KC
               value: REPLACE
@@ -65,55 +58,26 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-            runAsUser: 0
-            runAsNonRoot: false
+            runAsUser: 65534
+            runAsNonRoot: true
             capabilities:
               drop: ["ALL"]
           resources:
             requests:
-              cpu: 50m
-              memory: 128Mi
+              cpu: 20m
+              memory: 64Mi
             limits:
-              cpu: 500m
-              memory: 256Mi
+              memory: 128Mi
           volumeMounts:
-            - name: pull-script
+            - name: wait-script
               mountPath: /script
               readOnly: true
-            - name: registry
-              mountPath: /secret
-              readOnly: true
-            - name: hosts
-              mountPath: /hosts
             - name: tmp
               mountPath: /tmp
-            - name: k3s
-              mountPath: /k3s
-              readOnly: true
-            - name: containerd
-              mountPath: /run/k3s/containerd
-              readOnly: true
       volumes:
-        - name: pull-script
+        - name: wait-script
           configMap:
-            name: chepb-prefetch-pull
+            name: chepb-prefetch-wait
             defaultMode: 0444
-        - name: registry
-          secret:
-            secretName: chepb-registry-secret
-            defaultMode: 0400
-            items:
-              - key: .dockerconfigjson
-                path: config.json
-        - name: hosts
-          emptyDir: {}
         - name: tmp
           emptyDir: {}
-        - name: k3s
-          hostPath:
-            path: /usr/local/bin/k3s
-            type: File
-        - name: containerd
-          hostPath:
-            path: /run/k3s/containerd
-            type: Directory

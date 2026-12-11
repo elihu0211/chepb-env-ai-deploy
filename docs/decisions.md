@@ -480,8 +480,8 @@ applies-to: staging, prod
 
 - 狀態：已採用（2026-12-11）
 - 背景：正式區是單節點。`prod/v0.120.0` 晉升時 Keycloak（StatefulSet、副本數 1）先刪掉唯一的 Pod 才拉新映像，ghcr 下載約 256KB/s，端點空了約 14 分鐘，查詢頁的身分檢查失敗。Deployment 的 `maxUnavailable: 0` 留不住這個 Pod：StatefulSet 的滾動更新沒有 surge，`maxUnavailable` 在叢集的 Kubernetes 1.36 不生效，而且該欄位不能為 0。parse-worker 與罰鍰 controller 刻意 `Recreate`，同樣要等映像先在節點上。
-- 決定：`apps/base/image-prefetch/` 的 PreSync Job 用節點上已有的 busybox 執行 `k3s ctr images pull --local`，依序拉 `kc`、`frontend`、`basemap`、`backend`、`parse-worker`、`embedding`，一次一張、一條連線、只拉 linux/amd64。映像參照用 replacements 從工作負載複製。ctr 斷線時 containerd 關掉寫入器、不丟掉已寫入的位元組，下次從那個 offset 送 HTTP Range。Job 的 `activeDeadlineSeconds` 是 3000，低於全域 sync timeout；這一輪失敗就換下一輪接著下，下載沒有總時限。六張都在節點上才套用工作負載。Keycloak 副本數維持 1。
-- 取捨：映像到位之後 Keycloak 仍會重啟一次，單副本無法避免；空窗只剩行程啟動，不再包含整段下載。這個容器要以 root 掛上節點的 k3s 與 containerd socket（socket 是 root 才能寫 content store），沒有 hostPID、沒有額外 capability。連線從 Pod 出去。Job 成功後會刪掉，節點上的映像與未完成的 layer 留著。
+- 決定：下載不放在 PreSync Job。`chepb`／`chepb-staging` enforce baseline，hostPath 會被拒，而且 Job 被 sync timeout 殺掉時不該中斷下載。`monitoring` 的常駐 `chepb-image-puller` 用節點上的 `k3s ctr images pull --local`，依序拉 `kc`、`frontend`、`basemap`、`backend`、`parse-worker`、`embedding`，一次一張、一條連線、只拉 linux/amd64。映像參照用 replacements 從工作負載複製到 `chepb-prefetch-request`。ctr 斷線時 containerd 關掉寫入器、不丟掉已寫入的位元組，下次從那個 offset 送 HTTP Range；別人的寫入還在變大時只等，不開第二條連線。PreSync Job 只讀狀態，`activeDeadlineSeconds` 是 3000，低於全域 sync timeout；這一輪失敗就換下一輪繼續等，下載沒有總時限。六張都在節點上才套用工作負載。Keycloak 副本數維持 1。
+- 取捨：映像到位之後 Keycloak 仍會重啟一次，單副本無法避免；空窗只剩行程啟動，不再包含整段下載。puller 要以 root 掛上節點的 k3s 與 containerd socket（socket 是 root 才能寫 content store），沒有 hostPID、沒有額外 capability，放在沒有 baseline enforce 的 monitoring。等待 Job 成功後會刪掉；puller、節點上的映像與未完成的 layer 留著。
 - 被否決：把 Keycloak 加到兩個副本。單節點，而且行程是 `--cache=local`，不是 Keycloak 的多節點快取。
 - 被否決：讓 kubelet 拉映像，或把 Argo 的全域 sync timeout 加到蓋過整段下載。kubelet 在 Pod 被刪時取消拉取，未完成的 layer 會被丟掉；全域逾時是所有 Application 卡住時的收尾，加長只是把下載的牆鐘寫死，而且 controller 逾時走 Terminating、不會 retry。
 

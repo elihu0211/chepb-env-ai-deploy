@@ -63,7 +63,12 @@ so coverage may come from
     this check with false positives;
   * a CiliumNetworkPolicy -- allow-stale-job-reaper-apiserver. stale-job-reaper
     carries no capability label and has no networking.k8s.io policy at all,
-    only the Cilium one granting it the kube-apiserver entity.
+    only the Cilium one granting it the kube-apiserver entity;
+  * annotation ``chepb.dev/no-pod-egress`` on the pod template, for a Job whose
+    containers never dial. Image pulls are the node's kubelet, not pod egress;
+    hanging ``internet-egress`` on that pod would open a route it does not use.
+    The annotation only counts when the pod would otherwise fail this check, so
+    leaving it on a pod that already has a real policy is an error.
 
 Deliberately **not** conditional on a default-deny being present in the
 overlay: "skip when nothing denies egress" would be a fresh short-circuit of
@@ -90,10 +95,16 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from _exemptions import AnnotationExemptions
 from _np_manifest_lib import APP_OVERLAYS, labels_match_selector, pod_template
 from _np_manifest_lib import kustomize_build as _kustomize_build
 
 SCRIPT_NAME = "check-workload-egress-np"
+
+# 行程不連任何服務的 Job。映像拉取出節點的 kubelet 做，不走 Pod 網路。
+# 值是理由代號；掛了卻已有真正的 egress policy 時，未使用偵測會失敗。
+NO_POD_EGRESS = "chepb.dev/no-pod-egress"
+OPT_OUT = AnnotationExemptions(SCRIPT_NAME, NO_POD_EGRESS)
 
 DNS_PORT = "53"
 
@@ -224,8 +235,18 @@ def check_docs(docs: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
                 continue
             (granting if policy_grants_egress(rules) else dns_only).append(pol_name)
 
+        ann = (tmpl.get("metadata") or {}).get("annotations") or {}
+        reason = str(ann.get(NO_POD_EGRESS) or "").strip()
+        subject = f"{doc.get('kind')}/{name}"
+        if reason:
+            OPT_OUT.declared(subject, [reason])
+
         if granting:
             covered.append(f"  ✓ {who} -- egress via {', '.join(sorted(granting))}")
+        elif reason and OPT_OUT.allows(subject, reason):
+            # 先確定沒有任何 policy 算數，才接受宣告。先問豁免的話，已有通道的
+            # Pod 也會讓 annotation 看起來有用，未使用偵測不會觸發。
+            covered.append(f"  ✓ {who} -- no pod network ({NO_POD_EGRESS}={reason})")
         else:
             detail = (
                 f" (selected only by {', '.join(sorted(dns_only))}, which grant no egress beyond DNS)"
@@ -372,6 +393,28 @@ def _selftest() -> int:
         "a workload without an app label must still be checked"
     )
 
+    # A job that never dials may say so. A fake internet-egress label is the wrong fix:
+    # the pull is the kubelet's, and the annotation must not launder a pod that already
+    # has a real policy.
+    OPT_OUT.declarations.clear()
+    OPT_OUT.hits.clear()
+    quiet = job("pulls-only")
+    quiet["spec"]["template"]["metadata"]["annotations"] = {NO_POD_EGRESS: "kubelet-pulls-images"}
+    assert not fails([quiet, deny, allow_dns]), "explicit no-pod-egress must cover a job with no policy"
+    assert OPT_OUT.problems() == [], "a used no-pod-egress annotation must not be reported stale"
+    blank = job("blank-ann")
+    blank["spec"]["template"]["metadata"]["annotations"] = {NO_POD_EGRESS: "  "}
+    assert fails([blank, deny, allow_dns]), "a blank no-pod-egress annotation must not cover"
+
+    OPT_OUT.declarations.clear()
+    OPT_OUT.hits.clear()
+    both = job("already-covered", **{"postgres-access": "true"})
+    both["spec"]["template"]["metadata"]["annotations"] = {NO_POD_EGRESS: "kubelet-pulls-images"}
+    assert not fails([both, deny, allow_dns, pg]), "a real policy still covers the pod"
+    assert OPT_OUT.problems(), "no-pod-egress on an already-covered job must be reported unused"
+    OPT_OUT.declarations.clear()
+    OPT_OUT.hits.clear()
+
     print(f"[{SCRIPT_NAME}] selftest OK")
     return 0
 
@@ -403,10 +446,14 @@ def main() -> int:
         error(
             "Some Job/CronJob pods have no egress NetworkPolicy. Give the pod the "
             "capability label for the service it dials (postgres-access, valkey-access, "
-            "internet-egress, ...), or add an NP to the overlay's network/ directory."
+            "internet-egress, ...), add an NP to the overlay's network/ directory, "
+            f"or set {NO_POD_EGRESS} when the containers never dial."
         )
+    opt = OPT_OUT.report()
+    if failed:
         return 1
-
+    if opt:
+        return opt
     info("All Job/CronJob pods are covered by an egress NetworkPolicy. ✓")
     return 0
 

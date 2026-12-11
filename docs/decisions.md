@@ -476,3 +476,11 @@ applies-to: staging, prod
   - **改用 Altinity 或 ClickHouse operator**：多一組控制器與 CRD，單副本不需要；Langfuse chart v2 才要求 operator，到那一步再評估。
   - **繼續用 Bitnami 映像、只升版本**：`bitnamilegacy` 不再發布新映像。
 
+## D32 換版先把映像拉進節點，Keycloak 維持單副本
+
+- 狀態：已採用（2026-12-11）
+- 背景：正式區是單節點。`prod/v0.120.0` 晉升時 Keycloak（StatefulSet、副本數 1）先刪掉唯一的 Pod 才拉新映像，ghcr 下載約 256KB/s，端點空了約 14 分鐘，查詢頁的身分檢查失敗。Deployment 的 `maxUnavailable: 0` 留不住這個 Pod：StatefulSet 的滾動更新沒有 surge，`maxUnavailable` 在叢集的 Kubernetes 1.36 不生效，而且該欄位不能為 0。parse-worker 與罰鍰 controller 刻意 `Recreate`，同樣要等映像先在節點上。
+- 決定：`apps/base/image-prefetch/` 的 PreSync Job 依序把 `kc`、`frontend`、`basemap`、`backend`、`parse-worker`、`embedding` 拉進節點，`command` 覆寫 entrypoint，不啟動服務。Job 成功後才套用工作負載。hook 失敗或超過 12 小時，同步中止，舊 Pod 保持原樣。Keycloak 副本數維持 1。
+- 取捨：映像到位之後 Keycloak 仍會重啟一次，單副本無法避免；空窗只剩行程啟動，不再包含整段下載。Job 成功後會刪掉，節點上的映像留著。
+- 被否決：把 Keycloak 加到兩個副本。單節點，而且行程是 `--cache=local`，不是 Keycloak 的多節點快取。
+

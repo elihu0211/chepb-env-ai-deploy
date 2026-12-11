@@ -1,0 +1,99 @@
+# 換版前先把映像拉進節點。PreSync 結束前 Argo 不會套用 Deployment／StatefulSet，
+# 舊 Pod 繼續接流量。單節點、Keycloak 維持一個副本（D32）：StatefulSet 沒有 surge，
+# 不能把唯一的 Pod 留到新的 Ready；下載必須發生在刪 Pod 之前。
+#
+# init 依序執行，kubelet 在每個 init 啟動時才拉它的映像，避免多條連線同時打 ghcr
+# （2026-12-11 正式區並行拉，總量約 256KB/s，多數 layer 停在 0）。command 覆寫
+# entrypoint，容器立刻成功退出，不啟動服務。映像已在節點時 IfNotPresent 不再下載。
+# 主容器再用 kc：第一個 init 已經拉過，不會多一次下載。
+#
+# 逾時 hook 失敗，同步中止，舊 Pod 保持原樣。12 小時蓋過數 GB 映像在慢速連結上的下載。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chepb-prefetch-images
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  activeDeadlineSeconds: 43200
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app: chepb-image-prefetch
+      annotations:
+        # 映像由節點的 kubelet 拉，行程不連任何服務。掛 internet-egress 會變成假的外網通道。
+        chepb.dev/no-pod-egress: kubelet-pulls-images
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: pull-kc
+          image: kc
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c", "exit 0"]
+          securityContext: &pull-security
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources: &pull-resources
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 50m
+              memory: 64Mi
+        - name: pull-frontend
+          image: frontend
+          imagePullPolicy: IfNotPresent
+          # nginx-unprivileged 的預設使用者是 101；-v 只印版本，不讀設定、不綁埠。
+          command: ["nginx", "-v"]
+          securityContext:
+            <<: *pull-security
+            runAsUser: 101
+            runAsGroup: 101
+          resources: *pull-resources
+        - name: pull-basemap
+          image: basemap
+          imagePullPolicy: IfNotPresent
+          command: ["nginx", "-v"]
+          securityContext:
+            <<: *pull-security
+            runAsUser: 101
+            runAsGroup: 101
+          resources: *pull-resources
+        - name: pull-backend
+          image: backend
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "exit 0"]
+          securityContext: *pull-security
+          resources: *pull-resources
+        - name: pull-parse-worker
+          image: parse-worker
+          imagePullPolicy: IfNotPresent
+          # -S 不載入 site：唯讀根檔案系統上，site 可能去寫使用者目錄。
+          command: ["python", "-S", "-c", "raise SystemExit(0)"]
+          securityContext: *pull-security
+          resources: *pull-resources
+        - name: pull-embedding
+          image: embedding
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-S", "-c", "raise SystemExit(0)"]
+          securityContext: *pull-security
+          resources: *pull-resources
+      containers:
+        - name: done
+          image: kc
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c", "exit 0"]
+          securityContext: *pull-security
+          resources: *pull-resources

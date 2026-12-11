@@ -24,9 +24,9 @@ spec:
       valuesObject:
         langfuse:
           image:
-            # web／worker 版本。chart 1.x 附帶的版本較舊，覆寫成較新的 v3 以修 CVE；兩區一起改。
-            # Renovate 靠 renovate.jsonc 的 custom manager 讀這一行。
-            tag: "3.227.1"
+            # 跟測試區同一版。4.82.0 是 Postgres 還能退回 v3 的最後一版。
+            # 寫入模式在 additionalEnv。Renovate 讀這一行。
+            tag: "4.82.0"
           features:
             # chart 預設 true，langfuse-web 會對外回報遙測；正式區 egress 由 NetworkPolicy 管制，
             # 這條連線每次都被擋（HubblePolicyDeniedDrops 持續亮）。不能與 additionalEnv 的
@@ -41,13 +41,14 @@ spec:
                 cpu: 1000m
                 memory: 2Gi
           worker:
+            # 測試區 1Gi 時實驗回填把 Node heap 打爆。這裡直接用 8Gi。
             resources:
               requests:
                 cpu: 100m
-                memory: 256Mi
-              limits:
-                cpu: 500m
                 memory: 1Gi
+              limits:
+                cpu: "2"
+                memory: 8Gi
           nextauth:
             # 2026-08-03：正式區網域還沒申請下來，跟測試區 envkm.thu.edu.tw
             # 完全解耦（對外 HTTPRoute/Certificate 已移除，見
@@ -67,6 +68,16 @@ spec:
               name: langfuse-secrets
               key: ENCRYPTION_KEY
           additionalEnv:
+            # 預設 events_only 會讓現有 metrics／traces API 回 404。
+            # dual 同時寫舊表與新表。ClickHouse 約 9.5GiB，資料碟剩約 189GB，回填開著。
+            - name: LANGFUSE_MIGRATION_V4_WRITE_MODE
+              value: dual
+            - name: LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR
+              value: dual_write
+            - name: LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN
+              value: "true"
+            - name: LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL
+              value: "true"
             - name: LANGFUSE_INIT_ORG_ID
               value: "8aff2f5c-33cf-4f75-a7de-9743478474a7"
             - name: LANGFUSE_INIT_ORG_NAME

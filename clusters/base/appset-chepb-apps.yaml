@@ -70,7 +70,12 @@ spec:
           - PruneLast=true
           - ApplyOutOfSyncOnly=true
         retry:
-          limit: 5
+          # 48 不是下載的期限。預拉每輪最多 3000s 就失敗，未完成的 layer 留在節點，
+          # 下一輪從那個位元組接著下（D32）。同一筆 revision 的自動同步在 retry 用完後
+          # 不會再起一次；這個次數是慢速連結上能接續的輪數。用完之後進度還在，下一次
+          # 同步（新 commit 或手動）繼續。立刻失敗的錯誤會在退避封頂 3 分鐘後停，
+          # 不會空轉一整天。controller 逾時走 Terminating，不進這條 retry。
+          limit: 48
           # sync 失敗進入 retry 時，重新解析 targetRevision（main）再重試，
           # 不然會一直重試舊 commit。2026-10-14 staging 的壞映像 CrashLoop，
           # 修復版已發布，但 sync 卡在舊 revision。注意它只管「失敗後的 retry」；

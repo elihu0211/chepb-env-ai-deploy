@@ -1,13 +1,23 @@
 # 換版前先把映像拉進節點。PreSync 結束前 Argo 不會套用 Deployment／StatefulSet，
 # 舊 Pod 繼續接流量。單節點、Keycloak 維持一個副本（D32）：StatefulSet 沒有 surge，
-# 不能把唯一的 Pod 留到新的 Ready；下載必須發生在刪 Pod 之前。
+# 不能把唯一的 Pod 留到新的 Ready；映像必須在刪 Pod 之前就在節點上。
 #
-# init 依序執行，kubelet 在每個 init 啟動時才拉它的映像，避免多條連線同時打 ghcr
-# （2026-12-11 正式區並行拉，總量約 256KB/s，多數 layer 停在 0）。command 覆寫
-# entrypoint，容器立刻成功退出，不啟動服務。映像已在節點時 IfNotPresent 不再下載。
-# 主容器再用 kc：第一個 init 已經拉過，不會多一次下載。
+# 不用 kubelet 拉這六張。kubelet 的拉取在 Pod 被刪時取消，containerd 丟掉未完成的
+# layer；這條連結上單層就能超過全域 sync timeout（3600s），下一輪又從零開始。
+# 這裡改由節點上的 k3s ctr --local 下載：客戶端斷線時寫入器是 Close 不是 Abort，
+# 已寫入的位元組留在 content store，下次對同一個 digest 送 HTTP Range 接著下。
+# 一次只拉一張、一條連線、只要 linux/amd64，避免另一個平台的 blob 分掉頻寬。
 #
-# 逾時 hook 失敗，同步中止，舊 Pod 保持原樣。12 小時蓋過數 GB 映像在慢速連結上的下載。
+# activeDeadlineSeconds 是讓出這一次同步的時間，不是下載要完成的期限。它必須低於
+# controller.sync.timeout.seconds：逾時殺死 operation 會走 Terminating，那條路徑
+# 不 retry；Job 自己先失敗，sync retry 才會開下一輪、從留下的位元組繼續。
+# 六張都在節點上才退出 0。沒下完就失敗，舊 Pod 保持原樣。
+#
+# 執行映像是 k3s 自帶的 busybox（節點上已經有，約數 MB）。應用映像只出現在 env，
+# 由 overlay 的 replacements 從工作負載複製，kubelet 不會去拉它們。
+# ctr 要寫節點的 containerd，socket 是 root:root，所以這個容器是 root。
+# 只掛 k3s 執行檔與 socket 目錄，沒有 hostPID、沒有額外 capability。
+# 連線從這個 Pod 出去（internet-egress），認證在 mode 600 的 hosts.toml，不進 argv。
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -15,89 +25,95 @@ metadata:
   annotations:
     argocd.argoproj.io/hook: PreSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    ignore-check.kube-linter.io/run-as-non-root: "containerd socket 是 root:root，ctr 必須以 root 把 layer 寫進節點的 content store。沒有 hostPID、沒有額外 capability，根檔案系統唯讀。"
 spec:
-  activeDeadlineSeconds: 43200
+  activeDeadlineSeconds: 3000
+  backoffLimit: 1
   ttlSecondsAfterFinished: 1800
   template:
     metadata:
       labels:
         app: chepb-image-prefetch
-      annotations:
-        # 映像由節點的 kubelet 拉，行程不連任何服務。掛 internet-egress 會變成假的外網通道。
-        chepb.dev/no-pod-egress: kubelet-pulls-images
+        internet-egress: "true"
     spec:
       restartPolicy: OnFailure
       serviceAccountName: default
       automountServiceAccountToken: false
-      imagePullSecrets:
-        - name: chepb-registry-secret
       securityContext:
-        runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      initContainers:
-        - name: pull-kc
-          image: kc
+      containers:
+        - name: pull
+          image: docker.io/rancher/mirrored-library-busybox:1.37.0
           imagePullPolicy: IfNotPresent
-          command: ["bash", "-c", "exit 0"]
-          securityContext: &pull-security
+          command: ["/bin/sh", "/script/pull.sh"]
+          env:
+            - name: IMAGE_KC
+              value: REPLACE
+            - name: IMAGE_FRONTEND
+              value: REPLACE
+            - name: IMAGE_BASEMAP
+              value: REPLACE
+            - name: IMAGE_BACKEND
+              value: REPLACE
+            - name: IMAGE_PARSE_WORKER
+              value: REPLACE
+            - name: IMAGE_EMBEDDING
+              value: REPLACE
+            - name: HOME
+              value: /tmp
+          securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-            # 映像 USER 是名字 chepb（uid 1000）。runAsNonRoot 碰到非數字使用者會
-            # CreateContainerConfigError，kubelet 無法確認不是 root。
-            runAsUser: 1000
-            runAsGroup: 1000
+            runAsUser: 0
+            runAsNonRoot: false
             capabilities:
               drop: ["ALL"]
-          resources: &pull-resources
+          resources:
             requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
               cpu: 50m
-              memory: 64Mi
-        - name: pull-frontend
-          image: frontend
-          imagePullPolicy: IfNotPresent
-          # nginx-unprivileged 的預設使用者是 101；-v 只印版本，不讀設定、不綁埠。
-          command: ["nginx", "-v"]
-          securityContext:
-            <<: *pull-security
-            runAsUser: 101
-            runAsGroup: 101
-          resources: *pull-resources
-        - name: pull-basemap
-          image: basemap
-          imagePullPolicy: IfNotPresent
-          command: ["nginx", "-v"]
-          securityContext:
-            <<: *pull-security
-            runAsUser: 101
-            runAsGroup: 101
-          resources: *pull-resources
-        - name: pull-backend
-          image: backend
-          imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "exit 0"]
-          securityContext: *pull-security
-          resources: *pull-resources
-        - name: pull-parse-worker
-          image: parse-worker
-          imagePullPolicy: IfNotPresent
-          # -S 不載入 site：唯讀根檔案系統上，site 可能去寫使用者目錄。
-          command: ["python", "-S", "-c", "raise SystemExit(0)"]
-          securityContext: *pull-security
-          resources: *pull-resources
-        - name: pull-embedding
-          image: embedding
-          imagePullPolicy: IfNotPresent
-          command: ["python", "-S", "-c", "raise SystemExit(0)"]
-          securityContext: *pull-security
-          resources: *pull-resources
-      containers:
-        - name: done
-          image: kc
-          imagePullPolicy: IfNotPresent
-          command: ["bash", "-c", "exit 0"]
-          securityContext: *pull-security
-          resources: *pull-resources
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: pull-script
+              mountPath: /script
+              readOnly: true
+            - name: registry
+              mountPath: /secret
+              readOnly: true
+            - name: hosts
+              mountPath: /hosts
+            - name: tmp
+              mountPath: /tmp
+            - name: k3s
+              mountPath: /k3s
+              readOnly: true
+            - name: containerd
+              mountPath: /run/k3s/containerd
+              readOnly: true
+      volumes:
+        - name: pull-script
+          configMap:
+            name: chepb-prefetch-pull
+            defaultMode: 0444
+        - name: registry
+          secret:
+            secretName: chepb-registry-secret
+            defaultMode: 0400
+            items:
+              - key: .dockerconfigjson
+                path: config.json
+        - name: hosts
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: k3s
+          hostPath:
+            path: /usr/local/bin/k3s
+            type: File
+        - name: containerd
+          hostPath:
+            path: /run/k3s/containerd
+            type: Directory

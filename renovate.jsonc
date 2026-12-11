@@ -88,7 +88,7 @@
       "enabled": false
     },
     {
-      "description": "Langfuse v4 要先換 chart（儲存已在 D31 換成自管的 ClickHouse），且預設寫入模式會讓後端在用的舊 API 回 404；遷移另案處理前不提 v4",
+      "description": "不自動提 Langfuse 大版本。測試區已手動釘 4.82.0、寫入模式 dual；正式區仍是 3.227.1。v4 預設 events_only 會讓現有 API 回 404。4.83 起的 Postgres schema 不能退回 v3，測試區先不要超過 4.82.0",
       "matchPackageNames": ["langfuse/langfuse"],
       "matchUpdateTypes": ["major"],
       "enabled": false

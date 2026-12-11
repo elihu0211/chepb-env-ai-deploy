@@ -9,6 +9,7 @@ resources:
   - allow-backend-ingress.yaml
   - allow-backend-egress.yaml
   - allow-stale-job-reaper-apiserver-cilium.yaml
+  - allow-prefetch-apiserver-cilium.yaml
   - allow-litellm-egress.yaml
   - allow-llm-upstream-probe-egress.yaml
   - allow-litellm-ingress.yaml

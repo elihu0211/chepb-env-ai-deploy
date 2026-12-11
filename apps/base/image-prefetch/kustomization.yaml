@@ -2,7 +2,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - job.yaml
+  - rbac.yaml
+  - request.yaml
 configMapGenerator:
-  - name: chepb-prefetch-pull
+  - name: chepb-prefetch-wait
     files:
-      - pull.sh
+      - wait.sh

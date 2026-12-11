@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""預拉 Job 的映像字串必須等於工作負載，而且下載是可續傳的 ctr，不是 kubelet。
+"""預拉要等的映像字串必須等於工作負載，而且這個 Job 自己不下載。
 
 overlay 的 images: 先改寫 Deployment／StatefulSet，replacements 再把那個字串抄進
-Job 的 env。抄漏、抄到 base 的短名、或 Job 自己的 image 被改成應用映像，kustomize
-都不會報錯：前者讓 ctr 去拉一個不存在的名字，後者讓 kubelet 在 hook 裡拉數 GB，
-Pod 一被刪進度就沒了。
+Job 的 env 和 chepb-prefetch-request。抄漏會讓 puller 去拉一個不存在的名字。
+Job 的 image 若被改成應用映像，kubelet 會在 hook 裡拉數 GB，Pod 一被刪進度就沒了。
+下載在 monitoring 的 chepb-image-puller；這裡掛 hostPath 會被 baseline 拒絕。
 
 Usage:
   python3 ci/scripts/check-prefetch-image-refs.py
@@ -30,14 +30,18 @@ JOB = "chepb-prefetch-images"
 # 低於 cluster-deploy 的 controller.sync.timeout.seconds（3600）。
 # 再高，operation 走 Terminating，那條路徑不 retry，下載就停在這一輪。
 YIELD_SECONDS = 3000
-RUNNER = "docker.io/rancher/mirrored-library-busybox:1.37.0"
+# 節點上已有的那張（containerd 清理 CronJob 同一 digest）。不是應用映像。
+RUNNER = (
+    "ghcr.io/k3s-io/k3s:v1.36.2-k3s1"
+    "@sha256:6a47cea22c4b834d4ba72c89d291696b79ebe406251f90b446e4dff03513dd87"
+)
 SOURCES = (
-    ("IMAGE_KC", "StatefulSet", "chepb-keycloak", "keycloak"),
-    ("IMAGE_FRONTEND", "Deployment", "chepb-frontend", "frontend"),
-    ("IMAGE_BASEMAP", "Deployment", "chepb-basemap", "basemap"),
-    ("IMAGE_BACKEND", "Deployment", "chepb-backend", "backend"),
-    ("IMAGE_PARSE_WORKER", "Deployment", "chepb-parse-worker-oversize", "parse-worker"),
-    ("IMAGE_EMBEDDING", "Deployment", "chepb-embedding", "embedding"),
+    ("IMAGE_KC", "kc", "StatefulSet", "chepb-keycloak", "keycloak"),
+    ("IMAGE_FRONTEND", "frontend", "Deployment", "chepb-frontend", "frontend"),
+    ("IMAGE_BASEMAP", "basemap", "Deployment", "chepb-basemap", "basemap"),
+    ("IMAGE_BACKEND", "backend", "Deployment", "chepb-backend", "backend"),
+    ("IMAGE_PARSE_WORKER", "parse_worker", "Deployment", "chepb-parse-worker-oversize", "parse-worker"),
+    ("IMAGE_EMBEDDING", "embedding", "Deployment", "chepb-embedding", "embedding"),
 )
 
 
@@ -84,10 +88,15 @@ def check_docs(docs: list[dict[str, Any]], where: str) -> list[str]:
     pull = _container(job, "pull")
     if pull.get("image") != RUNNER:
         errs.append(f"{where}: pull image={pull.get('image')!r}，kubelet 不該去拉應用映像")
-    labels = ((job.get("spec") or {}).get("template") or {}).get("metadata", {}).get("labels") or {}
-    if labels.get("internet-egress") != "true":
-        errs.append(f"{where}: 預拉從 Pod 連 ghcr，需要 internet-egress")
-    for env_name, kind, name, container in SOURCES:
+    sec = pull.get("securityContext") or {}
+    if sec.get("runAsNonRoot") is not True:
+        errs.append(f"{where}: 等待容器應以 non-root 跑，下載不在這個 Pod")
+    volumes = ((job.get("spec") or {}).get("template") or {}).get("spec", {}).get("volumes") or []
+    if any("hostPath" in (v or {}) for v in volumes):
+        errs.append(f"{where}: 等待 Job 不能掛 hostPath（baseline 會拒，而且下載不在這裡）")
+    request = _find(docs, "ConfigMap", "chepb-prefetch-request")
+    req_data = (request or {}).get("data") or {}
+    for env_name, key, kind, name, container in SOURCES:
         src = _find(docs, kind, name)
         if src is None:
             errs.append(f"{where}: missing {kind}/{name}")
@@ -96,6 +105,8 @@ def check_docs(docs: list[dict[str, Any]], where: str) -> list[str]:
         got = _env(pull, env_name)
         if not want or got != want or got in (None, "", "REPLACE"):
             errs.append(f"{where}: {env_name}={got!r}，{kind}/{name} 的 image 是 {want!r}")
+        if req_data.get(key) != want:
+            errs.append(f"{where}: request.{key}={req_data.get(key)!r}，{kind}/{name} 的 image 是 {want!r}")
     lanes = []
     for lane in ("chepb-parse-worker", "chepb-parse-worker-oversize", "chepb-parse-worker-vision"):
         doc = _find(docs, "Deployment", lane)
@@ -109,17 +120,18 @@ def check_docs(docs: list[dict[str, Any]], where: str) -> list[str]:
     for doc in docs:
         if doc.get("kind") != "ConfigMap":
             continue
-        if not str((doc.get("metadata") or {}).get("name", "")).startswith("chepb-prefetch-pull"):
+        if not str((doc.get("metadata") or {}).get("name", "")).startswith("chepb-prefetch-wait"):
             continue
-        script = ((doc.get("data") or {}).get("pull.sh")) or ""
-    for flag in ("--local", "--max-concurrent-downloads 1", "--platform linux/amd64"):
-        if flag not in script:
-            errs.append(f"{where}: pull.sh 缺少 {flag}（沒有它，中斷會丟掉未完成的 layer 或並行打 ghcr）")
+        script = ((doc.get("data") or {}).get("wait.sh")) or ""
+    if "chepb-prefetch-status" not in script:
+        errs.append(f"{where}: wait.sh 沒有讀 chepb-prefetch-status")
+    if "ctr images pull" in script or "hostPath" in script:
+        errs.append(f"{where}: wait.sh 不該自己拉映像或掛 hostPath")
     return errs
 
 
 def run_shell_tests() -> int:
-    test = REPO_ROOT / "apps/base/image-prefetch/pull_test.sh"
+    test = REPO_ROOT / "apps/base/image-prefetch/wait_test.sh"
     proc = subprocess.run(["sh", str(test)], check=False, cwd=REPO_ROOT)
     return proc.returncode
 

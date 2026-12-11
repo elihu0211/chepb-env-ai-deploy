@@ -1,0 +1,27 @@
+# 預拉等待 Job 只讀 chepb-prefetch-status，不連 ghcr。下載在 monitoring 的 puller。
+# 這條要在 Job（sync-wave 0）之前就位：PreSync 失敗的話，一般資源根本不會套用。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-prefetch-apiserver
+  namespace: chepb
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchLabels:
+      app: chepb-image-prefetch
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toCIDR:
+        - 10.43.0.1/32
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

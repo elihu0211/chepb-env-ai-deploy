@@ -566,6 +566,11 @@ replacements:
           name: chepb-prefetch-images
         fieldPaths:
           - spec.template.spec.containers.[name=pull].env.[name=IMAGE_KC].value
+      - select:
+          kind: ConfigMap
+          name: chepb-prefetch-request
+        fieldPaths:
+          - data.kc
   - source:
       kind: Deployment
       name: chepb-frontend
@@ -576,6 +581,11 @@ replacements:
           name: chepb-prefetch-images
         fieldPaths:
           - spec.template.spec.containers.[name=pull].env.[name=IMAGE_FRONTEND].value
+      - select:
+          kind: ConfigMap
+          name: chepb-prefetch-request
+        fieldPaths:
+          - data.frontend
   - source:
       kind: Deployment
       name: chepb-basemap
@@ -586,6 +596,11 @@ replacements:
           name: chepb-prefetch-images
         fieldPaths:
           - spec.template.spec.containers.[name=pull].env.[name=IMAGE_BASEMAP].value
+      - select:
+          kind: ConfigMap
+          name: chepb-prefetch-request
+        fieldPaths:
+          - data.basemap
   - source:
       kind: Deployment
       name: chepb-backend
@@ -596,6 +611,11 @@ replacements:
           name: chepb-prefetch-images
         fieldPaths:
           - spec.template.spec.containers.[name=pull].env.[name=IMAGE_BACKEND].value
+      - select:
+          kind: ConfigMap
+          name: chepb-prefetch-request
+        fieldPaths:
+          - data.backend
   # 一般通道的舊名還留在 oversize／vision 的 previous id 上，選 chepb-parse-worker
   # 會同時命中三個 Deployment。超大檔通道的現名只有它自己。三個通道同一張映像。
   - source:
@@ -608,6 +628,11 @@ replacements:
           name: chepb-prefetch-images
         fieldPaths:
           - spec.template.spec.containers.[name=pull].env.[name=IMAGE_PARSE_WORKER].value
+      - select:
+          kind: ConfigMap
+          name: chepb-prefetch-request
+        fieldPaths:
+          - data.parse_worker
   - source:
       kind: Deployment
       name: chepb-embedding
@@ -618,6 +643,11 @@ replacements:
           name: chepb-prefetch-images
         fieldPaths:
           - spec.template.spec.containers.[name=pull].env.[name=IMAGE_EMBEDDING].value
+      - select:
+          kind: ConfigMap
+          name: chepb-prefetch-request
+        fieldPaths:
+          - data.embedding
 # 映像在 ghcr.io（應用倉的 build 工作流推送；tag 內容定址，staging 的 tag 由 Image Updater 寫回，
 # clusters/staging/image-updater.yaml）。
 #

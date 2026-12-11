@@ -1,0 +1,29 @@
+# 要拉的字串由 overlay replacements 從工作負載抄進來。puller 讀這份，
+# 把結果寫進 status。兩者都在等待 Job 之前建好。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-prefetch-request
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  kc: REPLACE
+  frontend: REPLACE
+  basemap: REPLACE
+  backend: REPLACE
+  parse_worker: REPLACE
+  embedding: REPLACE
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chepb-prefetch-status
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  ready: ""
+  error: ""

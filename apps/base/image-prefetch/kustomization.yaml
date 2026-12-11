@@ -5,6 +5,13 @@ resources:
   - rbac.yaml
   - request.yaml
 configMapGenerator:
+  # 這份腳本必須在 PreSync 就存在。它是生成的 ConfigMap，不會繼承 Job 的 hook；
+  # 沒標 hook 的話，同步卡在 hook 階段，Job 要掛的腳本還沒被建立。
   - name: chepb-prefetch-wait
     files:
       - wait.sh
+    options:
+      annotations:
+        argocd.argoproj.io/hook: PreSync
+        argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+        argocd.argoproj.io/sync-wave: "-1"

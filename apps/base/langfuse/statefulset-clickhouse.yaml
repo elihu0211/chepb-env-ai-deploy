@@ -105,13 +105,14 @@ spec:
           failureThreshold: 3
           timeoutSeconds: 3
         # 不設 limits.cpu（capacity/README.md；節流會讓背景 merge 一起被凍住），單一查詢的執行緒數由
-        # users.xml 限制。記憶體沿用 chart 時期的值：伺服器上限 = limit × 0.9 ≈ 5.4GiB。
+        # users.xml 限制。伺服器上限 = limit × 0.9。6Gi 時上限約 5.4GiB，v4 實驗回填
+        # 在測試區被 OvercommitTracker 砍掉（查詢要 8.7GiB）。16Gi 上限約 14.4GiB。
         resources:
           requests:
             cpu: 200m
             memory: 1Gi
           limits:
-            memory: 6Gi
+            memory: 16Gi
         volumeMounts:
         - name: data
           mountPath: /var/lib/clickhouse

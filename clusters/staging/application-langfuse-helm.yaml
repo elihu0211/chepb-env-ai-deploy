@@ -44,13 +44,15 @@ spec:
                 # Next.js 16 heap peaks at ~500MB; 1Gi OOMKills. 2Gi gives headroom.
                 memory: 2Gi
           worker:
+            # 1Gi 時 Node heap 約 560MB，v4 實驗回填直接 heap OOM（exit 134）。
+            # 容器上限拉高後 Node 會跟著把 heap 放大。
             resources:
               requests:
                 cpu: 100m
-                memory: 256Mi
-              limits:
-                cpu: 500m
                 memory: 1Gi
+              limits:
+                cpu: "2"
+                memory: 8Gi
           nextauth:
             url: "https://llm-obs.chepb-staging.envkm.thu.edu.tw"
             secret:

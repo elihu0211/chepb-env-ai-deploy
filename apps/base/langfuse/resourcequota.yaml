@@ -12,9 +12,11 @@ spec:
     # Guaranteed（256Mi→512Mi、100m→500m）再加回約 0.75Gi/1 核，合計約 2.35Gi／1.6 核，
     # 仍比疊加前的 2.9Gi 基準寬裕，hard 不變。
     #
-    # 2026-12-09 ClickHouse（1Gi）與 Valkey（128Mi）換成 apps/base/langfuse 自管的 StatefulSet（D31），
-    # 合計仍是 2.4Gi／0.95 核（兩區實況相同），加 web／worker 滾動更新的 surge（0.75Gi）約 3.2Gi，hard 4Gi 夠。
-    requests.memory: "4Gi"
+    # 2026-12-09 ClickHouse（1Gi）與 Valkey（128Mi）換成 apps/base/langfuse 自管的 StatefulSet（D31）。
+    # 2026-12-12 worker request 256Mi→1Gi（上限 8Gi，實驗回填不再把 Node heap 打爆）。
+    # 穩態 3.2Gi；滾動更新要先起新 worker 再收舊的，再加 1Gi 就是 4.2Gi，4Gi 硬頂會讓新 Pod 被拒、
+    # Deployment 停在 ProgressDeadlineExceeded。hard 6Gi 蓋住 worker 與 web 同時 surge。
+    requests.memory: "6Gi"
     requests.cpu: "4"
     pods: "15"
     persistentvolumeclaims: "10"

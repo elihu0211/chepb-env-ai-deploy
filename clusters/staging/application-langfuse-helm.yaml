@@ -67,8 +67,9 @@ spec:
               key: ENCRYPTION_KEY
           additionalEnv:
             # v4 預設 events_only，現有的 metrics／traces API 會回 404。
-            # dual 同時寫舊表與新表，並打開 v2 讀取。回填先關：ClickHouse 約 16GiB，
-            # 回填要約 3 倍空間，而且必須等 dual 確認健康後才開。
+            # dual 同時寫舊表與新表，並打開 v2 讀取。
+            # 回填在 dual 起來、舊 API 仍回 200 之後打開：events 表當時是 0 列，
+            # v2 的 observations 查詢沒有資料。資料碟剩餘約 400GB，16GiB 的約 3 倍放得下。
             - name: LANGFUSE_MIGRATION_V4_WRITE_MODE
               value: dual
             - name: LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR
@@ -76,7 +77,7 @@ spec:
             - name: LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN
               value: "true"
             - name: LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL
-              value: "false"
+              value: "true"
             - name: LANGFUSE_INIT_ORG_ID
               value: "e22753de-ec58-460d-91c3-2cccc6333929"
             - name: LANGFUSE_INIT_ORG_NAME

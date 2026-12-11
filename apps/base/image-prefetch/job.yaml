@@ -43,6 +43,10 @@ spec:
           securityContext: &pull-security
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            # 映像 USER 是名字 chepb（uid 1000）。runAsNonRoot 碰到非數字使用者會
+            # CreateContainerConfigError，kubelet 無法確認不是 root。
+            runAsUser: 1000
+            runAsGroup: 1000
             capabilities:
               drop: ["ALL"]
           resources: &pull-resources

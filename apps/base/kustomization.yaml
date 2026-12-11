@@ -12,6 +12,7 @@ resources:
   - kg-audit/
   - synonym-term-generation/
   - gotenberg/
+  - image-prefetch/
   - stale-job-reaper/
 # kc 的 newName 在這裡把短名換成完整路徑；digest 由各 overlay 以完整路徑覆寫：staging 由 Argo CD
 # Image Updater 寫回（clusters/staging/image-updater.yaml），prod 由晉升從 staging 釘 digest 寫入

@@ -44,7 +44,12 @@ HOOK_VALUES = {"Sync", "PreSync", "SyncFail"}
 # PostSync Jobs are NOT listed here — they are not the anti-pattern (see policy above).
 # Adding a new Sync/PreSync/SyncFail hook: append here in the SAME PR + justify.
 # Do NOT add a Job that mutates Secrets (rule 1 blocks it anyway).
-ALLOWLIST = Exemptions("check-argocd-sync-hook-jobs", {})
+ALLOWLIST = Exemptions("check-argocd-sync-hook-jobs", {
+    # 每次 sync 都要先跑：Job 規格不可變，hook-delete-policy 先刪再建成為 hook。
+    # 不寫 Secret、不啟動服務。單節點的 Keycloak 與 Recreate 工作負載沒有 surge，
+    # 映像必須在刪掉唯一的 Pod 之前就在節點上（docs/decisions.md D32）。
+    "chepb-prefetch-images": "換版前把映像拉進節點；容器立刻退出，不下載以外的副作用",
+})
 # apps/overlays/staging/tei/job-seed-weights.yaml was briefly allowlisted here as a
 # PreSync hook, then converted to a plain sync-wave-ordered resource (no argocd.argoproj.io/hook
 # annotation at all) after 2026-08-19 staging incident: a PreSync hook PVC it depended on got

@@ -68,14 +68,13 @@ spec:
               name: langfuse-secrets
               key: ENCRYPTION_KEY
           additionalEnv:
-            # v4 預設 events_only，現有的 metrics／traces API 會回 404。
-            # dual 同時寫舊表與新表，並打開 v2 讀取。
-            # 回填在 dual 起來、舊 API 仍回 200 之後打開：events 表當時是 0 列，
-            # v2 的 observations 查詢沒有資料。資料碟剩餘約 400GB，16GiB 的約 3 倍放得下。
+            # 儀表板已改讀 v2。events_only 只寫 events 表；必須配 direct，
+            # dual_write 會被 worker 拒絕。ALLOW_PREVIEW_OPT_IN 維持 true，
+            # 否則網頁仍去讀不再寫入的舊表。
             - name: LANGFUSE_MIGRATION_V4_WRITE_MODE
-              value: dual
+              value: events_only
             - name: LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR
-              value: dual_write
+              value: direct
             - name: LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN
               value: "true"
             - name: LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL

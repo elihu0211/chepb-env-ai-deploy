@@ -68,12 +68,13 @@ spec:
               name: langfuse-secrets
               key: ENCRYPTION_KEY
           additionalEnv:
-            # 預設 events_only 會讓現有 metrics／traces API 回 404。
-            # dual 同時寫舊表與新表。ClickHouse 約 9.5GiB，資料碟剩約 189GB，回填開著。
+            # 儀表板已改讀 v2。events_only 只寫 events 表；必須配 direct，
+            # dual_write 會被 worker 拒絕。ALLOW_PREVIEW_OPT_IN 維持 true，
+            # 否則網頁仍去讀不再寫入的舊表。正式區跟 prod/v*，合併 main 不會立刻生效。
             - name: LANGFUSE_MIGRATION_V4_WRITE_MODE
-              value: dual
+              value: events_only
             - name: LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR
-              value: dual_write
+              value: direct
             - name: LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN
               value: "true"
             - name: LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL

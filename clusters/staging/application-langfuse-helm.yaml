@@ -34,6 +34,9 @@ spec:
             # chart 預設 true，web／worker 會對外回報遙測，egress 被 NetworkPolicy 擋下而持續
             # 計入 HubblePolicyDeniedDrops。不能與 additionalEnv 的 TELEMETRY_ENABLED 並存。
             telemetryEnabled: false
+            # 關閉自助註冊：沒有 SSO，註冊也不需驗證 email，主機名解析到公開位址，任何人都能自建帳號。
+            # 既有帳號照常登入；要新增使用者得先暫時改回 false。
+            signUpDisabled: true
           web:
             resources:
               requests:

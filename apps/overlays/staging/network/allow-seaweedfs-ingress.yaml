@@ -41,3 +41,12 @@ spec:
       ports:
         - protocol: TCP
           port: 8333
+    # envcite-pg（namespace envcite）的 Barman Cloud plugin sidecar 與還原演練的暫時 Cluster；
+    # 只需 S3 gateway，不需 9333 master port。整個 namespace 放行，S3 端另有每個 bucket 的專用身分把關。
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envcite
+      ports:
+        - protocol: TCP
+          port: 8333

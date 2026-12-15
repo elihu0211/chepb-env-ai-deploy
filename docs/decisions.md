@@ -485,3 +485,16 @@ applies-to: staging, prod
 - 被否決：把 Keycloak 加到兩個副本。單節點，而且行程是 `--cache=local`，不是 Keycloak 的多節點快取。
 - 被否決：讓 kubelet 拉映像，或把 Argo 的全域 sync timeout 加到蓋過整段下載。kubelet 在 Pod 被刪時取消拉取，未完成的 layer 會被丟掉；全域逾時是所有 Application 卡住時的收尾，加長只是把下載的牆鐘寫死，而且 controller 逾時走 Terminating、不會 retry。
 
+## D33 envcite-pg 的備份也存進這裡的 SeaweedFS，用專用身分與專用 bucket
+
+- 狀態：草擬（2026-12-15）；envcite-pg 的第一份基礎備份與還原演練通過後改為已採用
+- 背景：`envcite-deploy` 的 `envcite/envcite-pg`（3 個實例）原本在叢集內完全沒有備份，只有副本。測試區只有這一個 SeaweedFS 可用，D28 的做法可以照搬。
+- 決定：
+  1. 新 bucket `envcite-staging-pg-backups`（`ensure_bucket` 冪等建立）與新 S3 身分 `envcite-pg-backup`（只限該 bucket 的 Read／Write／List／Tagging，無 Admin）；憑證同步於 `envcite-deploy` 的 SealedSecret `envcite-pg-backup-s3`。
+  2. `allow-seaweedfs-ingress` 對 namespace `envcite` 放行 8333，不放 9333。
+  3. ObjectStore、Cluster `plugins`、ScheduledBackup 與還原演練都在 `envcite-deploy`；本庫只提供目的地。容量與時間估算寫在那邊的決策紀錄。
+- 取捨：
+  - 與 D28 相同：備份與資料庫在同一台主機，防不了整機或磁碟損毀；異地副本另案。
+  - 兩個專案共用同一個 SeaweedFS：身分設定變更時 S3 約 1 分鐘不可用，兩邊都受影響；bucket 與身分各自獨立，一邊輪替憑證不動另一邊。
+  - 身分設定是單一個 SealedSecret（整份 JSON），重封時以活的 Secret 為準，既有身分逐一比對不變後才加新的。
+- 被否決：另起一套 SeaweedFS 或 MinIO 給 envcite：多一個要維運的元件，仍在同一台主機，沒有換到更好的隔離。

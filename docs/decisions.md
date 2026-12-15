@@ -487,7 +487,7 @@ applies-to: staging, prod
 
 ## D33 envcite-pg 的備份也存進這裡的 SeaweedFS，用專用身分與專用 bucket
 
-- 狀態：草擬（2026-12-15）；envcite-pg 的第一份基礎備份與還原演練通過後改為已採用
+- 狀態：已採用（2026-12-15）；envcite-pg 的第一份基礎備份已完成（23 分 23 秒、8.52 GiB），WAL 持續歸檔；還原演練依使用者決定未執行，備份尚未驗證能還原（記在 `envcite-deploy` 的已知缺口）
 - 背景：`envcite-deploy` 的 `envcite/envcite-pg`（3 個實例）原本在叢集內完全沒有備份，只有副本。測試區只有這一個 SeaweedFS 可用，D28 的做法可以照搬。
 - 決定：
   1. 新 bucket `envcite-staging-pg-backups`（`ensure_bucket` 冪等建立）與新 S3 身分 `envcite-pg-backup`（只限該 bucket 的 Read／Write／List／Tagging，無 Admin）；憑證同步於 `envcite-deploy` 的 SealedSecret `envcite-pg-backup-s3`。

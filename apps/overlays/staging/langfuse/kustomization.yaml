@@ -15,6 +15,9 @@ resources:
   - configmap-retention.yaml
   - job-clickhouse-ttl-apply.yaml
   - job-s3-lifecycle-apply.yaml
+  # langfuse-postgres 的 WAL 歸檔與每日基礎備份（ClickHouse 不在內）。
+  - objectstore.yaml
+  - scheduled-backup.yaml
 
 # 對外網域唯一真相來源（components/cluster-domain）。
 components:
@@ -31,6 +34,17 @@ patches:
       - op: add
         path: /spec/priorityClassName
         value: chepb-staging
+      # 備份走 Barman Cloud plugin；啟用時單實例 pod 會重建一次（資料碟沿用），Langfuse 短暫中斷。
+      # enabled 明寫預設值，避免 Argo 永遠判定 OutOfSync（同 chepb-postgres 的 cluster-patch.yaml）。
+      - op: add
+        path: /spec/plugins
+        value:
+          - name: barman-cloud.cloudnative-pg.io
+            enabled: true
+            isWALArchiver: true
+            parameters:
+              barmanObjectName: langfuse-postgres-backups
+              serverName: langfuse-postgres
 
 # Langfuse 對外 hostname 由 cluster-domain 注入 Certificate + HTTPRoute。
 replacements:

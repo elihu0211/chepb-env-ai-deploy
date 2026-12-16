@@ -1,0 +1,40 @@
+# Barman Cloud plugin 的 ObjectStore：langfuse-postgres 的 WAL 歸檔與基礎備份目的地（測試區）。
+# 寫法比照 infrastructure/overlays/staging/cnpg/objectstore.yaml。
+#
+# 備份存在叢集內的 SeaweedFS，與資料庫同一台主機：能防誤刪、壞遷移與資料損毀，擋不住主機或磁碟整台壞掉。
+# 沿用 Langfuse 既有的 S3 身分（langfuse-user，只能動 langfuse 這個 bucket），不另外新增金鑰；
+# 代價是 Langfuse 應用本身的金鑰也刪得掉備份。bucket 的到期規則只清 events/ 前綴，不會清到 pg-backups/。
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: langfuse-postgres-backups
+  namespace: langfuse
+  annotations:
+    # 先於 Cluster：plugin 在 Cluster reconcile 時會讀這個物件。
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  retentionPolicy: "7d"
+  configuration:
+    destinationPath: s3://langfuse/pg-backups/
+    endpointURL: http://staging-seaweedfs.chepb-staging.svc.cluster.local:8333
+    s3Credentials:
+      accessKeyId:
+        name: langfuse-secrets
+        key: LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID
+      secretAccessKey:
+        name: langfuse-secrets
+        key: LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  # requests＝limits：維持 Postgres pod 的 Guaranteed QoS。資料庫只有數十 MB，CPU 給得比 chepb 少；
+  # 記憶體不省，歸檔 sidecar 被 OOM 會讓 WAL 堆在 5Gi 的資料碟上。
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: 250m
+        memory: 512Mi

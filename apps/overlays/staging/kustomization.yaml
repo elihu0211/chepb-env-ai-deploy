@@ -31,6 +31,8 @@ resources:
   - ../../base/loki-rules
   - ../../base/priorityclasses
   - default-sa-no-automount.yaml
+  # Image Updater（argocd namespace）讀 chepb-registry-secret 查 tag。
+  - image-updater-pull-secret-rbac.yaml
   # VPA 實測（InPlaceOrRecreate，僅 gotenberg）：見 vpa/vpa.yaml 檔頭與 docs/vpa-inplace-staging.md
   - vpa
   # CronJob（每 10 分鐘）：空 DB 時自動跑 moj-laws + interpretations 全量同步。

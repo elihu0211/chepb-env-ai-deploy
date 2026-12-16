@@ -7,7 +7,7 @@ applies-to: staging, prod
 
 給要修改 `chepb-app-secret`、`litellm-api-key-secret` 的維運者。兩者的唯一編輯點是 `apps/overlays/<env>/sealed-secrets/.env.<env>.enc`（SOPS 加密）；CI 不持有 age 私鑰、不封裝（[D22](decisions.md)）。
 
-**staging 目前停用本流程。** `.env.staging.enc` 落後叢集現值（2026-12-15 起多個值直接在 SealedSecret 換新），`reseal-secrets.sh` 會拒絕 `staging`；重建加密來源前不要用它改 staging 的值。prod 不受影響。
+**staging 與 prod 目前都停用本流程。** `.env.*.enc` 落後叢集現值（staging 自 2026-12-15、prod 自 2026-12-16 起，多個值直接在 SealedSecret 換新），`reseal-secrets.sh` 會拒絕兩區；重建加密來源前不要用它改值。
 
 [← 文件索引](README.md)
 

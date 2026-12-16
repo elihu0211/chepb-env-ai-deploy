@@ -33,9 +33,9 @@ spec:
       commonUpdateSettings:
         updateStrategy: newest-build
         forceUpdate: true
-        # ghcr.io 的套件是私有的。docker-registry 型 Secret（伺服器 ghcr.io）放在 Image Updater 所在的 argocd
-        # namespace，用有 read:packages 的 PAT；人在叢集端建，不進 git（docs/argocd-repository.md「建立 registry 憑證」）。
-        pullSecret: pullsecret:argocd/chepb-registry-ghcr
+        # ghcr.io 的套件是私有的。直接讀 staging 應用的映像拉取憑證（單一來源，不另建複本）；
+        # 讀取權限見 apps/overlays/staging/image-updater-pull-secret-rbac.yaml。
+        pullSecret: pullsecret:chepb-staging/chepb-registry-secret
       # manifestTargets 的 name 是 apps/base/ 裡的佔位映像名稱（由 overlay 的 `images:` 解析成
       # registry 路徑）；allowTags 對齊應用倉 scripts/ci/build/image-content-tag.sh 產生的 tag。
       # 每張映像都明寫 updateStrategy：v1.3.1 的映像層 commonUpdateSettings 一出現，策略就退回

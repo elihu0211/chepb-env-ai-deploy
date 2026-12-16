@@ -26,8 +26,7 @@ flowchart LR
 | Secret | namespace | 用途 | 環境 |
 |--------|-----------|------|------|
 | `repo-chepb-deploy-github` | `argocd` | Argo CD 讀庫、Image Updater 寫回的 deploy key | staging；prod 僅在改用 SSH 時 |
-| `chepb-registry-ghcr` | `argocd` | Image Updater 查 tag | staging |
-| `chepb-registry-secret` | 應用 namespace | kubelet 拉映像（SealedSecret，進版控） | 兩區 |
+| `chepb-registry-secret` | 應用 namespace | kubelet 拉映像（SealedSecret，進版控）；staging 的 Image Updater 查 tag 也讀它 | 兩區 |
 
 | 環境 | context | 讀庫方式 |
 |------|---------|----------|
@@ -76,18 +75,15 @@ flowchart LR
 
 ## 建立 registry 憑證
 
-使用只有 `read:packages` 的 classic PAT，建議用專用帳號。
+使用只有 `read:packages` 的 classic PAT，建議用專用帳號。同一把 token 的存放處只有兩區的 `chepb-registry-secret`（SealedSecret）與本庫的 Actions secret `GHCR_TOKEN`。Image Updater 不另存一份，用 [Role](../apps/overlays/staging/image-updater-pull-secret-rbac.yaml) 讀 staging 的 `chepb-registry-secret`。
+
+在分支上執行，一次更新所有存放處（token 隱藏輸入，不落地）：
 
 ```bash
-read -r 'GH_USER?GitHub 使用者名稱: '
-read -rs 'GH_PAT?PAT（read:packages）: '; echo
-kubectl --context envcite-staging -n argocd create secret docker-registry chepb-registry-ghcr \
-  --docker-server=ghcr.io \
-  --docker-username="$GH_USER" --docker-password="$GH_PAT"
-unset GH_USER GH_PAT
+python3 scripts/ops/rotate-registry-token.py
 ```
 
-上面的 `read` 語法為 zsh；bash 改用 `read -rp`、`read -rsp`。驗證 log 沒有認證錯誤：
+預設用 `twcc-prod`、`envcite-staging` 兩個 kube context；沒有 context 時以 `PROD_KUBECTL`、`STAGING_KUBECTL` 指定指令（例如經 SSH 的 `sudo kubectl`），先加 `--check` 確認連得到。之後提交兩個 SealedSecret、開 PR、合併、晉升。驗證查 tag 沒有認證錯誤：
 
 ```bash
 kubectl --context envcite-staging -n argocd logs deploy/argocd-image-updater-controller --since=10m | grep chepb-staging
@@ -134,7 +130,7 @@ kubectl --context twcc-prod -n argocd label secret repo-chepb-deploy-github argo
 | 憑證 | 步驟 |
 |------|------|
 | deploy key | 登錄新公鑰 → 以 `--dry-run=client -o yaml \| kubectl apply -f -` 改寫 Secret 並補標籤 → `repo list` 為 `Successful` → 移除舊公鑰與本機檔 |
-| PAT | 建新 token → 改寫 `chepb-registry-ghcr` → 重新封裝兩區 `chepb-registry-secret` → 確認查 tag 與拉映像正常 → 撤銷舊 token |
+| PAT | 建新 token → `scripts/ops/rotate-registry-token.py` → PR 合併並晉升 → 確認查 tag 與拉映像正常 → 撤銷舊 token |
 
 ## 更換 URL 形式
 

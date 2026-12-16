@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""換 ghcr.io 映像拉取 token：一次更新兩區的 SealedSecret 與本庫 Actions 的 GHCR_TOKEN。
+"""換 ghcr.io 映像拉取 token：一次更新兩區的 SealedSecret、本庫 Actions 的 GHCR_TOKEN、
+staging Image Updater 用的 argocd/chepb-registry-ghcr。
 
-token 只在記憶體與管線裡，不顯示、不寫檔。只改工作樹與 GHCR_TOKEN；提交、PR、晉升照常做。
+token 只在記憶體與管線裡，不顯示、不寫檔。直接改的是工作樹、GHCR_TOKEN 與 argocd 那個 Secret；提交、PR、晉升照常做。
 叢集存取預設用 kube context，可用 PROD_KUBECTL、STAGING_KUBECTL 換成其他指令（docs/argocd-repository.md）。
 
 用法：python3 scripts/ops/rotate-registry-token.py [--check]
@@ -23,6 +24,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 NAME = "chepb-registry-secret"
+UPDATER_SECRET = "chepb-registry-ghcr"  # Image Updater 不接受別的 namespace 的 pullSecret，要另存一份
 SVC = "/api/v1/namespaces/sealed-secrets/services/http:sealed-secrets-controller:8080/proxy/v1"
 ENVS = {
     "prod": ("chepb", os.environ.get("PROD_KUBECTL", "kubectl --context twcc-prod")),
@@ -119,6 +121,12 @@ def seal(cert, namespace, config):
     return lines[0]
 
 
+def patch_updater_secret(config, dry_run):
+    patch = json.dumps({"data": {".dockerconfigjson": config}})
+    flag = " --dry-run=server" if dry_run else ""
+    kube("staging", f"-n argocd patch secret {UPDATER_SECRET} --type merge --patch-file=/dev/stdin -o name{flag}", patch)
+
+
 def main():
     check_only = "--check" in sys.argv[1:]
     branch = run(["git", "branch", "--show-current"]).stdout.strip()
@@ -156,6 +164,7 @@ def main():
             writes.append((path, text))
 
     if check_only:
+        patch_updater_secret(config, dry_run=True)
         print("檢查通過：沒有寫入任何東西")
         return
 
@@ -164,7 +173,8 @@ def main():
     result = run(["gh", "secret", "set", "GHCR_TOKEN"], token)
     if result.returncode:
         stop("SealedSecret 已寫入，但 GHCR_TOKEN 更新失敗：" + result.stderr.strip()[-200:].replace(token, "***"))
-    print("兩個 SealedSecret 已寫入工作樹，GHCR_TOKEN 已更新。")
+    patch_updater_secret(config, dry_run=False)
+    print("兩個 SealedSecret 已寫入工作樹；GHCR_TOKEN 與 argocd Secret 已更新。")
     print("接著提交、開 PR、合併、晉升；確認正常後到 GitHub 撤銷舊 token。")
 
 

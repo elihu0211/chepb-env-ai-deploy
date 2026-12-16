@@ -30,6 +30,9 @@ flowchart LR
 | bucket | `chepb-staging-pg-backups` | `chepb-pg-backups` |
 | 排程與保留期 | 同目錄的 `scheduled-backup.yaml`、`objectstore.yaml` | 同左 |
 
+staging 的 `langfuse-postgres`（`langfuse` namespace）用同一套做法：清單在 `apps/overlays/staging/langfuse/`，備份在 `langfuse` bucket 的 `pg-backups/` 前綴。
+它沿用 Langfuse 應用的 S3 身分，所以應用端的金鑰也刪得掉備份。本頁步驟以 `chepb-postgres` 寫成，對它**未演練**；Langfuse 的 ClickHouse 沒有備份。
+
 ## 演練範圍
 
 | 情境 | 狀態 |

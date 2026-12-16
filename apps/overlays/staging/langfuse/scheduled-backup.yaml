@@ -1,0 +1,19 @@
+# 每日基礎備份（測試區）。CNPG 的 ScheduledBackup 是 6 欄 cron（秒 分 時 日 月 週）。
+# 02:45 UTC：與 chepb-postgres（02:15）、etcd-backup（02:30）錯開。
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: langfuse-postgres-backup
+  namespace: langfuse
+  annotations:
+    # 晚於 Cluster：第一次備份要等 Cluster 帶著 plugin sidecar 重建完成。
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  schedule: "0 45 2 * * *"
+  immediate: true
+  backupOwnerReference: self
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  cluster:
+    name: langfuse-postgres

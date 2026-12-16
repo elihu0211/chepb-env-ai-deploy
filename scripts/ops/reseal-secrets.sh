@@ -57,6 +57,12 @@ for ENV in "${ENVS[@]}"; do
     NS=$([ "$ENV" = "staging" ] && echo chepb-staging || echo chepb)
     ENC="$REPO/apps/overlays/${ENV}/sealed-secrets/.env.${ENV}.enc"
     CERT="/tmp/sealed-secrets-pub-${ENV}.pem"
+    # .env.staging.enc 落後叢集現值：2026-12-15 起 staging 的多個值直接在 SealedSecret 換新，沒有寫回加密來源，
+    # 照它重封會把舊值蓋回去。重建加密來源後移除這段。
+    if [[ "$ENV" == "staging" ]]; then
+      echo "ERROR: .env.staging.enc 落後叢集現值，重封會把舊值蓋回去；重建前停用 staging（prod 不受影響）。" >&2
+      exit 1
+    fi
 
     if [[ ! -f "$ENC" ]]; then
       echo "ERROR: $ENC not found" >&2

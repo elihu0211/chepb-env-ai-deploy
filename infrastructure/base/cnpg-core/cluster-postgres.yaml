@@ -2,7 +2,6 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: chepb-postgres
-  namespace: chepb
 spec:
   instances: 1
   priorityClassName: chepb-prod

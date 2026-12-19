@@ -7,7 +7,6 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: chepb-readonly-users
-  namespace: chepb
 subjects: []
   # - kind: User
   #   name: <CN>
@@ -22,7 +21,6 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: chepb-developer-users
-  namespace: chepb
 subjects:
   - kind: User
     name: eli              # kubectl 建立時 CN=eli

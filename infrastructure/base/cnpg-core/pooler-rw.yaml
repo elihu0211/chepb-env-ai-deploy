@@ -18,7 +18,6 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Pooler
 metadata:
   name: chepb-postgres-pooler-rw
-  namespace: chepb
 spec:
   cluster:
     name: chepb-postgres

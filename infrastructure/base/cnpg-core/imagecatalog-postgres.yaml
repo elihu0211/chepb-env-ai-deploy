@@ -12,7 +12,6 @@ apiVersion: postgresql.cnpg.io/v1
 kind: ImageCatalog
 metadata:
   name: chepb-postgres
-  namespace: chepb
 spec:
   images:
     - major: 18

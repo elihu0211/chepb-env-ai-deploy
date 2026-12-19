@@ -4,7 +4,6 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: chepb-readonly
-  namespace: chepb
 rules:
   - apiGroups: [""]
     resources:
@@ -29,7 +28,6 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: chepb-developer
-  namespace: chepb
 rules:
   - apiGroups: [""]
     resources:

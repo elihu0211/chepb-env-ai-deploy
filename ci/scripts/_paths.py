@@ -20,7 +20,6 @@ MANIFEST_DIRS: tuple[Path, ...] = (
     Path("clusters"),
     Path("components"),
     Path("capacity"),
-    Path("vendor"),
 )
 
 

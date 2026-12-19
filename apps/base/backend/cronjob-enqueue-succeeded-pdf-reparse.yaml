@@ -13,8 +13,8 @@ kind: CronJob
 metadata:
   name: chepb-enqueue-succeeded-pdf-reparse
 spec:
-  # 每十分鐘的第 4 分，避開整點那批重 CronJob，不抬高批次配額的尖峰。
-  schedule: "4-59/10 * * * *"
+  # 每十分鐘的第 8 分，與其他十分鐘一輪的 CronJob（0/2/4/6）錯開，避免同秒啟動搶 DB 連線與批次配額尖峰。
+  schedule: "8-59/10 * * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2

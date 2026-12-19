@@ -88,7 +88,7 @@
       "enabled": false
     },
     {
-      "description": "不自動提 Langfuse 大版本。測試區已手動釘 4.82.0、寫入模式 dual；正式區仍是 3.227.1。v4 預設 events_only 會讓現有 API 回 404。4.83 起的 Postgres schema 不能退回 v3，測試區先不要超過 4.82.0",
+      "description": "不自動提 Langfuse 大版本。測試區與正式區皆已手動釘 4.82.0（v4 預設 events_only 會讓現有 API 回 404；4.83 起的 Postgres schema 不能退回 v3，先不要超過 4.82.0）",
       "matchPackageNames": ["langfuse/langfuse"],
       "matchUpdateTypes": ["major"],
       "enabled": false

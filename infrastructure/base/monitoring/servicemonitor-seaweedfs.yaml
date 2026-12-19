@@ -4,9 +4,9 @@
 # 放在租戶 namespace、只抓自己的 namespace（不寫 namespaceSelector）；平台 Prometheus 以
 # release 標籤撿取。job 標籤＝Service 名稱（chepb-seaweedfs／staging-seaweedfs），
 # 告警（apps/base/alerts/seaweedfs-alerts.yaml）靠它定位。
-# selector 比對 Service 自己的 metadata.labels.app（見 datastores/services.yaml 與 staging overlay 的
-# seaweedfs/service.yaml），缺了 label 抓取目標會是 0。放行 9327 的 NetworkPolicy 在
-# apps overlays 的 network/allow-prometheus-scrape.yaml。
+# selector 比對 Service 自己的 metadata.labels.app（見 datastores/services.yaml），
+# 缺了 label 抓取目標會是 0。staging overlay 透過 patch 改比對 staging-seaweedfs。
+# 放行 9327 的 NetworkPolicy 在 apps overlays 的 network/allow-prometheus-scrape.yaml。
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -20,7 +20,6 @@ spec:
         operator: In
         values:
           - chepb-seaweedfs
-          - staging-seaweedfs
   endpoints:
     - port: metrics
       path: /metrics

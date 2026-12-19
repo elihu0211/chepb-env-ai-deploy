@@ -74,3 +74,15 @@ patches:
         value:
           - staging-valkey
           - staging-valkey-cache
+
+  # base servicemonitor-seaweedfs.yaml 不帶環境前綴；staging 的 SeaweedFS Service 使用 staging-seaweedfs 標籤。
+  - target:
+      group: monitoring.coreos.com
+      version: v1
+      kind: ServiceMonitor
+      name: chepb-seaweedfs
+    patch: |-
+      - op: replace
+        path: /spec/selector/matchExpressions/0/values
+        value:
+          - staging-seaweedfs

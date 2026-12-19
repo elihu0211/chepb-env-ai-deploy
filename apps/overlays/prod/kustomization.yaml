@@ -160,6 +160,29 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-housekeeping-daily
+  # ENVIRONMENT injection — base CronJobs stay environment-neutral (AGENTS.md invariant).
+  - target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: ^(chepb-audit-moenv-rule-freshness|chepb-audit-penalty-coverage|chepb-backfill-kb-content-type|chepb-backfill-penalty-case-locations|chepb-bootstrap-admin-reference|chepb-bootstrap-door-plates|chepb-classify-concept-facets|chepb-housekeeping-daily|chepb-housekeeping-frequent|chepb-ingest-statute-versions|chepb-kg-audit|chepb-kg-extraction|chepb-legal-ontology-pipeline|chepb-purge-delisted-statutes|chepb-purge-delisted-statutes-apply|chepb-reconcile-concept-skos|chepb-reconcile-penalty-amounts|chepb-sync-admin-nightly|chepb-sync-chcg-laws|chepb-sync-moenv-interpretations|chepb-sync-moenv-penalty-cases|chepb-sync-moenv-penalty-reenrich-backfill|chepb-sync-moenv-rules|chepb-sync-moj-laws|chepb-sync-penalty-amount-tables|chepb-synonym-term-generation)$
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
+        value:
+          name: ENVIRONMENT
+          value: production
+  - target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: chepb-ingest-statute-versions
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/initContainers/0/env/-
+        value:
+          name: ENVIRONMENT
+          value: production
   # PriorityClass injection — every prod workload gets chepb-prod so it survives
   # node memory pressure ahead of staging. One patch per kind (template paths differ).
   - target: {kind: Deployment}

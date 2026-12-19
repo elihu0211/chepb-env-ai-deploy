@@ -10,8 +10,6 @@ spec:
           containers:
             - name: housekeeping
               env:
-                - name: ENVIRONMENT
-                  value: staging
                 # 清除到期的 👎 候選案例（Langfuse dataset）要用；值與 patches/backend-deployment.yaml 相同。
                 - name: OTEL_EXPORTER_OTLP_ENDPOINT
                   value: "http://langfuse-web.langfuse.svc.cluster.local:3000/api/public/otel"

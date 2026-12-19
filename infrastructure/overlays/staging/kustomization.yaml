@@ -62,3 +62,16 @@ patches:
       version: v1
       kind: ServiceAccount
       name: chepb-keycloak
+
+  # base servicemonitor-valkey.yaml 不帶環境前綴；staging 的 Valkey Service 使用 staging-valkey* 標籤。
+  - target:
+      group: monitoring.coreos.com
+      version: v1
+      kind: ServiceMonitor
+      name: chepb-valkey
+    patch: |-
+      - op: replace
+        path: /spec/selector/matchExpressions/0/values
+        value:
+          - staging-valkey
+          - staging-valkey-cache

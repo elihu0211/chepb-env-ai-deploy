@@ -135,13 +135,6 @@ patches:
       version: v1
       kind: ConfigMap
       name: chepb-embedding-runtime-config
-  # litellm store_model_in_db：base 預設 staging 密鑰名稱，prod 覆寫成 cnpg-litellm-secret
-  - path: patches/litellm-deployment.yaml
-    target:
-      group: apps
-      version: v1
-      kind: Deployment
-      name: litellm-proxy
   # Remove base keycloak SA from prod — chepb-infrastructure-prod owns it (infrastructure/base/rbac/serviceaccounts.yaml).
   # Two ArgoCD apps owning the same SA would fight over the tracking-id annotation.
   - patch: |

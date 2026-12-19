@@ -195,6 +195,13 @@ patches:
       version: v1
       kind: ConfigMap
       name: chepb-keycloak-realm-env
+  # litellm store_model_in_db 與 Valkey：base 使用不帶環境前綴的預設名稱，staging 覆寫成 staging-* 名稱
+  - path: patches/litellm-deployment.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: litellm-proxy
   # golden eval nightly 排程（台北 06:00、已解除暫停，依據見該 patch 檔頭）；prod 不 patch，維持 suspended 手動。
   - path: patches/patch-run-golden-eval-cronjob.yaml
     target:

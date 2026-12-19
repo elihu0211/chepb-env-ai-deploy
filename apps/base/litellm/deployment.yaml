@@ -154,12 +154,12 @@ spec:
             # 否則 `litellm --skip_server_startup` 只會做 schema 落差偵測、什麼都不套用。
             - name: DISABLE_SCHEMA_UPDATE
               value: "false"
-            # base 預設 staging 密鑰名稱（比照 main container 慣例），prod overlay 用
-            # patches/litellm-deployment.yaml 覆寫成 cnpg-litellm-secret。
+            # base 使用不帶環境前綴的預設密鑰名稱；staging overlay 用
+            # patches/litellm-deployment.yaml 覆寫成 cnpg-staging-litellm-secret。
             - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
-                  name: cnpg-staging-litellm-secret
+                  name: cnpg-litellm-secret
                   key: password
             - name: DATABASE_URL
               value: "postgresql://litellm:$(_PG_PASS)@chepb-postgres:5432/litellm"
@@ -267,21 +267,21 @@ spec:
                   key: LITELLM_SALT_KEY
                   optional: true
             # store_model_in_db：primary/backup 供應商設定改走 Postgres + Admin API，
-            # 秒級生效不需重啟。base 預設 staging 密鑰名稱，
-            # prod overlay 用 patches/litellm-deployment.yaml 覆寫成 cnpg-litellm-secret。
+            # 秒級生效不需重啟。base 使用不帶環境前綴的預設名稱；
+            # staging overlay 用 patches/litellm-deployment.yaml 覆寫成 staging-* 名稱。
             - name: _PG_PASS
               valueFrom:
                 secretKeyRef:
-                  name: cnpg-staging-litellm-secret
+                  name: cnpg-litellm-secret
                   key: password
             - name: DATABASE_URL
               value: "postgresql://litellm:$(_PG_PASS)@chepb-postgres:5432/litellm"
             - name: REDIS_HOST
-              value: staging-valkey
+              value: chepb-valkey
             - name: REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: staging-valkey-secret
+                  name: chepb-infra-secret
                   key: VALKEY_PASSWORD
           startupProbe:
             httpGet:

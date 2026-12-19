@@ -2,7 +2,6 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: chepb-seaweedfs
-  namespace: chepb
   annotations:
     # ArgoCD bug #26588: RespectIgnoreDifferences doesn't fix OutOfSync status in SSA mode
     # for StatefulSet volumeClaimTemplates.status (K8s always injects {phase:Pending}).

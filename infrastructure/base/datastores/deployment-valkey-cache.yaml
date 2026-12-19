@@ -6,7 +6,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: chepb-valkey-cache
-  namespace: chepb
 spec:
   replicas: 1
   strategy:

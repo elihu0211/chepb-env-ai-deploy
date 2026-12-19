@@ -53,8 +53,6 @@ spec:
             env:
             - name: TZ
               value: Asia/Taipei
-            - name: ENVIRONMENT
-              value: production
             - name: JSON_LOGS
               value: 'true'
             envFrom:

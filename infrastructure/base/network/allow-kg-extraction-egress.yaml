@@ -2,7 +2,6 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-kg-extraction-egress
-  namespace: chepb
 # kg-extraction CronJob pods（cites / concept / interp）
 # 需要 litellm-proxy 與 kube-dns 出站。法規本體讀寫走 PostgreSQL。
 # litellm-access capability NP 覆蓋 4000；此 NP 補足 DNS 出站。

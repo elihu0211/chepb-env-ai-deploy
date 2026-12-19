@@ -195,6 +195,13 @@ patches:
       version: v1
       kind: ConfigMap
       name: chepb-keycloak-realm-env
+  # litellm store_model_in_db 與 Valkey：base 使用不帶環境前綴的預設名稱，staging 覆寫成 staging-* 名稱
+  - path: patches/litellm-deployment.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: litellm-proxy
   # golden eval nightly 排程（台北 06:00、已解除暫停，依據見該 patch 檔頭）；prod 不 patch，維持 suspended 手動。
   - path: patches/patch-run-golden-eval-cronjob.yaml
     target:
@@ -249,18 +256,6 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-legal-ontology-pipeline
-  - path: patches/patch-reconcile-penalty-amounts-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-reconcile-penalty-amounts
-  - path: patches/patch-audit-penalty-coverage-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-audit-penalty-coverage
   - path: patches/patch-sync-moenv-rules-cronjob.yaml
     target:
       group: batch
@@ -279,14 +274,14 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-audit-moenv-rule-freshness
-  # 概念層 SKOS 結構違規候選對帳（只有 dry-run）：同上，suspend=false 繼承 base 排程，ENVIRONMENT=staging
+  # 概念層 SKOS 結構違規候選對帳（只有 dry-run）：同上，suspend=false 繼承 base 排程
   - path: patches/patch-reconcile-concept-skos-cronjob.yaml
     target:
       group: batch
       version: v1
       kind: CronJob
       name: chepb-reconcile-concept-skos
-  # 法規歷次版本語料：同上，suspend=false 繼承 base 排程，ENVIRONMENT=staging
+  # 法規歷次版本語料：同上，suspend=false 繼承 base 排程
   - path: patches/patch-ingest-statute-versions-cronjob.yaml
     target:
       group: batch
@@ -299,54 +294,6 @@ patches:
       version: v1
       kind: CronJob
       name: chepb-sync-moenv-penalty-cases
-  - path: patches/patch-sync-admin-nightly-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-sync-admin-nightly
-  - path: patches/patch-bootstrap-admin-reference-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-bootstrap-admin-reference
-  - path: patches/patch-bootstrap-door-plates-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-bootstrap-door-plates
-  - path: patches/patch-backfill-kb-content-type-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-backfill-kb-content-type
-  - path: patches/patch-backfill-penalty-case-locations-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-backfill-penalty-case-locations
-  - path: patches/patch-sync-moenv-penalty-reenrich-backfill-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-sync-moenv-penalty-reenrich-backfill
-  - path: patches/patch-purge-delisted-statutes-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-purge-delisted-statutes
-  - path: patches/patch-purge-delisted-statutes-apply-cronjob.yaml
-    target:
-      group: batch
-      version: v1
-      kind: CronJob
-      name: chepb-purge-delisted-statutes-apply
   - path: patches/patch-sync-moenv-interpretations-cronjob.yaml
     target:
       group: batch
@@ -354,19 +301,34 @@ patches:
       kind: CronJob
       name: chepb-sync-moenv-interpretations
   - path: patches/patch-housekeeping-daily-cronjob.yaml
-    
     target:
       group: batch
       version: v1
       kind: CronJob
       name: chepb-housekeeping-daily
-  - path: patches/patch-housekeeping-frequent-cronjob.yaml
-    
-    target:
+  # ENVIRONMENT injection — base CronJobs stay environment-neutral (AGENTS.md invariant).
+  - target:
       group: batch
       version: v1
       kind: CronJob
-      name: chepb-housekeeping-frequent
+      name: ^(chepb-audit-moenv-rule-freshness|chepb-audit-penalty-coverage|chepb-backfill-kb-content-type|chepb-backfill-penalty-case-locations|chepb-bootstrap-admin-reference|chepb-bootstrap-door-plates|chepb-classify-concept-facets|chepb-housekeeping-daily|chepb-housekeeping-frequent|chepb-ingest-statute-versions|chepb-kg-audit|chepb-kg-extraction|chepb-legal-ontology-pipeline|chepb-purge-delisted-statutes|chepb-purge-delisted-statutes-apply|chepb-reconcile-concept-skos|chepb-reconcile-penalty-amounts|chepb-sync-admin-nightly|chepb-sync-chcg-laws|chepb-sync-moenv-interpretations|chepb-sync-moenv-penalty-cases|chepb-sync-moenv-penalty-reenrich-backfill|chepb-sync-moenv-rules|chepb-sync-moj-laws|chepb-sync-penalty-amount-tables|chepb-synonym-term-generation)$
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
+        value:
+          name: ENVIRONMENT
+          value: staging
+  - target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: chepb-ingest-statute-versions
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/initContainers/0/env/-
+        value:
+          name: ENVIRONMENT
+          value: staging
   # PriorityClass injection — every staging workload gets chepb-staging so it
   # yields to prod under node memory pressure. The class is defined+owned by the
   # prod overlay (cluster-scoped, single owner); here we only reference it by name.

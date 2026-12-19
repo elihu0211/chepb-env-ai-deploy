@@ -78,8 +78,6 @@ spec:
               value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             - name: TZ
               value: Asia/Taipei
-            - name: ENVIRONMENT
-              value: production
             - name: JSON_LOGS
               value: 'true'
             envFrom:

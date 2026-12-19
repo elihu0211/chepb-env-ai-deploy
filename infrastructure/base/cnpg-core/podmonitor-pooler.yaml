@@ -7,7 +7,6 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: chepb-cnpg-pooler
-  namespace: chepb
   labels:
     release: kube-prometheus-stack
 spec:

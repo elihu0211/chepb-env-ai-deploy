@@ -1,0 +1,34 @@
+# Staging 專屬 litellm role 密鑰與 Valkey 連線：base 使用不帶環境前綴的預設名稱
+# （cnpg-litellm-secret／chepb-valkey／chepb-infra-secret），staging 在此覆寫成
+# staging 專屬資源。run-prisma-migrate initContainer 與 main container 各自有獨立的
+# env block，兩處都要覆寫。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm-proxy
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: run-prisma-migrate
+          env:
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-litellm-secret
+                  key: password
+      containers:
+        - name: litellm-proxy
+          env:
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: cnpg-staging-litellm-secret
+                  key: password
+            - name: REDIS_HOST
+              value: staging-valkey
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: staging-valkey-secret
+                  key: VALKEY_PASSWORD

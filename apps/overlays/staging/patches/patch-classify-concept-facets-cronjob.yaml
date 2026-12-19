@@ -12,12 +12,3 @@ spec:
   #
   # schedule 不 override，直接繼承 base（單一真相來源，永不與 prod 分歧）。
   suspend: false
-  jobTemplate:
-    spec:
-      template:
-        spec:
-          containers:
-            - name: classify-concept-facets
-              env:
-                - name: ENVIRONMENT
-                  value: staging

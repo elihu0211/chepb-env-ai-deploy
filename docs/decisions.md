@@ -498,3 +498,22 @@ applies-to: staging, prod
   - 兩個專案共用同一個 SeaweedFS：身分設定變更時 S3 約 1 分鐘不可用，兩邊都受影響；bucket 與身分各自獨立，一邊輪替憑證不動另一邊。
   - 身分設定是單一個 SealedSecret（整份 JSON），重封時以活的 Secret 為準，既有身分逐一比對不變後才加新的。
 - 被否決：另起一套 SeaweedFS 或 MinIO 給 envcite：多一個要維運的元件，仍在同一台主機，沒有換到更好的隔離。
+
+## D34 辨字閘道走 Cloudflare Tunnel，獨立能力標籤與獨立 Secret，停機時暫停不降級
+
+- 狀態：已採用（2026-12-21）；`KB_OCR_BACKEND`、`WASTE_REVIEW_OCR_BACKEND` 仍是 `local`，切換見 [ocr-gateway-secret.md](ocr-gateway-secret.md)
+- 背景：統一的辨字服務是一台 Mac 上的 `macos-ai-gateway`（LiteLLM 加 OCR 服務），由 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）呼叫。叢集到它之間經 Cloudflare Tunnel 走公網 HTTPS。
+- 決定：
+  1. 新能力標籤 `ocr-gateway-access`，對應 `allow-ocr-gateway-access-egress`：只開 TCP 443，排除 RFC1918、CGNAT 與 link-local，作法同 `allow-litellm-egress`。只有 backend 與 parse-worker 掛。
+  2. 連線資訊放獨立的 Secret `chepb-ocr-gateway`（`OCR_GATEWAY_URL`、`OCR_GATEWAY_API_KEY`），以 `optional: true` 掛載。主機名與金鑰只存在密文，不進本庫明文。
+  3. 兩個開關預設 `local`。先在 staging 設 `shadow` 與離線對照，通過後切 `gateway`，prod 經晉升。
+  4. 閘道不可用時不退回本機：parse-worker 讓文件走佇列退避，backend 回 503／502。
+- 取捨：
+  - Tunnel 在 Cloudflare 邊緣解密，知識庫科室文件未遮蔽，頁面影像會經過 Cloudflare；切 prod 前要有《系統定位、使用角色與資料政策》SC-Q12 的決定。
+  - 單機、無備援：閘道停機期間知識庫解析暫停。
+  - Cloudflare 的位址不固定，出口只能以 443 加私網排除表達，無法釘住目的地；這與 litellm 對外部 LLM 的出口同一個寬度，限制它的是 API key 與閘道端的發布路徑。
+  - 沒有專屬告警：現有的知識庫積壓指標只在統計端點被開啟時才更新，不可靠；要先有 app 側的閘道呼叫計數。
+- 被否決：
+  - **掛 `internet-egress`**：另開 80、語意是給 CronJob 的外部資料同步，範圍比需要的寬。
+  - **放進 `chepb-app-secret`**：它的加密來源落後叢集現值，重封流程已停用。
+  - **經 litellm-proxy 轉送**：模型登錄在 DB、由系統設定頁管理，且辨字請求帶逐字框等額外欄位與大張影像，經一層 proxy 要另驗證轉發行為；不增加這一跳。

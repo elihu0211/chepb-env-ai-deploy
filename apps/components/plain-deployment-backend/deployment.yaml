@@ -29,6 +29,8 @@ spec:
         seaweedfs-access: "true"
         litellm-access: "true"
         gotenberg-access: "true"
+        # 廢清書附件辨字經 Cloudflare Tunnel 呼叫辨字閘道（allow-ocr-gateway-access-egress）。
+        ocr-gateway-access: "true"
     spec:
       # Soft（preferred）pod anti-affinity：單節點上是 no-op（preferred 不阻擋排程，
       # 兩 replica 仍排在唯一節點），單節點政策下僅 soft preference（不承諾第二節點）。非 hard required
@@ -244,6 +246,11 @@ spec:
               value: Asia/Taipei
             - name: GOTENBERG_URL
               value: http://chepb-gotenberg:3000
+            # 廢清書附件的掃描頁辨字：local＝本機 RapidOCR；shadow＝取本機結果、背景送閘道只記對照；
+            # gateway＝取閘道，失敗如實回報（503／502），不退回本機。OCR_GATEWAY_* 來自 Secret chepb-ocr-gateway。
+            # 切換流程見 docs/ocr-gateway-secret.md。
+            - name: WASTE_REVIEW_OCR_BACKEND
+              value: local
             # 原檔儲存（KbSourceStorePort）的專屬 S3 身分，只能碰 chepb-kb-sources 這個 bucket；
             # 不沿用管理員的 S3 憑證。optional：Secret chepb-kb-sources-s3 缺憑證時 pod 仍會被排程，
             # 但原檔儲存會因缺憑證而無法使用。
@@ -291,6 +298,11 @@ spec:
             # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
             - secretRef:
                 name: chepb-infra-secret
+                optional: true
+            # OCR_GATEWAY_URL／OCR_GATEWAY_API_KEY（辨字閘道，見 docs/ocr-gateway-secret.md）。
+            # optional：Secret 尚未建立時 pod 照常啟動；WASTE_REVIEW_OCR_BACKEND 預設 local，不讀這兩個值。
+            - secretRef:
+                name: chepb-ocr-gateway
                 optional: true
           # startup 刻意不打 /api/v1/health（原因同下方 liveness 的說明）：新 pod 啟動時
           # 下游依賴若剛好不可達超過下方的 150s 預算，會被誤判啟動失敗而 kill+restart，

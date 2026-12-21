@@ -5,7 +5,7 @@ metadata:
   labels:
     app: chepb-parse-worker
   annotations:
-    # 自成一體的映像（backend/Dockerfile.parse-worker）；Docling 模型與 OCR 資產在映像內，執行期不連外。
+    # 自成一體的映像（backend/Dockerfile.parse-worker）；Docling 模型與 OCR 資產在映像內，預設（KB_OCR_BACKEND=local）執行期不連外。
     ignore-check.kube-linter.io/no-read-only-root-fs: "Docling／ONNX 在 /tmp 與 HOME 下寫快取"
 spec:
   # 三個通道（../general、../oversize、../vision）共用的 pod 規格；名稱、標籤、通道鍵 KB_PARSE_WORKER_LANE 與
@@ -24,10 +24,12 @@ spec:
         app: chepb-parse-worker
         postgres-access: "true"
         embedding-access: "true"
-        # 原檔從物件儲存讀（KbSourceStorePort）。視覺轉寫只打同 ns 的 litellm-proxy，
-        # 不對網際網路開出口；模型與金鑰沿用 backend 的 chepb-llm-config／litellm-api-key-secret。
+        # 原檔從物件儲存讀（KbSourceStorePort）。視覺轉寫只打同 ns 的 litellm-proxy；
+        # 對網際網路的出口只有 ocr-gateway-access 那一條（辨字閘道，TCP 443）；模型與金鑰沿用 backend 的 chepb-llm-config／litellm-api-key-secret。
         seaweedfs-access: "true"
         litellm-access: "true"
+        # 整頁辨字（KB_OCR_BACKEND=gateway）呼叫辨字閘道；預設 local 時不使用，標籤先掛上讓切換只是改一個值。
+        ocr-gateway-access: "true"
         # 視覺轉寫與向量快取打 chepb-valkey-cache。egress／ingress 都認這個標籤；
         # 沒有它時 default-deny 丟掉 6379，客戶端只看得到連線逾時。
         valkey-cache-access: "true"
@@ -96,6 +98,10 @@ spec:
               value: "true"
             - name: TZ
               value: Asia/Taipei
+            # 整頁辨字引擎：local＝映像內 RapidOCR；gateway＝辨字閘道（OCR_GATEWAY_*，暫時性錯誤走佇列退避，
+            # 不退回本機）。切換流程見 docs/ocr-gateway-secret.md：先離線對照，再切 staging，最後晉升 prod。
+            - name: KB_OCR_BACKEND
+              value: local
           envFrom:
             - secretRef:
                 name: chepb-app-secret
@@ -108,6 +114,11 @@ spec:
             # LLM_API_KEY（從 chepb-app-secret 拆出；見 scripts/ops/reseal-secrets.sh）。
             - secretRef:
                 name: litellm-api-key-secret
+            # OCR_GATEWAY_URL／OCR_GATEWAY_API_KEY（辨字閘道，見 docs/ocr-gateway-secret.md）。
+            # optional：Secret 尚未建立時 worker 照常啟動；KB_OCR_BACKEND 預設 local，不讀這兩個值。
+            - secretRef:
+                name: chepb-ocr-gateway
+                optional: true
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

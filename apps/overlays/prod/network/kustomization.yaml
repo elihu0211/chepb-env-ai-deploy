@@ -27,6 +27,7 @@ resources:
   - allow-postgres-access-egress.yaml
   - allow-seaweedfs-access-egress.yaml
   - allow-litellm-access-egress.yaml
+  - allow-ocr-gateway-access-egress.yaml
   - allow-embedding-ingress.yaml
   - allow-seaweedfs-ingress.yaml
   - allow-valkey-ingress.yaml

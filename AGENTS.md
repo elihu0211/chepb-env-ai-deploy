@@ -25,7 +25,7 @@ chepb 的 Kubernetes 部署清單（GitOps）。系統全貌、目錄與上線�
 ## 變更流程
 
 - 合併進 `main`，staging 立即同步；prod 等下一次晉升。
-- 合併靠 PR 的 `automerge` 標籤（`ci-ok` 通過後 squash）；`main` 沒有必要檢查，原生 auto-merge（`gh pr merge --auto`）不等 CI。改 `.github/workflows/` 的 PR 不加標籤，由人合併。
+- 合併靠 PR 的 `automerge` 標籤（`ci-ok` 通過後 squash）；`main` 沒有必要檢查，原生 auto-merge（`gh pr merge --auto`）不等 CI。開 PR 當下就帶標籤（`gh pr create --label automerge`）：workflow 讀的是事件發生時的標籤，晚加的標籤要再推一個 commit 才會觸發合併。改 `.github/workflows/` 的 PR 不加標籤，由人合併。
 - **清單先行**：程式與清單要一起改時，先合併向後相容的清單，再合併程式碼庫；移除舊行為要等兩區都已上線新映像。
 - 文件與它描述的清單、腳本在同一個 PR 更新。
 

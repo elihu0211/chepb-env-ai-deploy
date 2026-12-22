@@ -137,7 +137,7 @@
       "pinDigests": false
     },
     {
-      "description": "LiteLLM 只釘 digest、沒有 tag（版本要靠反查 digest 才知道），Renovate 對這種釘法會追 latest。LiteLLM 的版本由人決定（官方建議釘 vX.Y.Z 或 digest），不交給 Renovate",
+      "description": "LiteLLM 的版本由人決定（官方建議釘 vX.Y.Z 或 digest），不交給 Renovate",
       "matchPackageNames": ["ghcr.io/berriai/litellm-non_root"],
       "enabled": false
     }

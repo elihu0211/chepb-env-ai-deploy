@@ -49,6 +49,7 @@ rendered/
 # audit workflow：已部署映像清單與逐張掃描報告
 /deployed-images.txt
 /trivy-deployed-images/
+/upstream-advisories.md
 
 # promote-prod 的中間檔（ci/release/prepare-prod-promotion.sh）
 /promote/

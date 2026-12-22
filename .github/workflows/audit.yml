@@ -5,6 +5,9 @@
 # 阻斷性：有可修復的 CRITICAL/HIGH（exit 1）→ 只出 warning annotation，run 維持綠燈；有映像掃不起來（exit 2）→ 紅燈，
 # 因為「掃不到」比「掃出問題」更該處理。第三方映像的修復要等 Renovate 升版 PR，不該讓排程 run 一直紅。
 #
+# 上游專案公告（ci/scripts/check-upstream-advisories.py）：有些公告只在專案自己的 repo、不進 Trivy 用的漏洞庫。
+# 大版本內有修復版的 high／critical → 紅燈（清單小、每則都有明確的目標版本）；讀不到公告或版本也紅燈。
+#
 # 觸發：每週一台北 02:17（schedule）與手動（workflow_dispatch）。只由這兩種觸發，fork 的 PR 拿不到 secrets 也不會跑。
 name: audit
 
@@ -39,6 +42,7 @@ jobs:
           echo "CACHE_WEEK=$(date -u +%G-W%V)" >> "$GITHUB_ENV"
 
       - name: 列出叢集會跑的映像
+        id: images
         run: |
           docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
             --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/work \
@@ -77,6 +81,20 @@ jobs:
             *) exit "$rc" ;;
           esac
 
+      - name: 上游專案公告
+        # Trivy 掃描壞掉也照跑。
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env GITHUB_TOKEN \
+            --volume "$PWD:/work" --workdir /work "$IMG_ALPINE_K8S" \
+            python3 ci/scripts/check-upstream-advisories.py deployed-images.txt --summary upstream-advisories.md || rc=$?
+          if [ -f upstream-advisories.md ]; then cat upstream-advisories.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$rc"
+
       - name: 保存報告
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -85,6 +103,7 @@ jobs:
           path: |
             deployed-images.txt
             trivy-deployed-images/
+            upstream-advisories.md
           retention-days: 30
           if-no-files-found: warn
 

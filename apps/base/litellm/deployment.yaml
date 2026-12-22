@@ -135,8 +135,9 @@ spec:
           #
           # image digest 用 YAML anchor 與下方 main container 共用同一個值（非各自複製一份字串），
           # 結構上就不可能兩處各改各的、漂到不同版本——同一份 migrations 才對得上同一個 DB 狀態。
-          # Re-pin 時只需改這一處。
-          image: &litellm_image ghcr.io/berriai/litellm-non_root@sha256:6363e53f135dafbf4a68fac25f77aec3f2b99be37665e8c5f623a952637c220b
+          # Re-pin 時只需改這一處，tag 與 digest 一起改：拉映像只看 digest，但每週的 audit 依 tag 比對
+          # 上游公告（ci/scripts/check-upstream-advisories.py），tag 寫錯就比錯版本。
+          image: &litellm_image ghcr.io/berriai/litellm-non_root:v1.106.6@sha256:6363e53f135dafbf4a68fac25f77aec3f2b99be37665e8c5f623a952637c220b
           args:
             - --skip_server_startup
           securityContext:

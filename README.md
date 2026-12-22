@@ -111,7 +111,7 @@ flowchart LR
 |----------|------|------|--------|
 | [`ci`](.github/workflows/ci.yml) | PR；晉升時呼叫 | 建置全部 build root、部署門禁、kubeconform、kube-linter、promtool、trivy 設定掃描、Renovate 設定驗證 | `ci-ok` 紅燈 |
 | `ci` 的 `automerge` job | PR 帶 `automerge` 標籤 | `ci-ok` 通過後 squash 合併並刪分支 | 不合併 |
-| [`audit`](.github/workflows/audit.yml) | 每週、手動 | 重掃已部署的第三方映像與 Keycloak | 掃不起來才紅燈；有漏洞只警告 |
+| [`audit`](.github/workflows/audit.yml) | 每週、手動 | 重掃已部署的第三方映像與 Keycloak；比對上游專案公告（[D35](docs/decisions.md)） | Trivy 掃不起來才紅燈、有漏洞只警告；公告有可升版修復的 high／critical 或讀不到即紅燈 |
 | [`promote-prod`](.github/workflows/promote-prod.yml) | 手動 | 晉升、建版本 tag 與 Release、smoke test | 推送前停止，或自動回退 |
 | [`rollback-prod`](.github/workflows/rollback-prod.yml) | 手動 | 回到先前的版本 | 不建 tag |
 

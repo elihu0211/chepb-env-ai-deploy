@@ -30,10 +30,10 @@ JOB = "chepb-prefetch-images"
 # 低於 cluster-deploy 的 controller.sync.timeout.seconds（3600）。
 # 再高，operation 走 Terminating，那條路徑不 retry，下載就停在這一輪。
 YIELD_SECONDS = 3000
-# 節點上已有的那張（containerd 清理 CronJob 同一 digest）。不是應用映像。
+# 只用它的 kubectl。不是應用映像。
 RUNNER = (
-    "ghcr.io/k3s-io/k3s:v1.36.2-k3s1"
-    "@sha256:6a47cea22c4b834d4ba72c89d291696b79ebe406251f90b446e4dff03513dd87"
+    "ghcr.io/k3s-io/k3s:v1.36.8-k3s1"
+    "@sha256:be6b5f16c4979560eb7a6450470bff646e84e7c1f00d6cfc473c6c0894b2a834"
 )
 SOURCES = (
     ("IMAGE_KC", "kc", "StatefulSet", "chepb-keycloak", "keycloak"),

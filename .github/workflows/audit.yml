@@ -2,8 +2,9 @@
 # container-scan 只在「重建」時掃自建五張，第三方映像釘了 digest 之後就沒人看，上游新揭露的 CVE
 # 不會被任何東西發現。
 #
-# 阻斷性：有可修復的 CRITICAL/HIGH（exit 1）→ 只出 warning annotation，run 維持綠燈；有映像掃不起來（exit 2）→ 紅燈，
-# 因為「掃不到」比「掃出問題」更該處理。第三方映像的修復要等 Renovate 升版 PR，不該讓排程 run 一直紅。
+# 阻斷性：可修復的 CRITICAL → 紅燈；可修復的 HIGH → 只出 warning（多是上游基底套件，要等上游重建映像，
+# 紅燈只會一直紅）；有映像掃不起來 → 紅燈，因為「掃不到」比「掃出問題」更該處理。CRITICAL 紅燈的處理：升版；
+# 查證為不受影響的寫進 ci/security/deployed-images.openvex.json（D35）。
 #
 # 上游專案公告（ci/scripts/check-upstream-advisories.py）：有些公告只在專案自己的 repo、不進 Trivy 用的漏洞庫。
 # 大版本內有修復版的 high／critical → 紅燈（清單小、每則都有明確的目標版本）；讀不到公告或版本也紅燈。
@@ -77,7 +78,11 @@ jobs:
             ci/scripts/scan-deployed-images.sh deployed-images.txt || rc=$?
           case "$rc" in
             0) ;;
-            1) echo "::warning title=有可修復的漏洞::已部署映像有 CRITICAL/HIGH 且已有修復版本的漏洞，見本 step 的 log 與 artifact trivy-deployed-images" ;;
+            1) echo "::warning title=有可修復的 HIGH 漏洞::見本 step 的 log 與 artifact trivy-deployed-images" ;;
+            3)
+              echo "::error title=有可修復的 CRITICAL 漏洞::升版，或查證不受影響後寫進 ci/security/deployed-images.openvex.json；映像名見本 step 的 log"
+              exit 1
+              ;;
             *) exit "$rc" ;;
           esac
 

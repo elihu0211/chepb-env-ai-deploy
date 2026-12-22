@@ -10,8 +10,8 @@
 # 低於 controller.sync.timeout.seconds：逾時走 Terminating，那條路徑不 retry。
 # Job 自己先失敗，下一輪繼續等。六張都在狀態裡才退出 0。
 #
-# 執行映像是節點上已有的 k3s（containerd 清理 CronJob 用的同一張，約 85MB），
-# 只用它的 kubectl。應用映像只出現在 env，由 replacements 從工作負載複製。
+# 執行映像是 k3s（約 85MB），只用它的 kubectl；換版後節點上沒有這一張時，
+# 第一次同步由 kubelet 先拉。應用映像只出現在 env，由 replacements 從工作負載複製。
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -37,7 +37,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: pull
-          image: ghcr.io/k3s-io/k3s:v1.36.2-k3s1@sha256:6a47cea22c4b834d4ba72c89d291696b79ebe406251f90b446e4dff03513dd87
+          image: ghcr.io/k3s-io/k3s:v1.36.8-k3s1@sha256:be6b5f16c4979560eb7a6450470bff646e84e7c1f00d6cfc473c6c0894b2a834
           imagePullPolicy: IfNotPresent
           command: ["sh", "/script/wait.sh"]
           env:

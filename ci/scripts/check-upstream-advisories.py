@@ -14,6 +14,9 @@ check-upstream-advisories.py
 同一公告常是各線一條範圍、上界互相重疊（`< 26.4.14`、`< 26.6.5`、`< 26.7.1`），所以先看本線的修復版是否
 已經追上，才看範圍。追蹤清單見 COMPONENTS；清單裡的元件不在映像清單、或 tag 讀不出版本，視為檢查壞掉。
 
+查證為不受影響的公告寫進 `ci/security/deployed-images.openvex.json`（OpenVEX，Trivy 掃描共用）：綁
+`<PURL>@<版本>`，換版即失效；仍列在輸出裡，不算紅燈。自測會驗這份檔的格式。
+
 結束碼：0 沒有可修復的；1 有可修復的；2 無法檢查。
 
 Usage:
@@ -30,6 +33,7 @@ import operator
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -41,6 +45,14 @@ SCRIPT_NAME = "check-upstream-advisories"
 SEVERITIES = ("critical", "high")
 # URLError 與逾時是 OSError；ValueError 涵蓋回應不是 JSON。
 FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException)
+VEX_PATH = Path(__file__).resolve().parents[1] / "security" / "deployed-images.openvex.json"
+# OpenVEX 對 not_affected 的標準理由。
+JUSTIFICATIONS = frozenset({
+    "component_not_present", "vulnerable_code_not_present", "vulnerable_code_not_in_execute_path",
+    "vulnerable_code_cannot_be_controlled_by_adversary", "inline_mitigations_already_exist",
+})
+
+Vex = dict[tuple[str, str], str]  # (漏洞 ID, PURL@版本) → impact_statement
 
 
 @dataclass(frozen=True)
@@ -48,15 +60,19 @@ class Component:
     name: str
     advisories: str  # 公告所在的 GitHub repo
     image: str  # 映像 repo，不含 tag／digest
+    purl: str  # VEX 用的套件識別，不含版本
     skip_packages: tuple[str, ...] = ()  # 公告裡不在伺服器映像內的套件
 
 
 COMPONENTS = (
-    Component("LiteLLM", "BerriAI/litellm", "ghcr.io/berriai/litellm-non_root"),
+    Component("LiteLLM", "BerriAI/litellm", "ghcr.io/berriai/litellm-non_root", "pkg:pypi/litellm"),
     # keycloak-policy-enforcer 是客戶端函式庫，版本號自成一套。
-    Component("Keycloak", "keycloak/keycloak", "ghcr.io/kmenv/chepb-env-ai/kc", ("policy-enforcer",)),
-    Component("SeaweedFS", "seaweedfs/seaweedfs", "chrislusf/seaweedfs"),
-    Component("Valkey", "valkey-io/valkey", "valkey/valkey"),
+    Component(
+        "Keycloak", "keycloak/keycloak", "ghcr.io/kmenv/chepb-env-ai/kc",
+        "pkg:maven/org.keycloak/keycloak-services", ("policy-enforcer",),
+    ),
+    Component("SeaweedFS", "seaweedfs/seaweedfs", "chrislusf/seaweedfs", "pkg:golang/github.com/seaweedfs/seaweedfs"),
+    Component("Valkey", "valkey-io/valkey", "valkey/valkey", "pkg:generic/valkey"),
 )
 
 
@@ -220,6 +236,25 @@ def deployed_versions(images: list[str], component: Component) -> tuple[list[Ver
     return sorted(versions), errors
 
 
+def load_vex(path: Path) -> Vex:
+    """格式不合就 raise：沒寫理由或沒綁版本的條目等於忽略清單。"""
+    table: Vex = {}
+    for statement in json.loads(path.read_text(encoding="utf-8"))["statements"]:
+        vulnerability = statement["vulnerability"]["name"]
+        products = [product["@id"] for product in statement["products"]]
+        if (
+            statement.get("status") != "not_affected"
+            or statement.get("justification") not in JUSTIFICATIONS
+            or not statement.get("impact_statement", "").strip()
+            or not products
+            or not all(re.search(r"@[^/@]+$", product) for product in products)
+        ):
+            raise ValueError(f"{path.name} 的 {vulnerability} 要是 not_affected、有標準理由與說明、PURL 帶版本")
+        for product in products:
+            table[vulnerability, product] = statement["impact_statement"]
+    return table
+
+
 def fetch_advisories(repo: str) -> list[dict[str, Any]]:
     url: str | None = f"https://api.github.com/repos/{repo}/security-advisories?per_page=100"
     headers = {"Accept": "application/vnd.github+json", "User-Agent": SCRIPT_NAME}
@@ -243,7 +278,7 @@ def fetch_advisories(repo: str) -> list[dict[str, Any]]:
     return items
 
 
-def check(images: list[str], fetch=fetch_advisories) -> tuple[int, list[str], list[str]]:
+def check(images: list[str], fetch=fetch_advisories, vex: Vex | None = None) -> tuple[int, list[str], list[str]]:
     """回傳（結束碼, log 行, markdown 摘要行）。"""
     log: list[str] = []
     summary = ["## 上游專案公告（high／critical）", "", "| 元件 | 版本 | 嚴重度 | 公告 | 處置 |", "|---|---|---|---|---|"]
@@ -269,11 +304,21 @@ def check(images: list[str], fetch=fetch_advisories) -> tuple[int, list[str], li
             if a.get("severity") in SEVERITIES and a.get("state", "published") == "published" and not a.get("withdrawn_at")
         ]
         for current in versions:
-            found = [(a, v) for a in relevant if (v := judge(current, a, component.skip_packages))]
+            product = f"{component.purl}@{current.text}"
+            found, excused = [], []
+            for advisory in relevant:
+                if verdict := judge(current, advisory, component.skip_packages):
+                    ids = (advisory.get("ghsa_id"), advisory.get("cve_id"))
+                    bucket = excused if any((i, product) in (vex or {}) for i in ids) else found
+                    bucket.append((advisory, verdict))
             found.sort(key=lambda item: (item[1].fix is None, SEVERITIES.index(item[0]["severity"]), item[0]["ghsa_id"]))
             upgradable = sum(1 for _, v in found if v.fix)
             label = f"{component.name} {current.text}"
-            log.append(f"=== {label}：可修復 {upgradable}、其他 {len(found) - upgradable} ===")
+            log.append(f"=== {label}：可修復 {upgradable}、其他 {len(found) - upgradable}、VEX 不受影響 {len(excused)} ===")
+            for advisory, _ in excused:
+                log.append(f"  {advisory['severity']:<8} {advisory['ghsa_id']}  查證為不受影響（{VEX_PATH.name}）")
+                link = f"[{advisory['ghsa_id']}]({advisory.get('html_url', '')})"
+                summary.append(f"| {component.name} | {current.text} | {advisory['severity']} | {link} | 不受影響（VEX） |")
             for advisory, verdict in found:
                 log.append(f"  {advisory['severity']:<8} {advisory['ghsa_id']}  {verdict.note}")
                 link = f"[{advisory['ghsa_id']}]({advisory.get('html_url', '')})"
@@ -295,7 +340,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--summary", help="markdown 摘要輸出檔")
     args = parser.parse_args(argv)
     images = [line.strip() for line in Path(args.images).read_text(encoding="utf-8").splitlines() if line.strip()]
-    code, log, summary = check(images)
+    try:
+        vex = load_vex(VEX_PATH)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"::error title=上游公告無法檢查::讀不到或格式不合的 VEX：{exc}")
+        return 2
+    code, log, summary = check(images, vex=vex)
     print("\n".join(log))
     if args.summary:
         Path(args.summary).write_text("\n".join(summary) + "\n", encoding="utf-8")
@@ -400,6 +450,33 @@ def _selftest() -> int:
     assert run([adv(("< 1.108.0", "1.108.0"), withdrawn_at="2026-01-01")]) == 0
     assert run([]) == 2, "空的公告清單視為壞掉"
     assert run([adv(("< 0.1.0", "0.1.0"))], images[1:]) == 2
+
+    # VEX：綁元件版本，只消掉那一版
+    fixable = [adv(("< 1.200.0", "1.200.0"), (">= 8.0.0, < 8.0.99", "8.0.99"))]  # 打中 LiteLLM 與 Valkey 8.0
+    excuse: Vex = {("GHSA-test", "pkg:pypi/litellm@1.106.6"): "查證過"}
+    assert check(images, lambda _: fixable, excuse)[0] == 1, "別的元件沒有被豁免"
+    only_litellm = [adv(("< 1.108.0", "1.108.0"))]
+    assert check(images, lambda _: only_litellm, excuse)[0] == 0
+    assert check(images, lambda _: only_litellm, {("GHSA-test", "pkg:pypi/litellm@1.106.5"): "舊版"})[0] == 1
+    load_vex(VEX_PATH)  # 庫裡那份要合格
+
+    def rejected(**change: Any) -> bool:
+        statement = {
+            "vulnerability": {"name": "CVE-0"}, "products": [{"@id": "pkg:npm/a@1"}], "status": "not_affected",
+            "justification": "vulnerable_code_not_present", "impact_statement": "x", **change,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "vex.json"
+            path.write_text(json.dumps({"statements": [statement]}), encoding="utf-8")
+            try:
+                load_vex(path)
+            except ValueError:
+                return True
+        return False
+
+    assert not rejected()
+    assert rejected(status="under_investigation") and rejected(justification="因為")
+    assert rejected(impact_statement=" ") and rejected(products=[{"@id": "pkg:npm/a"}])
 
     def unreachable(_: str) -> list[dict[str, Any]]:
         raise urllib.error.URLError("boom")

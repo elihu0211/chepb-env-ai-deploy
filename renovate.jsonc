@@ -137,7 +137,7 @@
       "pinDigests": false
     },
     {
-      "description": "LiteLLM 的版本由人決定（官方建議釘 vX.Y.Z 或 digest），不交給 Renovate",
+      "description": "LiteLLM 的版本由人決定（官方建議釘 vX.Y.Z 或 digest），不交給 Renovate；落後的安全公告由 audit 的上游公告檢查提示（D35）",
       "matchPackageNames": ["ghcr.io/berriai/litellm-non_root"],
       "enabled": false
     }

@@ -1,0 +1,35 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/elihu0211/chepb-env-ai-deploy/blob/main/ci/security/deployed-images.openvex.json",
+  "author": "elihu0211/chepb-env-ai-deploy",
+  "timestamp": "2026-12-22T00:00:00+08:00",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-137199"
+      },
+      "products": [
+        {
+          "@id": "pkg:npm/cross-spawn@7.0.6"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The advisory (GHSA-ghv9-86vm-4v8m) only concerns how cross-spawn escapes arguments for cmd.exe when spawning batch files on Windows. Every image this audit scans is a Linux image, so that code path never runs. Verified 2026-12-22; reported for langfuse/langfuse-worker:4.82.0."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-w5h5-479w-p5hx"
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/litellm@1.108.33"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is the email fallback of JWT and SSO sign-in. Neither sign-in is set up here: general_settings has no enable_jwt_auth, the Deployment carries no SSO client credentials or LiteLLM license, and the proxy has only a ClusterIP Service (no HTTPRoute, Ingress or externalIPs), so no identity provider flow can reach it. SSO settings stored in the database were not inspected. Verified 2026-12-22 against apps/base/litellm and the rendered staging and prod overlays."
+    }
+  ]
+}

@@ -501,7 +501,7 @@ applies-to: staging, prod
 
 ## D34 辨字閘道走 Cloudflare Tunnel，獨立能力標籤與獨立 Secret，停機時暫停不降級
 
-- 狀態：已採用（2026-12-21）；`KB_OCR_BACKEND`、`WASTE_REVIEW_OCR_BACKEND` 仍是 `local`，切換見 [ocr-gateway-secret.md](ocr-gateway-secret.md)
+- 狀態：已採用（2026-12-21）；第 3 點的廢清書附件部分（`WASTE_REVIEW_OCR_BACKEND` 與 `shadow`）由 D36 取代；`KB_OCR_BACKEND` 仍是 `local`，切換見 [ocr-gateway-secret.md](ocr-gateway-secret.md)
 - 背景：統一的辨字服務是一台 Mac 上的 `macos-ai-gateway`（LiteLLM 加 OCR 服務），由 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）呼叫。叢集到它之間經 Cloudflare Tunnel 走公網 HTTPS。
 - 決定：
   1. 新能力標籤 `ocr-gateway-access`，對應 `allow-ocr-gateway-access-egress`：只開 TCP 443，排除 RFC1918、CGNAT 與 link-local，作法同 `allow-litellm-egress`。只有 backend 與 parse-worker 掛。
@@ -539,3 +539,20 @@ applies-to: staging, prod
   - **HIGH 也紅燈**：決定當天多數第三方映像都有可修復的 HIGH，紅燈不會消失。
   - **`.trivyignore` 或忽略清單**：分不出「不受影響」與「先不管」。
   - **手寫一份版本清單給檢查讀**：會跟清單漂移。
+
+## D36 廢清書附件辨字只走閘道，用獨立的布林開關，不留本機辨字與 shadow
+
+- 狀態：已採用（2026-12-23）；取代 D34 第 3 點的廢清書附件部分，其餘不變。兩區都關閉
+- 背景：D34 讓廢清書附件先取本機 RapidOCR 的結果、以 `shadow` 對照，再切到閘道。但 backend 映像沒有安裝 RapidOCR；要照原路徑走，得先把它裝進線上 API 的映像，讓 API 行程負擔轉圖與辨字，而這條路徑切換後就要移除。
+- 決定：
+  1. backend 的 `WASTE_REVIEW_OCR_BACKEND`（`local`／`shadow`／`gateway`）換成 `WASTE_REVIEW_OCR_ENABLED`。`"true"` 把檔案送辨字閘道，轉圖與辨字都在閘道，失敗如實回報；`"false"` 掃描頁不辨字。
+  2. 開關獨立，不以有沒有設 `OCR_GATEWAY_URL` 判斷：知識庫共用同一組 `OCR_GATEWAY_*`，替知識庫封裝機密時不該連帶開啟廢清書。
+  3. 兩區先設 `"false"`。staging 用 overlay patch 開啟；正式區等業主同意後才開。順序見 [ocr-gateway-secret.md](ocr-gateway-secret.md)。
+  4. 知識庫的 `KB_OCR_BACKEND` 不變，仍照 D34 先離線對照再切換。
+- 取捨：
+  - 沒有本機結果可對照，附件的辨字品質要在 staging 開啟後以實際結果判斷。
+  - 閘道停機時，掃描附件辨不了字，使用者會看到錯誤。
+  - 清單先於程式合併：還不認得新變數的映像會忽略它，沿用自己的預設值 `local`，與改動前相同。
+- 被否決：
+  - **把 RapidOCR 裝進 backend 映像，照 D34 先跑 `shadow`**：線上 API 多背一份只在遷移期使用的模型與記憶體。
+  - **每頁先在本機辨字檢查，再送閘道**：每頁多辨一次，影像品質差的頁在本機一樣會誤判。

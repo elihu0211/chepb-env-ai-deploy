@@ -28,6 +28,7 @@ CASES = {
     "502": (COOKIE, BEARER, 502, None),
     "attack-access-token": (f"access_token=<script>alert('{MARK}')</script>", BEARER, 401, None),
     "attack-refresh-token": (f"refresh_token={MARK}' OR 1=1 UNION SELECT 1 FROM users--", BEARER, 401, None),
+    "attack-source-preview": (f"source_preview=<script>alert('{MARK}')</script>", BEARER, 401, None),
     "attack-authorization": (COOKIE, f"Bearer <script>alert('{MARK}')</script>", 401, None),
     "attack-traversal-cookie": (f"x=/../../etc/passwd; access_token={MARK}", BEARER, 401, None),
     "attack-other-cookie": (f"x=<script>alert(1)</script>; access_token={MARK}", BEARER, 401, "REQUEST_COOKIES:x"),

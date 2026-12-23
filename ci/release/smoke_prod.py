@@ -4,14 +4,18 @@
 CI 在 pull 模式下沒有叢集存取，所以只從公網打 prod 的對外網址（components/cluster-domain 的 url-prod），做這幾件事：
   frontend   GET /                                  前端靜態站回 200
   qa         POST /api/v1/citizen-qa/agui            公開端點一次問答，AG-UI 串流要 RUN_FINISHED 且有答案
-只驗公開端點：沒有專用的 prod 測試帳號（docs/decisions.md D20），所以不登入、不驗檢索、不讀版本訊號。
-`/api/v1/health` 經公網一律 404（apps/overlays/prod/gateway/httproute-api.yaml：它會洩露 commit 與依賴狀態），
-新版有沒有接手因此只能靠固定等待（verify-prod-promotion.sh）。
+只驗公開端點：沒有專用的 prod 測試帳號（docs/decisions.md D20），所以不登入、不驗檢索。
+`/api/v1/health` 經公網一律 404（apps/overlays/prod/gateway/httproute-api.yaml：它會洩露 commit 與依賴狀態）。
+
+驗之前要先確定測到的是新版（D41）：GET /-/release/<版本> 只在那一版換好之後回 204，之前與問錯版本都落到前端，
+回 200 的首頁。它只回答「這個發布版本換好了沒」，不說後端的 commit 或依賴狀態。
 
 回退只在「退步」時觸發：同一項檢查在晉升前（baseline）通過、晉升後失敗。晉升前就失敗的（LLM 上游被封鎖……）
 回退也修不好，不回退，只回報。
 
 用法（設定一律走環境變數）：
+  smoke_prod.py wait-release --release vX.Y.Z [--timeout S] [--interval S] [--base-url URL]
+                                                         等到那一版換好 exit 0；逾時 12
   smoke_prod.py run --out FILE [--attempts N] [--interval S] [--base-url URL]
                                                          全過 exit 0，否則 1；結果都寫進 FILE
   smoke_prod.py verdict --baseline FILE --after FILE     全過 0；有退步 10；只有晉升前就有的失敗 11
@@ -41,8 +45,10 @@ from typing import Any
 USER_AGENT = "chepb-release-smoke/1.0"
 DOMAIN_FILE = "components/cluster-domain/cluster-domain.yaml"
 CHECKS = ("frontend", "qa")
+RELEASE_PATH = "/-/release/"  # 與 apps/overlays/prod/gateway/httproute-release.yaml 相同，check-release-signal.py 比對
 EXIT_REGRESSION = 10
 EXIT_PREEXISTING = 11
+EXIT_NOT_RELEASED = 12
 QA_RATE_LIMIT_MAX_WAIT = 70  # 公民問答的 IP 限流是每分鐘 10 次；429 最多等這麼久再試一次
 
 
@@ -207,6 +213,37 @@ def run_suite(cfg: Config, http: Any, clock: Callable[[], float] = time.monotoni
     return results
 
 
+def wait_release(
+    cfg: Config,
+    release: str,
+    timeout: float,
+    interval: float,
+    http: Any,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    log: Callable[[str], None] = print,
+) -> int:
+    """等到 prod 公布 release 已換好。只認 204：前端對任何路徑都回 200 的首頁，不能當成有。"""
+    start = clock()
+    last = ""
+    while True:
+        try:
+            seen = f"HTTP {http.get(f'{cfg.base_url}{RELEASE_PATH}{release}').status}"
+        except SmokeError as exc:
+            seen = str(exc)
+        waited = clock() - start
+        if seen == "HTTP 204":
+            log(f"  {release} 已換好（等了 {waited:.0f}s）")
+            return 0
+        if seen != last:
+            log(f"  {release} 還沒換好（{waited:.0f}s：{seen}）")
+            last = seen
+        if waited >= timeout:
+            log(f"  等了 {waited:.0f}s，{release} 仍沒換好")
+            return EXIT_NOT_RELEASED
+        sleep(min(interval, timeout - waited))
+
+
 def run(
     cfg: Config,
     out: Path,
@@ -319,6 +356,32 @@ def _selftest() -> int:
     else:
         raise AssertionError("連續 429 必須失敗")
 
+    # 等新版：首頁的 200、閘道錯誤與連不上都不算換好，只認 204；逾時回 12，不會無限等
+    class _Release:
+        def __init__(self, *answers: int | Exception) -> None:
+            self.answers, self.urls = list(answers), []
+
+        def get(self, url: str) -> Resp:
+            self.urls.append(url)
+            a = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+            if isinstance(a, Exception):
+                raise a
+            return _r(status=a)
+
+    now = [0.0]
+
+    def tick(s: float) -> None:
+        now[0] += s
+
+    def wait(http: _Release, timeout: float) -> int:
+        now[0] = 0.0
+        return wait_release(cfg, "v1.2.0", timeout, 30, http, sleep=tick, clock=lambda: now[0], log=lambda s: None)
+
+    rel = _Release(200, SmokeError("連不上"), 503, 204)
+    assert wait(rel, 3600) == 0 and now[0] == 90 and set(rel.urls) == {"https://p/-/release/v1.2.0"}
+    assert wait(_Release(200), 100) == EXIT_NOT_RELEASED and now[0] == 100
+    assert wait(_Release(204), 0) == 0  # 逾時設 0 仍問一次
+
     # 重跑：第一輪失敗、第二輪過 → attempts=2，只在兩輪之間睡一次
     flips = [_Fake({"/": _r(status=503)}, list(qa_ok)), _Fake(ok_routes, list(qa_ok))]
     slept: list[float] = []
@@ -367,6 +430,11 @@ def main(argv: list[str]) -> int:
     p_run.add_argument("--attempts", type=int, default=1)
     p_run.add_argument("--interval", type=float, default=60)
     p_run.add_argument("--base-url")
+    p_rel = sub.add_parser("wait-release")
+    p_rel.add_argument("--release", required=True)
+    p_rel.add_argument("--timeout", type=float, default=0)
+    p_rel.add_argument("--interval", type=float, default=30)
+    p_rel.add_argument("--base-url")
     p_ver = sub.add_parser("verdict")
     p_ver.add_argument("--baseline", type=Path, required=True)
     p_ver.add_argument("--after", type=Path, required=True)
@@ -375,6 +443,8 @@ def main(argv: list[str]) -> int:
         cfg = config_from_env(args.base_url)
         print(f"smoke test：{cfg.base_url}（最多 {args.attempts} 輪，間隔 {args.interval:.0f}s）")
         return run(cfg, args.out, args.attempts, args.interval)
+    if args.cmd == "wait-release":
+        return wait_release(config_from_env(args.base_url), args.release, args.timeout, args.interval, Http())
     code, lines = verdict(json.loads(args.baseline.read_text()), json.loads(args.after.read_text()))
     print("\n".join(lines))
     return code

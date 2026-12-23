@@ -1,0 +1,62 @@
+# 同步的最後一步：向 API server 確認後端、前端、Keycloak 都已換成這次同步的版本，舊 Pod 也都退場。
+# 沒換完就讓這次同步失敗，後面的 wave 不套用。正式區在下一個 wave 公布「這一版換好了」，promote-prod
+# 的 smoke test 等它才開始驗（overlays/prod/gateway/httproute-release.yaml，docs/decisions.md D41）。
+#
+# 不能只靠 Argo CD 的 wave 順序：ApplyOutOfSyncOnly 之下，同步失敗後的重試只處理清單與叢集不同的資源。
+# 前一輪已套用、但滾動更新卡住的 Deployment 不在其中，重試不看它的健康就往下走，同步照樣成功。
+#
+# PostSync 只在其他資源都健康之後才跑，平常幾秒就結束。放在 PostSync 而不是 Sync：這個 Job 自己壞掉時
+# 不擋任何工作負載與 Keycloak 的設定 Job（wave 1、2）。同步失敗會重試，重試時改用最新的 revision
+# （clusters/base/appset-chepb-apps.yaml 的 retry.refresh），所以不擋修正版或回退。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chepb-rollout-verify
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  # rollout status 沒有自己的時限，由這裡收尾：同步還在跑時，新的 revision（含回退）要等它結束。
+  activeDeadlineSeconds: 300
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app: chepb-rollout-verify
+    spec:
+      restartPolicy: Never
+      serviceAccountName: chepb-rollout-verify
+      automountServiceAccountToken: true
+      imagePullSecrets:
+        - name: chepb-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verify
+          image: ghcr.io/kmenv/chepb-env-ai/ci-tool
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              for workload in deployment/chepb-backend deployment/chepb-frontend statefulset/chepb-keycloak; do
+                kubectl rollout status "$workload"
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 128Mi

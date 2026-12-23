@@ -1,0 +1,11 @@
+# httproute-release.yaml 用：由閘道直接回 204，不進後端。
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: release-204
+  namespace: chepb
+spec:
+  snippets:
+    - context: http.server.location
+      value: |
+        return 204;

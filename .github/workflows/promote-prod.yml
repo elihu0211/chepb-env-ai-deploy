@@ -1,7 +1,8 @@
 # prod 晉升：prod 追最高版本的 prod/v* tag（Argo CD semver tag tracking，docs/decisions.md D5），建 tag 即上線。
 # 何時晉升由人決定（D6）：在 Actions 手動執行本 workflow，之後全自動——staging 的 images: 解析成 digest 寫進 prod
 # → 契約實檢 → 以最新 main 為底做出晉升 commit，在 job 內跑部署門禁 → 通過後 commit 與 prod/vX.Y.Z 一次 atomic 推送
-# → Release → smoke test（前端首頁、一次公民問答；沒有測試帳號，不登入，D20），晉升前通過、晉升後失敗的項目自動回退。
+# → Release → 等新版換好（D41）→ smoke test（前端首頁、一次公民問答；沒有測試帳號，不登入，D20），晉升前通過、
+# 晉升後失敗的項目自動回退；等不到新版換好就紅燈，不當成通過。
 # 任何一關失敗就停，推送之前 prod 不變。步驟見 docs/promote-prod.md。
 #
 # 權限與防護（倉庫公開，所以只接受手動觸發，不接受 pull_request）：
@@ -59,9 +60,10 @@ jobs:
     # dry-run 不進 production：不需要審核，也不在 production 留下假的部署紀錄。
     environment: ${{ inputs.dry_run && 'production-dry-run' || 'production' }}
     runs-on: ubuntu-24.04
-    # baseline（最多約 6 分鐘）＋驗證（每次約 5 分鐘，main 前進時重做最多 3 次）＋晉升後 smoke test（等 7 分鐘＋最多 15 分鐘）
-    # ＋自動回退後複驗（約 12 分鐘）。
-    timeout-minutes: 90
+    # 被逾時砍掉就沒有判定、也不會回退，所以要容得下每一段都走到底：基準約 13 分鐘＋驗證（每次約 5 分鐘，main 前進時
+    # 重做最多 3 次）＋等新版換好最多 60 分鐘＋檢查重試（16 輪，每輪問答逾時加間隔約 4 分鐘）64 分鐘＋回退後等 20 分鐘、
+    # 複驗 20 分鐘，共約 192 分鐘。平常在新版換好後幾分鐘內就結束。時限在 ci/release/verify-prod-promotion.sh。
+    timeout-minutes: 240
     permissions:
       contents: write
       packages: read
@@ -96,7 +98,7 @@ jobs:
           SMOKE_QA_TIMEOUT: ${{ vars.SMOKE_QA_TIMEOUT }}
         run: bash ci/release/publish-prod-promotion.sh
 
-      # 晉升後 smoke test，退步就自動回退；這個 step 的 exit code 見 docs/promote-prod.md（1 退步、2 回退失敗、3 既有故障、4 回退被 migration 擋下）。
+      # 晉升後 smoke test，退步就自動回退；這個 step 的 exit code 見 docs/promote-prod.md（1 退步、2 回退失敗、3 既有故障、4 回退被 migration 擋下、5 未驗證到新版）。
       - name: 晉升後 smoke test
         if: ${{ !inputs.dry_run }}
         env:

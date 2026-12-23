@@ -363,6 +363,21 @@ replacements:
           name: chepb-keycloak-realm-env
         fieldPaths:
           - data.KC_POST_LOGOUT_URIS
+  # 換版完成的公布路徑帶這次的版本（gateway/httproute-release.yaml）。版本標籤由上面的 version component 標上，
+  # component 先於本檔的 replacements 套用，所以這裡抄得到；值仍只有 version/ 一個來源。
+  - source:
+      kind: HTTPRoute
+      name: chepb-prod-release
+      fieldPath: metadata.labels.app\.kubernetes\.io/version
+    targets:
+      - select:
+          kind: HTTPRoute
+          name: chepb-prod-release
+        fieldPaths:
+          - spec.rules.0.matches.0.path.value
+        options:
+          delimiter: /
+          index: 3
   # 預拉要拉的是本檔 images: 改寫之後的完整參照。kustomize 先套 images 再做
   # replacements，所以這段寫在 images: 前面仍抄得到改寫後的字串。staging 有同一段；
   # ci/scripts/check-prefetch-image-refs.py 比對渲染結果。images: 仍是最後一個頂層鍵。

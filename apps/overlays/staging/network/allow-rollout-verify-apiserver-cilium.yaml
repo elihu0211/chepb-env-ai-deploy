@@ -1,0 +1,23 @@
+# chepb-rollout-verify → k8s API server：讀滾動更新狀態（apps/base/rollout-verify/job.yaml）。
+# toCIDR 的理由同 allow-stale-job-reaper-apiserver-cilium.yaml。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-rollout-verify-staging-apiserver
+  namespace: chepb-staging
+  labels:
+    app.kubernetes.io/part-of: chepb
+    app.kubernetes.io/component: networkpolicy
+spec:
+  endpointSelector:
+    matchLabels:
+      app: chepb-rollout-verify
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toCIDR:
+        - 10.43.0.1/32
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

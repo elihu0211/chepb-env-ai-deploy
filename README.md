@@ -113,7 +113,7 @@ flowchart LR
 | [`ci`](.github/workflows/ci.yml) | PR；晉升時呼叫 | 建置全部 build root、部署門禁、kubeconform、kube-linter、promtool、trivy 設定掃描、Renovate 設定驗證、WAF 稽核日誌測試 | `ci-ok` 紅燈 |
 | `ci` 的 `automerge` job | PR 帶 `automerge` 標籤 | `ci-ok` 通過後 squash 合併並刪分支 | 不合併 |
 | [`audit`](.github/workflows/audit.yml) | 每週、手動 | 重掃已部署的第三方映像與 Keycloak；比對上游專案公告（[D35](docs/decisions.md)） | 可修復的 CRITICAL、可升版修復的上游公告（high／critical）、掃不到或讀不到即紅燈；可修復的 HIGH 只警告 |
-| [`promote-prod`](.github/workflows/promote-prod.yml) | 手動 | 晉升、建版本 tag 與 Release、smoke test | 推送前停止，或自動回退 |
+| [`promote-prod`](.github/workflows/promote-prod.yml) | 手動 | 晉升、建版本 tag 與 Release、等新版換好後 smoke test | 推送前停止；退步自動回退；等不到新版換好就紅燈 |
 | [`rollback-prod`](.github/workflows/rollback-prod.yml) | 手動 | 比對 migration 後回到先前的版本 | 不建 tag |
 
 只需一個 secret `GHCR_TOKEN`；倉庫端設定見 [`docs/github-settings.md`](docs/github-settings.md)。工具映像以 digest 釘在 [`ci/tool-images.env`](ci/tool-images.env)。

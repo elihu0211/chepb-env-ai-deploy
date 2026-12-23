@@ -103,6 +103,8 @@ run_check "Pinned Image Digests Exist" python3 ci/scripts/check-pinned-image-dig
 run_check "Golden Eval Derives From Backend" python3 ci/scripts/check-golden-eval-derives-from-backend.py
 # 預拉的 env 必須是工作負載改寫後的映像，而且腳本用 ctr --local 續傳。抄漏時 kustomize 照樣成功。
 run_check "Prefetch Image Refs" python3 ci/scripts/check-prefetch-image-refs.py
+# promote-prod 的 smoke test 等「這一版換好了」才開始驗；訊號提早出現或路徑對不上，測到的就是舊版（D41）。
+run_check "Release Signal" python3 ci/scripts/check-release-signal.py
 
 # 手動 Job 腳本的 kubectl 呼叫都帶 --context（假的 kubectl 實跑，不碰叢集）。
 run_check "Ops Scripts Kube Context" bash ci/scripts/check-ops-kube-context.sh

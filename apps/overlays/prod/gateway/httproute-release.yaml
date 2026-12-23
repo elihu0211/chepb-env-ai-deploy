@@ -1,0 +1,43 @@
+# 公布「這一版換好了」：GET /-/release/<版本> 回 204。promote-prod 的 smoke test 等到它才開始驗
+# （ci/release/smoke_prod.py 的 wait-release，docs/decisions.md D41）。staging 沒有版本標籤，也沒有這支檢查。
+#
+# PostSync 的 wave 4：wave 3 的 chepb-rollout-verify 確認後端、前端與 Keycloak 都換好才套用；換版中、沒換成，
+# 這裡都還是上一版。問別的版本會落到前端的 "/"，回 200 的首頁，不是 204。
+#
+# 對外只回答「這個發布版本換好了沒」。版本號在公開的 Releases 頁本來就看得到；後端的 commit 與依賴狀態仍不公開
+# （/api/v1/health 維持 404，httproute-api.yaml）。回應沒有內容，也不在一般頁面的標頭帶版本。
+#
+# 路徑最後一段由 ../kustomization.yaml 的 replacements 從版本標籤帶入，不要手改；check-release-signal.py 驗渲染結果。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chepb-prod-release
+  namespace: chepb
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+      namespace: nginx-gateway
+      sectionName: chepb-prod-websecure
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /-/release/VERSION
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: release-204
+      backendRefs:
+        - name: chepb-frontend-active
+          group: ""
+          kind: Service
+          weight: 1
+          port: 80

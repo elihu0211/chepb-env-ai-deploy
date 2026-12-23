@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 名稱帶內容 hash：改 wireproxy.conf 會讓 pod 換版。Secret 沒有這個效果，見 deployment.yaml 的 restart-generation。
+configMapGenerator:
+  - name: chepb-ocr-vpn
+    files:
+      - wireproxy.conf
+resources:
+  - deployment.yaml
+  - service.yaml

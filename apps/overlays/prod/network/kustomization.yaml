@@ -28,6 +28,7 @@ resources:
   - allow-seaweedfs-access-egress.yaml
   - allow-litellm-access-egress.yaml
   - allow-ocr-gateway-access-egress.yaml
+  - allow-ocr-vpn-ingress.yaml
   - allow-embedding-ingress.yaml
   - allow-seaweedfs-ingress.yaml
   - allow-valkey-ingress.yaml

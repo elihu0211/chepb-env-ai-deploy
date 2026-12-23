@@ -25,7 +25,7 @@ spec:
         postgres-access: "true"
         embedding-access: "true"
         # 原檔從物件儲存讀（KbSourceStorePort）。視覺轉寫只打同 ns 的 litellm-proxy；
-        # 對網際網路的出口只有 ocr-gateway-access 那一條（辨字閘道，TCP 443）；模型與金鑰沿用 backend 的 chepb-llm-config／litellm-api-key-secret。
+        # 沒有對網際網路的出口（辨字閘道經同 ns 的 chepb-ocr-vpn）；模型與金鑰沿用 backend 的 chepb-llm-config／litellm-api-key-secret。
         seaweedfs-access: "true"
         litellm-access: "true"
         # 整頁辨字（KB_OCR_BACKEND=gateway）呼叫辨字閘道；預設 local 時不使用，標籤先掛上讓切換只是改一個值。

@@ -29,7 +29,7 @@ spec:
         seaweedfs-access: "true"
         litellm-access: "true"
         gotenberg-access: "true"
-        # 廢清書附件辨字經 Cloudflare Tunnel 呼叫辨字閘道（allow-ocr-gateway-access-egress）。
+        # 廢清書附件辨字經 chepb-ocr-vpn（WireGuard）呼叫辨字閘道（allow-ocr-gateway-access-egress）。
         ocr-gateway-access: "true"
     spec:
       # Soft（preferred）pod anti-affinity：單節點上是 no-op（preferred 不阻擋排程，

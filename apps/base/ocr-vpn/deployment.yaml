@@ -1,0 +1,94 @@
+# 叢集到辨字閘道（macos-ai-gateway）的 WireGuard 端點（D37）。wireproxy 在使用者空間跑 WireGuard：
+# 不需要 root、NET_ADMIN 或主機網卡，不碰 Cilium。閘道主機主動連進來，這裡只等連線。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chepb-ocr-vpn
+  labels:
+    app: chepb-ocr-vpn
+spec:
+  # 0：Secret chepb-ocr-vpn 還沒封裝。少了它 pod 起不來，Deployment 一直是 Progressing，會卡住整個 Application
+  # 的同步。各區在加入密文的同一個 PR 用 overlay 的 replicas 改成 1（docs/ocr-gateway-secret.md）。
+  replicas: 0
+  # 兩個 pod 會用同一把金鑰搶同一個 WireGuard 連線，所以先停舊的再起新的。
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chepb-ocr-vpn
+  template:
+    metadata:
+      labels:
+        app: chepb-ocr-vpn
+      annotations:
+        # 環境變數只在啟動時讀：重新封裝 Secret 的 PR 要把這個值加一，pod 才會換上新內容。
+        chepb.io/restart-generation: "1"
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: wireproxy
+          # 上游官方映像只有 latest 與 commit 標籤，沒有版本標籤。這是 v1.1.3 之後的 main：v1.1.3 在 Linux 6.7 以上
+          # 用不了 TCPClientTunnel（Landlock 擋掉自己的 bind，windtf/wireproxy#218），而且連不到對端時不會關閉呼叫端的
+          # 連線（#223）。上游發行含這兩項修正的版本後，改釘那個版本的 commit。
+          image: ghcr.io/windtf/wireproxy:e00074911d2e8b23bac6b74703fa1a2b522cff2b@sha256:c6c6b7dde15fa59b0bbc7a6c5a434bbfc66387eaa3d49581e61daed4c1780c4d
+          args:
+            - --config
+            - /etc/wireproxy/wireproxy.conf
+            - --info
+            - 0.0.0.0:9080
+          envFrom:
+            - secretRef:
+                name: chepb-ocr-vpn
+          ports:
+            - name: wireguard
+              containerPort: 51820
+              protocol: UDP
+            - name: gateway
+              containerPort: 4000
+              protocol: TCP
+            - name: info
+              containerPort: 9080
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          # 兩個探針都只看 wireproxy 自己活著，不看閘道主機在不在線：
+          # - 不用 /readyz（CheckAlive）：閘道主機離線時 pod 會變 not ready，Argo CD 把 Deployment 判成 Progressing，
+          #   後面的 sync wave（frontend、gotenberg）與 PostSync 都等不到，一台 Mac 關機就卡住整區的部署。
+          # - 不探 4000：每一次探測都會經 WireGuard 對閘道開一條連線。埠綁不起來時 wireproxy 會直接結束，不必另外探。
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: info
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: info
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: config
+              mountPath: /etc/wireproxy
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: chepb-ocr-vpn

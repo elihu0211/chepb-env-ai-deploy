@@ -9,7 +9,7 @@
 | [promote-prod.md](promote-prod.md) | 操作指南 | 晉升、smoke test、回退、hotfix、dry-run、疑難排解 | prod |
 | [restore-postgres.md](restore-postgres.md) | 操作指南 | 還原備份到暫時 Cluster、時間點還原、驗證 | staging、prod |
 | [reseal-prod-secret.md](reseal-prod-secret.md) | 操作指南 | 更新應用機密並在本機重新封裝 | staging、prod |
-| [ocr-gateway-secret.md](ocr-gateway-secret.md) | 操作指南 | 辨字閘道的連線機密、封裝與切換順序 | staging、prod |
+| [ocr-gateway-secret.md](ocr-gateway-secret.md) | 操作指南 | 辨字閘道的 WireGuard 連線、機密封裝與切換順序 | staging、prod |
 | [argocd-repository.md](argocd-repository.md) | 操作指南 | Argo CD 讀庫憑證、registry 憑證、輪替、換 URL | staging、prod |
 | [one-off-jobs.md](one-off-jobs.md) | 操作指南 | 手動 Job 與配套 ConfigMap 的生命週期 | staging、prod |
 | [github-settings.md](github-settings.md) | 參考 | secret、variables、ruleset、environment、倉庫設定 | 本庫 |
@@ -39,6 +39,6 @@
 | Argo CD 行為與清單結構 | D4、D7、D10、D13、D17 |
 | 應用契約與工作負載 | D8、D11、D12、D14、D15、D16、D27 |
 | 備份 | D28、D33 |
-| 辨字閘道（知識庫、廢清書附件） | D34、D36 |
+| 辨字閘道（知識庫、廢清書附件） | D34、D36、D37 |
 | 已部署元件的漏洞稽核與例外 | D35 |
 | Langfuse 儲存（ClickHouse、Valkey） | D31 |

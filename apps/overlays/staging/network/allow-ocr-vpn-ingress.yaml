@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ocr-vpn-ingress
+  namespace: chepb-staging
+spec:
+  podSelector:
+    matchLabels:
+      app: chepb-ocr-vpn
+  policyTypes:
+    - Ingress
+  ingress:
+    # 閘道主機連入的 WireGuard。不限來源：閘道主機的對外位址不固定，而且經 NodePort 進來的封包被 kube-proxy
+    # 換成節點位址，ipBlock 比對不到原本的來源。擋未授權的是 WireGuard 的金鑰。
+    # 不另開 egress：回程走同一條連線，這一端不主動連外。
+    - ports:
+        - protocol: UDP
+          port: 51820
+    - from:
+        - podSelector:
+            matchLabels:
+              ocr-gateway-access: "true"
+      ports:
+        - protocol: TCP
+          port: 4000

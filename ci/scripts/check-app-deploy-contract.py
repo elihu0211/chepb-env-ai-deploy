@@ -25,6 +25,8 @@ check-app-deploy-contract.py
   - KEDA：ScaledObject 閾值 == 每 Pod 閘門容量 × 目標使用率；查詢只指向 active backend 且含兩個飽和訊號。
   - CLI：清單裡 `python -m chepb.cli.<模組>` 指名的每個模組都在契約的 backend.cli_modules 內
     （否則 Job／CronJob 一啟動就 ModuleNotFoundError）。
+  - WAF 本體上限：測試區規則檔放寬的路徑與數值 == 契約的 backend.request_body_limits。只有測試區有 WAF，
+    引擎切成 On 之後漏改就是大檔上傳在測試區失敗、正式區正常；見 WAF_RULES。
 
 Usage（從倉庫根）：
   python3 ci/scripts/check-app-deploy-contract.py
@@ -37,9 +39,10 @@ from __future__ import annotations
 
 import functools
 import re
+import shlex
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 import _app_contract
@@ -71,6 +74,18 @@ CLI_MODULES_REQUIRED_OVERLAYS = ("apps/overlays/staging",)
 # 兩區的 backend 契約必然有一段不同（staging 已是新映像、prod 還沒晉升），若 prod 也實檢，
 # 就沒有任何順序能讓 base 同時等於兩邊：app 倉先改 → staging 紅；base 先改 → 兩邊紅；晉升也會被擋。
 POSTGRES_IMAGE_OVERLAYS: dict[str, str] = {"apps/overlays/staging": "infrastructure/overlays/staging"}
+# WAF 規則檔（app overlay → 規則檔）。正式區沒有 WAF，所以只驗測試區，不必等正式區晉升到契約帶
+# backend.request_body_limits 的映像。
+WAF_RULES: dict[str, Path] = {
+    "apps/overlays/staging": OVERLAYS / "staging" / "waf" / "REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf"
+}
+# WAF 映像預設的 SecRequestBodyLimit，不超過它的端點不需要放寬規則。這個值由 tests/waf/probe.py 的 DEFAULT_LIMIT
+# 以部署的映像實跑驗證，--selftest 比對兩處相同。
+WAF_DEFAULT_BODY_LIMIT = 13107200
+WAF_PROBE = Path("tests") / "waf" / "probe.py"
+_WAF_BODY_SETTING = re.compile(r"requestBody(?:Access|Limit)\b", re.IGNORECASE)
+# 代入契約路徑樣板的參數（`{case_id}`），才能拿去比 WAF 的正則。
+_SAMPLE_PATH_PARAM = "00000000-0000-0000-0000-000000000001"
 CNPG_GROUP = "postgresql.cnpg.io"
 POSTGRES_CLUSTER_NAME = "chepb-postgres"
 # cloudnative-pg/postgis 的浮動 tag `MM.mm-X.Y.Z-TYPE-OS`（X.Y.Z 是 PostGIS 版本）。Renovate 的 versioning 也只認
@@ -178,6 +193,105 @@ def _gateway_policies(root: Path) -> dict[str, int]:
             if max_size:
                 found[str(path.relative_to(root))] = _bytes_of(max_size)
     return found
+
+
+class WafRelaxation(NamedTuple):
+    rule_id: str
+    method: str
+    operator: str  # streq 或 rx
+    path: str
+    limit: int | None  # None＝requestBodyAccess=Off，整個不檢查本體，沒有數值可比
+
+    def covers(self, method: str, path: str) -> bool:
+        if method != self.method:
+            return False
+        return path == self.path if self.operator == "streq" else re.search(self.path, path) is not None
+
+
+def _waf_actions(directive: list[str]) -> list[str]:
+    return [action.strip() for action in directive[-1].split(",")]
+
+
+def _waf_relaxation(chain: list[list[str]]) -> WafRelaxation | None:
+    """一組串接的規則 → 放寬內容；不是預期的寫法就回 None。
+
+    ctl 只能放最後一條：ModSecurity 每比中一條就執行那條的 ctl，放前面會放寬到所有 POST。phase 2 起本體已讀完，
+    放寬無效。
+    """
+    if len(chain) != 2 or any(d[0] != "SecRule" or len(d) != 4 for d in chain):
+        return None
+    first, last = (_waf_actions(d) for d in chain)
+    conditions = {d[1]: d[2] for d in chain}
+    method = re.fullmatch(r"@streq (\S+)", conditions.get("REQUEST_METHOD", ""))
+    path = re.fullmatch(r"@(streq|rx) (\S+)", conditions.get("REQUEST_FILENAME", ""))
+    settings = [a for a in (*first, *last) if _WAF_BODY_SETTING.search(a)]
+    ctl = re.fullmatch(r"ctl:(?:requestBodyAccess=Off|requestBodyLimit=(\d+))", settings[0]) if len(settings) == 1 else None
+    if not (method and path and ctl and settings[0] in last and "phase:1" in first):
+        return None
+    rule_id = next((a.removeprefix("id:") for a in first if a.startswith("id:")), "（沒有 id）")
+    return WafRelaxation(rule_id, method[1], path[1], path[2], int(ctl[1]) if ctl[1] else None)
+
+
+def waf_relaxations(conf: str) -> tuple[list[WafRelaxation], list[str]]:
+    """規則檔裡放寬本體上限的規則，以及碰了本體上限但看不懂的規則（要報錯，略過就等於沒守）。"""
+    # Apache 先接續行、再認註解；引號內的跳脫規則與 shlex 相同。
+    lines = (line.strip() for line in conf.replace("\\\n", "").splitlines())
+    chains: list[list[list[str]]] = []
+    chained = False
+    for directive in (shlex.split(line) for line in lines if line and not line.startswith("#")):
+        if chained:
+            chains[-1].append(directive)
+        else:
+            chains.append([directive])
+        chained = "chain" in _waf_actions(directive)
+    found: list[WafRelaxation] = []
+    unknown: list[str] = []
+    for chain in chains:
+        if not any(_WAF_BODY_SETTING.search(arg) for directive in chain for arg in directive):
+            continue
+        relaxation = _waf_relaxation(chain)
+        if relaxation:
+            found.append(relaxation)
+        else:
+            unknown.append(" ".join(re.sub(r"\s+", " ", arg) for directive in chain for arg in directive))
+    return found, unknown
+
+
+def check_waf_body_limits(contract: dict[str, Any], conf: str) -> list[str]:
+    """正則裡多出來的分支看不出來：契約只列自訂上限的端點，無從得知某條路徑是否已移除。"""
+    endpoints = contract.get("backend", {}).get("request_body_limits")
+    if not endpoints:
+        return ["契約沒有 backend.request_body_limits（映像早於該欄位，或應用側漏掉）：無法驗 WAF 的本體上限"]
+    relaxations, unknown = waf_relaxations(conf)
+    errors = [
+        f"WAF 規則碰了本體上限，但寫法不是守門認得的「phase:1、REQUEST_METHOD @streq 串 REQUEST_FILENAME @streq／@rx、"
+        f"ctl 放最後一條」：{rule}"
+        for rule in unknown
+    ]
+    if not relaxations:
+        return [*errors, "WAF 規則檔解析不到任何放寬本體上限的規則：守門會空轉"]
+    used: set[WafRelaxation] = set()
+    for endpoint in endpoints:
+        method, template, expected = endpoint["method"], endpoint["path"], endpoint["max_bytes"]
+        path = re.sub(r"\{[^}]+\}", _SAMPLE_PATH_PARAM, template)
+        covering = [r for r in relaxations if r.covers(method, path)]
+        used.update(covering)
+        if not covering and expected > WAF_DEFAULT_BODY_LIMIT:
+            errors.append(
+                f"{method} {template} 的後端上限 {expected} 大於 WAF 預設 {WAF_DEFAULT_BODY_LIMIT}，WAF 卻沒有放寬規則："
+                "引擎切成 On 後，大檔會在測試區被擋下"
+            )
+        errors.extend(
+            f"WAF 規則 {r.rule_id} 的 requestBodyLimit={r.limit} 與 {method} {template} 的後端上限 {expected} 不一致"
+            for r in covering
+            if r.limit is not None and r.limit != expected
+        )
+    errors.extend(
+        f"WAF 規則 {r.rule_id} 放寬的 {r.method} {r.path} 對不到契約裡任何端點：後端已移除或改名，WAF 還放寬著"
+        for r in relaxations
+        if r not in used
+    )
+    return errors
 
 
 def check_embedding_env(contract: dict[str, Any], deployment_text: str) -> list[str]:
@@ -442,15 +556,22 @@ def run(
     root: Path,
     *,
     postgres_docs: list[dict[str, Any]] | None,
+    waf_rules: str | None,
     cli_modules_required: bool = True,
 ) -> list[str]:
-    """postgres_docs：該 overlay 資料庫所在 infra overlay 的渲染結果；None＝不實檢資料庫映像（見 POSTGRES_IMAGE_OVERLAYS）。"""
+    """postgres_docs：該 overlay 資料庫所在 infra overlay 的渲染結果；None＝不實檢資料庫映像（見 POSTGRES_IMAGE_OVERLAYS）。
+    waf_rules：該 overlay 的 WAF 規則檔內容；None＝這個 overlay 沒有 WAF（見 WAF_RULES）。
+    """
     if contract.get("schema_version") != SUPPORTED_SCHEMA:
         return [f"契約 schema_version {contract.get('schema_version')} 不是本腳本支援的 {SUPPORTED_SCHEMA}"]
     errors = check_shutdown(contract, _backend_pod_spec(_load_yaml(root / BACKEND_DEPLOYMENT)))
     scaledobject = next(d for d in _load_yaml(root / BACKEND_SCALEDOBJECT) if d.get("kind") == "ScaledObject")
     errors.extend(check_autoscaling(contract, scaledobject))
     errors.extend(check_upload_limits(contract, _gateway_policies(root)))
+    if waf_rules is None:
+        info("略過 WAF 本體上限檢查（本 overlay 不在 WAF_RULES：沒有 WAF）")
+    else:
+        errors.extend(check_waf_body_limits(contract, waf_rules))
     errors.extend(check_embedding_env(contract, (root / EMBEDDING_DEPLOYMENT).read_text(encoding="utf-8")))
     alert_rules = yaml.safe_load((root / ALERT_RULES).read_text(encoding="utf-8"))
     errors.extend(check_alert_metrics(contract, alert_rules))
@@ -494,10 +615,12 @@ def main() -> int:
             failed = True
             continue
         infra = POSTGRES_IMAGE_OVERLAYS.get(overlay)
+        waf = WAF_RULES.get(overlay)
         errors = run(
             contract,
             Path.cwd(),
             postgres_docs=rendered(infra) if infra else None,
+            waf_rules=waf.read_text(encoding="utf-8") if waf else None,
             cli_modules_required=overlay in CLI_MODULES_REQUIRED_OVERLAYS,
         )
         for err in errors:
@@ -551,13 +674,66 @@ def _selftest() -> int:
     assert check_autoscaling(contract, so("5", good_q)), "閾值不符必須擋"
     assert check_autoscaling(contract, so("4", good_q.replace("chepb-backend-active", "x"))), "缺 job 必須擋"
     assert check_autoscaling(contract, so("4", 'a_metric{job="chepb-backend-active"}')), "缺訊號必須擋"
-    assert run({**contract, "schema_version": 2}, Path.cwd(), postgres_docs=None), "未知 schema 版本必須擋"
+    assert run({**contract, "schema_version": 2}, Path.cwd(), postgres_docs=None, waf_rules=None), "未知 schema 版本必須擋"
 
     assert _bytes_of("8Gi") == 8 * 2**30 and _bytes_of("512m") == 512 * 2**20 and _bytes_of("536870912") == 536870912
     ok_policies = {"a": 536870912, "b": 512 * 2**20}
     assert check_upload_limits(contract, ok_policies) == []
     assert check_upload_limits(contract, {"a": 536870912, "b": 100 * 2**20}), "較小的閘道上限必須擋"
     assert check_upload_limits(contract, {"a": 536870912}), "找不到足夠的政策時守門空轉必須擋"
+
+    def waf_rule(rule_id: int, path: str, ctl: str, *, first: str = "phase:1", method: str = "@streq POST") -> str:
+        return (
+            f'# 註解\nSecRule REQUEST_METHOD "{method}" \\\n    "id:{rule_id},\\\n    {first},\\\n    pass,\\\n    chain"\n'
+            f'    SecRule REQUEST_FILENAME "{path}" \\\n        "{ctl}"\n\n'
+        )
+
+    def waf_errors(conf: str, *extra: dict[str, Any], limit: int = 23068672) -> list[str]:
+        endpoints = [
+            {"method": "POST", "path": "/api/big", "max_bytes": 536870912},
+            {"method": "POST", "path": "/api/cases/{case_id}/upload", "max_bytes": limit},
+            {"method": "POST", "path": "/api/small", "max_bytes": WAF_DEFAULT_BODY_LIMIT},
+            *extra,
+        ]
+        return check_waf_body_limits({"backend": {"request_body_limits": endpoints}}, conf)
+
+    waf_other = 'SecAction \\\n    "id:1,phase:1,pass,ctl:ruleRemoveByTag=attack-xss"\n'
+    waf_off = waf_rule(2, "@streq /api/big", "ctl:requestBodyAccess=Off")
+    waf_rx = "@rx ^/api/(?:x|cases/[0-9a-fA-F-]{36}/upload)$"
+    waf_limit = waf_rule(5, waf_rx, "ctl:requestBodyLimit=23068672")
+    waf_ok = waf_other + waf_off + waf_limit
+    assert waf_errors(waf_ok) == []
+
+    def assert_waf_error(errors: list[str], *expected: str) -> None:
+        assert len(errors) == len(expected), errors
+        for error, text in zip(errors, expected, strict=True):
+            assert text in error, (text, error)
+
+    assert_waf_error(waf_errors(waf_ok, limit=23068673), "requestBodyLimit=23068672 與")
+    new_endpoint = {"method": "POST", "path": "/api/new", "max_bytes": WAF_DEFAULT_BODY_LIMIT + 1}
+    assert_waf_error(waf_errors(waf_ok, new_endpoint), "POST /api/new 的後端上限")
+    assert_waf_error(waf_errors(waf_off), "沒有放寬規則")
+    assert_waf_error(waf_errors(waf_ok, {**new_endpoint, "method": "PUT", "path": "/api/big"}), "PUT /api/big 的後端上限")
+    gone = waf_rule(6, "@streq /api/gone", "ctl:requestBodyAccess=Off")
+    assert_waf_error(waf_errors(waf_ok + gone), "WAF 規則 6 放寬的 POST /api/gone 對不到")
+    commented = "".join(f"# {line}\n" for line in waf_ok.splitlines())
+    for empty in ("", waf_other, commented):
+        assert_waf_error(waf_errors(empty), "解析不到任何放寬")
+    for absent in ({}, {"request_body_limits": []}):
+        assert_waf_error(check_waf_body_limits({"backend": absent}, waf_ok), "契約沒有 backend.request_body_limits")
+    for odd in (
+        waf_rule(7, waf_rx, "ctl:requestBodyLimit=23068672", first="phase:2"),
+        waf_rule(7, waf_rx, "nolog", first="phase:1,ctl:requestBodyLimit=23068672"),
+        waf_rule(7, waf_rx, "ctl:requestBodyLimit=23068672", method="!@streq GET"),
+        waf_rule(7, "@beginsWith /api/cases", "ctl:requestBodyLimit=23068672"),
+        'SecAction "id:7,phase:1,pass,ctl:requestBodyAccess=Off"\n',
+        "SecRequestBodyLimit 23068672\n",
+    ):
+        assert_waf_error(waf_errors(waf_ok + odd), "寫法不是守門認得的")
+    probe_limit = re.search(r"^DEFAULT_LIMIT = (\d+)$", WAF_PROBE.read_text(encoding="utf-8"), re.MULTILINE)
+    assert probe_limit and int(probe_limit[1]) == WAF_DEFAULT_BODY_LIMIT, (
+        f"WAF_DEFAULT_BODY_LIMIT 必須等於 {WAF_PROBE} 以映像實跑驗證的 DEFAULT_LIMIT"
+    )
 
     assert check_embedding_env(contract, "- name: EMBEDDING_MAX_BATCH\n- name: RERANKER_ONNX_DIR") == []
     assert check_embedding_env(contract, "- name: EMBEDDING_NOPE"), "沒有欄位的 env 必須擋"

@@ -28,6 +28,8 @@ kind: Kustomization
 # 1000/1010 選號風格）；9000000-9999999 官方保留給 CRS 專案自己發布的
 # exclusion package/plugin，不適合我方站台專屬規則佔用這個區段。
 #
+# 同一檔另有稽核日誌的憑證遮蔽（id 10003、10004），理由寫在該檔。
+#
 # 名稱帶內容 hash，理由見 ../../../base/backend/kustomization.yaml 開頭。
 configMapGenerator:
   - name: chepb-waf-modsecurity-tuning

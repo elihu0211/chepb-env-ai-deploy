@@ -13,3 +13,5 @@ resources:
   - snippetsfilter-keycloak-cookie-httponly.yaml
   - httproute-keycloak.yaml
   - httproute-http-redirect.yaml
+  - httproute-release.yaml
+  - snippetsfilter-release.yaml

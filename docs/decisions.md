@@ -197,7 +197,7 @@ applies-to: staging, prod
 
 ## D18 晉升後 smoke test，退步自動回退；公網沒有版本訊號，所以固定等待後驗證
 
-- 狀態：已採用（2026-11-12）。登入與檢索兩項檢查由 D20 取代；取捨中「自動回退不退資料庫 schema」的假設由 D40 更正；其餘仍有效。
+- 狀態：已採用（2026-11-12）。登入與檢索兩項檢查由 D20 取代；取捨中「自動回退不退資料庫 schema」的假設由 D40 更正；固定等待由 D41 取代；其餘仍有效。
 - 背景：晉升的閘門都在建 tag 之前（契約實檢、container scan、MR 守門），建 tag 之後沒有任何東西驗證 prod 真的能用。能偵測壞掉的只有人事後發現；`check-staging-ready.sh` 擋的是 staging 的滾動更新，擋不到 prod 才有的問題（Keycloak、對外網域、上游服務）。
 - 決定：`promote-prod` 在同一個 job 內，建 tag 與 Release 之後驗 prod 的對外網址：前端、登入（Keycloak 本地測試帳號）、一次檢索、一次公民問答。**回退只在「退步」時觸發**：同一項檢查在建 tag 之前通過、之後失敗；晉升前就失敗的項目標為既有故障，不回退（回退修不好 LLM 上游被封鎖或沒設帳號這類問題，只會把一次無辜的發版退掉）。回退直接呼叫既有的 `rollback-prod.sh`，行為與手動按沒有差別。放在同一個 job：`CI_JOB_TOKEN` 是按下 Run 的人（Maintainer），能建 protected tag；接在後面的自動 job 用的是 pipeline 建立者，建不了（同 `.promote-prod` 的註解）。
 - 為什麼沒有「等到新版出現」：CI 在 pull 模式下沒有叢集存取，而 `/api/v1/health` 經公網一律 404（它未經認證就回 commit 與依賴狀態，2026-09-03 刻意擋掉）。為了驗證重開它，等於為了一個 CI 檢查放寬安全決定。所以改成固定等待（預設 7 分鐘，涵蓋 Argo CD 輪詢、同步、滾動更新）再在窗口內重試。
@@ -229,7 +229,7 @@ applies-to: staging, prod
 
 ## D20 smoke test 只驗不需帳號的公開端點：不登入、不驗檢索、不讀版本訊號
 
-- 狀態：已採用（2026-11-12）；取代 D18 的 `login`、`retrieval` 檢查與 D19 的 `X-Build-Commit` 嚴格模式
+- 狀態：已採用（2026-11-12）；取代 D18 的 `login`、`retrieval` 檢查與 D19 的 `X-Build-Commit` 嚴格模式。「新版接手只靠固定等待」由 D41 取代
 - 背景：D18 要一個 prod 專用測試帳號與 `SMOKE_USER`、`SMOKE_PASSWORD` 兩個 CI 變數。帳號與變數從未建立，也決定不會建立。結果是 `login`、`retrieval` 每次晉升前後都失敗，被判為既有故障，`promote-prod` 每次以 exit 3 結束、pipeline 標「有警告」（prod/v0.90.0 的晉升即如此）。`version` 的訊號是登入後 `/api/v1/auth/me` 的 `X-Build-Commit`，沒登入也讀不到。三項檢查永遠失敗，既驗不到東西，也因為 baseline 同樣失敗而永遠不可能判成退步。
 - 決定：移除 `login`、`retrieval`、`version` 三項檢查與只為它們存在的程式（登入表單解析、cookie、`revision` 與 `supports-version` 子命令、嚴格模式及其窗口變數 `SMOKE_STRICT_*`、`SMOKE_USER`、`SMOKE_PASSWORD`、`SMOKE_DEPT_CODE`、`SMOKE_RETRIEVAL_QUERY`）。smoke test 只驗 `frontend` 與 `qa`，兩者都是公開端點。新版接手只靠固定等待。其餘不變：退步才回退、既有故障不回退、exit 3 保留給 `qa` 這類晉升前就壞的項目。
 - 取捨：
@@ -632,3 +632,29 @@ applies-to: staging, prod
   - **回退時自動 `alembic downgrade`**：新版還在服務就改掉它的 schema，`downgrade()` 也可能丟資料。
   - **`alembic stamp` 回舊的 revision**：版本紀錄與實際 schema 不符，下次晉升會重跑已套用的 migration。
   - **由 `alembic` 的錯誤訊息判斷資料庫較新**：訊息一改就失效，而且要等到回退時才知道。
+
+## D41 smoke test 等叢集公布「這一版換好了」才開始驗；等不到就報未驗證
+
+- 狀態：已採用（2026-12-24）；取代 D18、D20 的固定等待
+- 背景：D18 固定等 7 分鐘再驗。D32 之後，換版前要先把映像拉進節點，實際換版遠晚於 7 分鐘。`prod/v0.144.0`（UTC）：22:34:01 建 tag，22:38:01 Argo CD 開始同步，約 22:41 smoke test 第一輪就全過、run 結束，22:50:43 後端與 Keycloak 才開始換，22:53:38 才全部是新版。測到的是舊版，自動回退對新版沒有作用。`prod/v0.142.0`、`prod/v0.143.0` 也是 run 成功後 14 到 18 分鐘才換版。事後在換版後手動補測，結果正常。
+- 決定：
+  1. 同步的最後一步由叢集自己確認。PostSync Job `chepb-rollout-verify` 以 `kubectl rollout status` 檢查後端、前端與 Keycloak；通過後，下一個 wave 才套用 HTTPRoute，由閘道對 `/-/release/<版本>` 回 204。版本取自 D9 的標籤，不另寫一份。
+  2. `promote-prod` 等到這次的版本回 204 才開始檢查，最多一小時。前端對任何路徑都回 200，所以只認 204。
+  3. 等不到仍跑檢查：換到一半壞掉時要能回退，所以退步照樣回退。沒有退步也不算通過，以 exit 5 紅燈回報「未驗證到新版」，不回退：多半只是映像還沒拉完，舊版服務正常，退掉只會白費這次晉升。
+  4. 自動回退後的複驗也等被回到的版本換好。
+  5. 部署門禁 `check-release-signal.py` 驗渲染結果：wave 順序、路徑、版本，以及 Job 的檢查對象與權限。這些跑掉時建置照樣成功，但訊號會提早出現或永遠不出現。
+- 為什麼要 Job，不只靠 wave 順序：Argo CD 進下一個 wave 前會等前一個 wave 健康，但只算這次同步有處理的資源。`ApplyOutOfSyncOnly` 之下，失敗後的重試會略過已套用的資源，不看它的健康。前端的滾動更新卡住十分鐘後，第一輪同步失敗，重試就會略過它，一路走到最後（讀 Argo CD v3.5 的 `sync_context.go` 確認，未在叢集重現）。
+- 對外多說了什麼：任何人猜中版本號，就知道那一版換好了沒。版本號與各版映像本來就在公開的 Releases 頁；後端的 commit、環境名稱與依賴狀態仍不公開，`/api/v1/health` 維持 404（D18、D20 的理由不變）。
+- 取捨：
+  - `promote-prod` 要跑到換版完成，通常多十幾分鐘；期間 `rollback-prod` 會排隊，要先取消這個 run。
+  - 滾動更新沒完成時，同步現在會標成失敗並重試，每次重試都重跑 Keycloak 的兩個設定 Job（冪等）。之前是重試一次就顯示成功。
+  - 只確認三個工作負載，其他的不影響 smoke test 的兩項檢查。
+  - staging 也跑這個 Job，讓權限與網路規則先在 staging 驗過；公布用的 HTTPRoute 只有正式區有。
+  - 第一次帶上這項改動的晉升若自動回退，舊版還沒有這個路徑，複驗會報「未驗證到回退後的版本」。
+- 被否決：
+  - **把固定等待加長**：下載時間隨連線變動，慢的時候要跨好幾輪同步（D32）；任何固定值不是太早就是白等，而且仍分不出新舊版。
+  - **比對前端的 `/version.json`**：前端映像沒變的晉升不會改變它，前端換了也不代表後端換了。
+  - **後端在公開回應帶版本，或重開 `/api/v1/health`**：公開後端版本，要改程式碼庫；理由同 D18、D20。
+  - **由 Argo CD 通知回寫 GitHub commit status**：叢集內要放一把能寫本庫的憑證，違反 D22，而且要改平台庫。
+  - **正式區拿掉 `ApplyOutOfSyncOnly`**：重試就會看全部資源的健康，可以不用 Job；但它改變整個 Application 每次同步的行為，影響比多一個 Job 大。
+  - **等不到就當退步並回退**（D19 的作法）：D32 之後，等不到多半是下載慢，不是新版壞。

@@ -32,9 +32,12 @@ sequenceDiagram
     W->>G: atomic push main 與 tag
     G-->>A: 新的最高版本 tag
     W->>G: 建 GitHub Release
-    W->>A: 等待後 smoke test
+    A->>A: 拉映像、滾動更新、確認換好
+    W->>A: 等新版換好，再跑 smoke test
     alt 退步
         W->>G: 建回退 tag
+    else 等不到新版換好
+        W-->>P: 紅燈：未驗證到新版
     else 通過
         W-->>P: 完成
     end
@@ -49,7 +52,7 @@ sequenceDiagram
 | 晉升 commit | 以最新 `main` 寫入 `images:` 與版本標籤，在 job 內跑 `validate-kustomize.sh` 與 `run-deploy-gates.sh` | 停止，prod 不變 |
 | 推送 | `main` 與 tag 一次 atomic push；`main` 已前進就從新的 `main` 重做並重驗（次數有上限） | 停止，prod 不變 |
 | Release | 記錄上一版、來源 commit、映像 digest、欄位型態提醒 | 只警告 |
-| smoke test | 見[晉升後 smoke test 與自動回退](#晉升後-smoke-test-與自動回退) | 自動回退 |
+| smoke test | 等新版換好才驗，見[晉升後 smoke test 與自動回退](#晉升後-smoke-test-與自動回退) | 退步就自動回退；等不到新版就紅燈 |
 
 晉升 commit 直接進 `main`，`GITHUB_TOKEN` 推的 commit 不觸發 `ci`，所以 job 內的門禁就是它的驗證。
 
@@ -129,7 +132,9 @@ kubectl --context twcc-prod -n argocd get application chepb-root chepb-apps-prod
 
 ## 晉升後 smoke test 與自動回退
 
-實作：[`smoke_prod.py`](../ci/release/smoke_prod.py)（檢查與判定）、[`verify-prod-promotion.sh`](../ci/release/verify-prod-promotion.sh)（時序與回退）。理由見 [D18、D20](decisions.md)。
+實作：[`smoke_prod.py`](../ci/release/smoke_prod.py)（檢查與判定）、[`verify-prod-promotion.sh`](../ci/release/verify-prod-promotion.sh)（時序與回退）。理由見 [D18、D20、D41](decisions.md)。
+
+檢查之前先等新版換好：Argo CD 同步的最後，叢集內的 Job（[`rollout-verify`](../apps/base/rollout-verify/job.yaml)）確認後端、前端與 Keycloak 都已換版，閘道才對 `GET /-/release/<版本>` 回 204（[`httproute-release.yaml`](../apps/overlays/prod/gateway/httproute-release.yaml)）。換版前要先把映像拉進節點，從建 tag 到換好常要十幾二十分鐘。
 
 | 檢查 | 請求 | 通過條件 |
 |------|------|----------|
@@ -142,10 +147,12 @@ config:
   look: neo
 ---
 flowchart TD
-    after["晉升後：等待同步，在時間窗內重試"] --> all{"全部通過？"}
+    wait["等新版換好，有時限"] --> after["在時間窗內重試檢查"] --> reg{"基準通過、現在失敗？"}
+    reg -->|"否"| seen{"等到新版換好了？"}
+    seen -->|"否"| e5["exit 5，未驗證到新版"]
+    seen -->|"是"| all{"全部通過？"}
     all -->|"是"| e0["exit 0"]
-    all -->|"否"| reg{"基準通過、現在失敗？"}
-    reg -->|"否，晉升前就壞"| e3["exit 3，保留新版"]
+    all -->|"否，晉升前就壞"| e3["exit 3，保留新版"]
     reg -->|"是"| auto{"auto_rollback？"}
     auto -->|"否"| e1["exit 1"]
     auto -->|"是"| mig{"舊版接得上資料庫？"}
@@ -162,21 +169,51 @@ flowchart TD
 | 2 | 回退失敗，或 smoke test 沒有產出結果 | 立刻執行 `rollback-prod` |
 | 3 | 無退步，但有晉升前就失敗的項目 | 修既有故障；新版未在這些項目上驗證 |
 | 4 | 退步，但回退會跨過舊版接不上的 migration，所以沒有回退 | [回退跨過 migration](#回退跨過-migration) |
+| 5 | 時限內沒等到新版換好；檢查沒有退步，但測到的可能是舊版，也沒有回退 | [未驗證到新版](#未驗證到新版) |
 
 | 設定 | 作用 |
 |------|------|
 | repository variable `SMOKE_QA_QUESTION` | 問答題目 |
 | repository variable `SMOKE_QA_TIMEOUT` | 問答逾時秒數 |
-| 時序變數 `SMOKE_*_SECONDS` | 等待、重試窗與間隔；預設值在 `verify-prod-promotion.sh` |
+| 時序變數 `SMOKE_*_SECONDS` | 等新版換好的時限、重試窗與間隔；預設值在 `verify-prod-promotion.sh` |
 
 結果檔 `smoke-*.json` 在 run 的 artifact `promote`。`qa` 是真實的 LLM 請求，受公民問答限流；User-Agent 為 `chepb-release-smoke/1.0`，可在日誌與 Langfuse 過濾。
 
-**限制**：公網沒有版本訊號。滾動更新卡住、舊 pod 仍在服務時，smoke test 驗到舊版而通過；靠執行前的 staging 就緒檢查與執行後的 Application 狀態補足。
+限制：
+
+- 等待期間 `promote-prod` 佔著 `production` 的 concurrency group，`rollback-prod` 會排隊。要立刻手動回退，先取消這個 run。
+- 新版卡在滾動更新時，Argo CD 要等這次同步結束才會改追回退 tag（後端最久一小時）。急的話先執行 `argocd app terminate-op chepb-apps-prod`。
+- 只確認後端、前端與 Keycloak 換好。解析 worker、embedding 等其他工作負載看 Application 狀態。
 
 對 staging 試跑檢查：
 
 ```bash
 python3 ci/release/smoke_prod.py run --out smoke.json --base-url <網址>
+```
+
+### 未驗證到新版
+
+prod 可能還在換版，也可能卡住。先看這次同步停在哪裡：
+
+```bash
+kubectl --context twcc-prod -n argocd get application chepb-apps-prod -o jsonpath='{.status.operationState.phase}{"  "}{.status.operationState.message}{"\n"}'
+```
+
+| 狀態 | 意義 | 處置 |
+|------|------|------|
+| `Running`，等 `chepb-prefetch-images` | 映像還在下載，舊版照常服務 | 等它完成，再補驗 |
+| `Running`，等 Deployment 或 StatefulSet | 滾動更新中，或新 pod 起不來 | 看該 pod 的事件與 log；起不來就執行 `rollback-prod` |
+| `Failed`，`chepb-rollout-verify` 未成功 | 後端、前端或 Keycloak 沒換完；會自動重試 | 看該 Job 的 log 指出哪一個，同上 |
+| `Succeeded` | 已換好，只是超過時限 | 補驗 |
+
+補驗只打公網。它不會自動回退，失敗就執行 `rollback-prod`：
+
+```bash
+uv run --no-project --with pyyaml python ci/release/smoke_prod.py wait-release --release vX.Y.Z --timeout 3600
+```
+
+```bash
+uv run --no-project --with pyyaml python ci/release/smoke_prod.py run --out smoke.json --attempts 5
 ```
 
 ## 回退
@@ -314,6 +351,7 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 | 推送被拒且 `main` 沒有前進 | ruleset 要求 PR 或必要檢查，或寫入權限被政策限制 | 依 [github-settings.md](github-settings.md) 修正 |
 | `main` 一直前進，重試用完 | Image Updater 持續寫入 | 稍後重跑 |
 | 推送被拒，tag 已存在 | 有人建了更高版本 | 確認該 tag 是預期的，重跑 |
+| `未驗證到新版`（exit 5） | 時限內沒換好版 | [未驗證到新版](#未驗證到新版) |
 | `qa` 失敗 | `RUN_ERROR` 為上游逾時或斷路器；`429` 為限流 | 修上游，或稍後再試 |
 | 有 tag、沒有 Release | Release 建立失敗 | `gh release create <tag> --verify-tag --notes-file <檔案>` |
 | Argo CD 沒換版 | tag 名稱不是 `prod/vX.Y.Z` | `argocd app get chepb-apps-prod` 看解析到的 revision |

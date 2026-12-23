@@ -1,0 +1,33 @@
+# 只讀三個工作負載的滾動更新狀態。list／watch 也受 resourceNames 限制：rollout status 以 metadata.name
+# 的 field selector 查詢，符合 Kubernetes 對具名 list／watch 的授權條件。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: chepb-rollout-verify
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chepb-rollout-verify
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["chepb-backend", "chepb-frontend"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: ["chepb-keycloak"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: chepb-rollout-verify
+subjects:
+  - kind: ServiceAccount
+    name: chepb-rollout-verify
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: chepb-rollout-verify

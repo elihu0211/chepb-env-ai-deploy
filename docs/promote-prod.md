@@ -44,7 +44,7 @@ sequenceDiagram
 |------|------|--------|
 | `ci` | 對要發的 commit 跑與 PR 相同的完整檢查 | 停止，prod 不變 |
 | 準備 | staging 的 tag 解析成 `<tag>@<digest>`（整個 run 只解析一次）；映像與 prod 讀取的目錄都沒變就結束 | 停止，prod 不變 |
-| 契約實檢 | 清單是否滿足要發的 backend 映像 | 停止，prod 不變 |
+| 契約實檢 | 清單是否滿足要發的 backend 映像；映像是否包含 prod 已套用的 migration，並列出這次新增的 | 停止，prod 不變 |
 | 基準 | 記錄 prod 現況的 smoke test 結果 | 不阻擋 |
 | 晉升 commit | 以最新 `main` 寫入 `images:` 與版本標籤，在 job 內跑 `validate-kustomize.sh` 與 `run-deploy-gates.sh` | 停止，prod 不變 |
 | 推送 | `main` 與 tag 一次 atomic push；`main` 已前進就從新的 `main` 重做並重驗（次數有上限） | 停止，prod 不變 |
@@ -89,7 +89,8 @@ tag 不移動、不刪除、不重用。規則實作在 [`prod_tags.py`](../ci/r
 | 要發的清單通過檢查 | `main` 上最近合併的 PR `ci-ok` 為綠 |
 | 要發的映像 | `apps/overlays/staging/kustomization.yaml` 的 `images:` |
 | 映像通過掃描 | 程式碼庫 `main` 最新的 `ci` run 全綠（含 `build / container-scan`） |
-| 是否含不可逆的資料庫遷移 | 有就先做備份並取消 `auto_rollback`（[回退安全](#回退安全)） |
+| 是否含破壞性 migration | [dry-run](#dry-run) 的 log 會列出；有就先確認備份，退步時不會自動回退（[回退安全](#回退安全)） |
+| 是否含第三方元件的不可逆遷移 | 有就先確認備份並取消 `auto_rollback`（[回退安全](#回退安全)） |
 | 是否含欄位型態變更 | 見[欄位型態變更](#欄位型態變更)；可先做 [dry-run](#dry-run) |
 
 ### 執行
@@ -147,7 +148,9 @@ flowchart TD
     reg -->|"否，晉升前就壞"| e3["exit 3，保留新版"]
     reg -->|"是"| auto{"auto_rollback？"}
     auto -->|"否"| e1["exit 1"]
-    auto -->|"是"| rb["回到晉升前的 tag"]
+    auto -->|"是"| mig{"舊版接得上資料庫？"}
+    mig -->|"否"| e4["exit 4，保留新版，立刻人工處理"]
+    mig -->|"是"| rb["回到晉升前的 tag"]
     rb -->|"成功"| e1
     rb -->|"失敗"| e2["exit 2，立刻人工處理"]
 ```
@@ -158,6 +161,7 @@ flowchart TD
 | 1 | 退步；已回退，或已關閉自動回退 | 查 run log 的退步項目，修好再晉升 |
 | 2 | 回退失敗，或 smoke test 沒有產出結果 | 立刻執行 `rollback-prod` |
 | 3 | 無退步，但有晉升前就失敗的項目 | 修既有故障；新版未在這些項目上驗證 |
+| 4 | 退步，但回退會跨過舊版接不上的 migration，所以沒有回退 | [回退跨過 migration](#回退跨過-migration) |
 
 | 設定 | 作用 |
 |------|------|
@@ -193,7 +197,7 @@ flowchart LR
 | 步驟 | 做法 |
 |------|------|
 | 1. 看現有版本 | `git ls-remote --tags origin 'refs/tags/prod/v*'` |
-| 2. 試算 | Actions → `rollback-prod`，勾 `dry_run`；核對將建的 tag 與目標 |
+| 2. 試算 | Actions → `rollback-prod`，勾 `dry_run`；核對將建的 tag 與目標，以及能不能跨過 migration |
 | 3. 確認舊映像還在 | `git show <目標 tag>:apps/overlays/prod/kustomization.yaml`，每個 digest 可用 `crane digest` 取得 |
 | 4. 執行 | 取消 `dry_run`，核准 |
 | 5. 驗證 | 同[完成後驗證](#完成後驗證) |
@@ -203,16 +207,43 @@ flowchart LR
 | 留空 | 目前內容所屬晉升的前一次晉升（含 hotfix）；連按兩次就再往前一版 |
 | `prod/vX.Y.Z` | 指定版本 |
 
-回退不重跑掃描與門禁（回到的是發過的內容），並建對應的 GitHub Release。workflow 無法使用時，可在目標 commit 手動建更高版號的 tag 並推送。
+`db_revision` 平常留空，只在[由人降過資料庫](#回退跨過-migration)之後填。
+
+回退不重跑掃描與門禁（回到的是發過的內容），並建對應的 GitHub Release。workflow 無法使用時，可在目標 commit 手動建更高版號的 tag 並推送；這樣不會比對 migration，先自己確認。
 
 ### 回退安全
 
-回退只退映像與清單，**資料庫不退**。程式碼庫的 migration 採 expand/contract，舊程式可跑在新 schema 上。下列情況前提不成立，晉升時取消 `auto_rollback`，並先確認有可還原的備份（[restore-postgres.md](restore-postgres.md)）：
+回退只退映像與清單，**資料庫不退**。`rollback-prod` 與自動回退在建 tag 之前，先比對目標版本與 prod 已套用的 migration（[`migration_gate.py`](../ci/release/migration_gate.py)，[D40](decisions.md)）：
 
-| 情況 | 原因 |
+| 回退會跨過 | 結果 |
+|------------|------|
+| 沒有 migration | 照常回退 |
+| 只新增的 migration | 照常回退；舊版不升級資料庫，直接跑在較新的 schema 上 |
+| 破壞性 migration（檔內標了 `expand-contract-exempt`） | 擋下，不建 tag |
+| 任何 migration，而目標版本還沒有 `run_migrations.py`（`prod/v0.143.0` 與更早） | 擋下，不建 tag：這些版本遇到較新的資料庫起不來，舊 tag 也改不了 |
+
+比對不到的情況要由人判斷：
+
+| 情況 | 處置 |
 |------|------|
-| 破壞性 migration（標了 `expand-contract-exempt`） | 舊程式讀不了新 schema |
-| 第三方元件的資料庫遷移（如 Keycloak 升版，[D27](decisions.md)） | 只能往前，退版要一併還原資料庫 |
+| 第三方元件的資料庫遷移（如 Keycloak 升版，[D27](decisions.md)） | 只能往前，退版要一併還原資料庫。晉升時取消 `auto_rollback`，並先確認有可還原的備份（[restore-postgres.md](restore-postgres.md)） |
+| migration 用原生 SQL 刪改結構，卻沒有標記 | 程式碼庫的檢查看不到原生 SQL，審查時要求補標記 |
+
+### 回退跨過 migration
+
+被擋下時 prod 沒有變。能往前修就晉升修正版，不要降資料庫；一定要回退才照下表做。降版只能用目前（較新）的映像執行，舊映像沒有那幾支 migration 的檔案。
+
+| 步驟 | 做法 |
+|------|------|
+| 1. 讀 migration | 錯誤訊息列出會跨過的 revision 與要降到哪一版。在程式碼庫讀它們的 `downgrade()`：哪些資料回不來、新版程式在降版後還能不能服務 |
+| 2. 備份 | 確認有可還原的備份（[restore-postgres.md](restore-postgres.md)） |
+| 3. 降版 | 執行下方指令；用 session 連線，交易層的連線池不能跑 migration |
+| 4. 回退 | 立刻執行 `rollback-prod`，`db_revision` 填降到的 revision。中間若有新版 pod 重啟，會把 migration 再套用一次，要從步驟 3 重來 |
+
+```bash
+kubectl --context twcc-prod -n chepb exec deploy/chepb-backend -c backend -- \
+  sh -c 'DATABASE_URL="$DATABASE_SESSION_URL" alembic downgrade <revision>'
+```
 
 ## hotfix
 
@@ -266,7 +297,7 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 | 項目 | `promote-prod` | `rollback-prod` |
 |------|----------------|-----------------|
 | 需要核准 | 否 | 否 |
-| 執行內容 | `ci`、digest 解析、契約實檢、基準、晉升 commit 與門禁、`git push --dry-run` | 計算目標 |
+| 執行內容 | `ci`、digest 解析、契約實檢、基準、晉升 commit 與門禁、`git push --dry-run` | 計算目標、比對 migration |
 | 輸出 | 將推送的 diff、tag、Release 內容 | 將建的 tag、commit、版本標籤 |
 | 寫入 | 無 | 無 |
 
@@ -275,6 +306,9 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 | 症狀 | 原因 | 處置 |
 |------|------|------|
 | 契約實檢失敗 | 清單不滿足新 backend 映像 | 先合併修清單的 PR，再晉升 |
+| `缺少正式區已套用的 revision` | 程式碼庫刪掉或改名了 prod 已套用的 migration | 補回檔案；要撤銷就新增一支反向的 migration，再晉升 |
+| `回退會跨過 … 支 migration` | 目標版本接不上 prod 現在的資料庫 | [回退跨過 migration](#回退跨過-migration) |
+| `無法比對 migration` | 讀不到 backend 映像，或 `GHCR_TOKEN` 無讀權 | 確認 token 與映像還在，重跑 |
 | 解析 digest 失敗 | tag 不在 registry，或 `GHCR_TOKEN` 無讀權 | 確認 token；等 Image Updater 換到存在的 tag |
 | 晉升 commit 的門禁失敗 | `main` 的清單與要發的映像不相容 | 依 `run-deploy-gates` 輸出修正後重跑 |
 | 推送被拒且 `main` 沒有前進 | ruleset 要求 PR 或必要檢查，或寫入權限被政策限制 | 依 [github-settings.md](github-settings.md) 修正 |

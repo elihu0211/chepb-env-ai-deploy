@@ -22,10 +22,11 @@ on:
         description: dry-run：只驗證並印出將推送的 diff 與將建的 tag；不推送、不建 tag、不留部署紀錄
         type: boolean
         default: false
-      # 回退只退映像與清單，資料庫不退。晉升含「不可逆的資料庫遷移」（破壞性 migration、Keycloak 升版）時要取消勾選：
-      # 否則 smoke test 一退步，自動回退會把舊版放回已遷移的資料庫，可能起不來（docs/promote-prod.md「回退安全」）。
+      # 回退只退映像與清單，資料庫不退。應用自己的 migration 由回退前的比對把關（跨過破壞性的就不回退，D40）；
+      # 第三方元件的不可逆遷移（Keycloak 升版）比對不到，含它時要取消勾選，否則自動回退會把舊版放回已遷移的
+      # 資料庫，可能起不來（docs/promote-prod.md「回退安全」）。
       auto_rollback:
-        description: smoke test 退步時自動回退映像與清單（資料庫不退；含不可逆的資料庫遷移時取消勾選）
+        description: smoke test 退步時自動回退映像與清單（資料庫不退；含第三方元件的不可逆遷移時取消勾選）
         type: boolean
         default: true
 
@@ -95,11 +96,12 @@ jobs:
           SMOKE_QA_TIMEOUT: ${{ vars.SMOKE_QA_TIMEOUT }}
         run: bash ci/release/publish-prod-promotion.sh
 
-      # 晉升後 smoke test，退步就自動回退；這個 step 的 exit code 見 docs/promote-prod.md（1 退步、2 回退失敗、3 既有故障）。
+      # 晉升後 smoke test，退步就自動回退；這個 step 的 exit code 見 docs/promote-prod.md（1 退步、2 回退失敗、3 既有故障、4 回退被 migration 擋下）。
       - name: 晉升後 smoke test
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || github.token }}
           SMOKE_AUTO_ROLLBACK: ${{ inputs.auto_rollback }}
           SMOKE_QA_QUESTION: ${{ vars.SMOKE_QA_QUESTION }}
           SMOKE_QA_TIMEOUT: ${{ vars.SMOKE_QA_TIMEOUT }}

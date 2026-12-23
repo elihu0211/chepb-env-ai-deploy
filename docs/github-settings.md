@@ -25,7 +25,7 @@ flowchart LR
     rel --> t2
 ```
 
-`rollback-prod` 不需要 `GHCR_TOKEN`。不使用 GitHub App 或其他自訂 secret（[D22](decisions.md)）。
+`rollback-prod` 用 `GHCR_TOKEN` 讀 backend 映像的 migration（[D40](decisions.md)）。不使用 GitHub App 或其他自訂 secret（[D22](decisions.md)）。
 
 ## 觸發
 
@@ -37,7 +37,7 @@ Settings → Secrets and variables → Actions。
 
 | 名稱 | 類型 | 必要 | 內容 | 缺少時 |
 |------|------|------|------|--------|
-| `GHCR_TOKEN` | secret | 是 | classic PAT，`read:packages`，可讀 `ghcr.io/kmenv/chepb-env-ai/*` | 契約與 digest 守門失敗，無法晉升 |
+| `GHCR_TOKEN` | secret | 是 | classic PAT，`read:packages`，可讀 `ghcr.io/kmenv/chepb-env-ai/*` | 契約與 digest 守門失敗，無法晉升、回退 |
 | `PROMOTERS` | variable | 擁有者以外要發版時 | JSON 陣列，例 `["alice","bob"]` | 只有擁有者能晉升、回退 |
 | `SMOKE_QA_QUESTION` | variable | 否 | smoke test 問題 | 用程式預設 |
 | `SMOKE_QA_TIMEOUT` | variable | 否 | 問答逾時秒數 | 用程式預設 |

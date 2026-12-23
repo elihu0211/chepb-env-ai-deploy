@@ -77,7 +77,7 @@ flowchart TD
 | `ci/schemas/` | kubeconform 的本地 schema（[說明](ci/schemas/README.md)） |
 | `.github/workflows/` | CI、映像稽核、晉升、回退 |
 | `tests/prometheus-rules/` | 告警規則單元測試 |
-| `tests/waf/` | 測試區 WAF：稽核日誌不含登入憑證、廢清書上傳的本體上限（以部署的映像實跑，需要 docker） |
+| `tests/waf/` | 測試區 WAF：稽核日誌不含登入憑證、上傳的本體上限與暫存檔清理（以部署的映像實跑，需要 docker） |
 | `scripts/` | 人在本機執行的維運腳本 |
 | `docs/` | 操作指南、參考與決策紀錄 |
 

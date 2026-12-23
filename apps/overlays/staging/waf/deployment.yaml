@@ -69,7 +69,13 @@ spec:
           # ⚠ owasp/modsecurity-crs 沒有不帶日期的 rolling tag：官方 tag 一律是
           # `<CRS版本>-apache-<date>`，`4-apache` 這種字面值不存在，寫了會
           # ImagePullBackOff。升版時到 Docker Hub 取新的帶日期 tag 與其 digest。
-          image: docker.io/owasp/modsecurity-crs:4.31.0-apache-202612090212@sha256:25128110a6000b4b8bc4990ee6cd6b3052f5454d947de9447a99b5c12f96e011
+          #
+          # 不得降到 ModSecurity 2.9.17 以前的映像（版本見映像 history 的 MODSEC2_VERSION）。更早的版本遇到
+          # 沒收完的 multipart 檔案（超過本體上限、傳到一半斷線），會在 /tmp/modsecurity/tmp 留下暫存檔，沒有
+          # 人清；未登入的請求也會觸發，單節點測試機的磁碟可以被慢慢塞滿。上游在 2.9.17 修好。
+          # 沒有另外用 emptyDir 的 sizeLimit 或 ephemeral-storage 限住：額滿時 kubelet 會驅逐 pod、/api 跟著
+          # 中斷，等於讓未登入的人用上傳把測試區打斷。不留檔由 tests/waf/run.sh 以這張映像實跑確認。
+          image: docker.io/owasp/modsecurity-crs:4.32.0-apache-202612220412@sha256:99e897a125017937227ff8ecbae4310aa63638a5e2bad36aab060cbb1edb2230
           env:
             - name: SERVERNAME
               value: chepb-staging-waf

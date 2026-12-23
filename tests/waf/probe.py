@@ -8,6 +8,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -34,17 +35,19 @@ CASES = {
     "attack-other-cookie": (f"x=<script>alert(1)</script>; access_token={MARK}", BEARER, 401, "REQUEST_COOKIES:x"),
 }
 
-# (路徑, 檔案大小, 是否該到後端)。廢清書的兩條上傳路徑收得下 20 MiB 的檔案，但仍有上限；其他路徑維持映像預設的
-# 12.5 MiB。
+# (路徑, 檔案大小, 超過的本體上限)。廢清書的兩條上傳路徑收得下 20 MiB 的檔案，但仍有上限；其他路徑維持映像預設的
+# 12.5 MiB。引擎是 DetectionOnly，超過上限也要完整到後端，只在日誌記下超過哪個上限；切成 On 時改為期望 413。
 MIB = 2**20
+WASTE_REVIEW_LIMIT = 23068672
+DEFAULT_LIMIT = 13107200
 RECOGNITION = "/api/v1/waste-review/recognition/cases"
 ATTACHMENT = "/api/v1/waste-review/cases/00000000-0000-0000-0000-000000000001/attachments/upload"
 UPLOADS = [
-    (RECOGNITION, 20 * MIB, True),
-    (ATTACHMENT, 20 * MIB, True),
-    (RECOGNITION, 23 * MIB, False),
-    (ATTACHMENT, 23 * MIB, False),
-    ("/api/v1/waste-review/cases", 13 * MIB, False),
+    (RECOGNITION, 20 * MIB, None),
+    (ATTACHMENT, 20 * MIB, None),
+    (RECOGNITION, 23 * MIB, WASTE_REVIEW_LIMIT),
+    (ATTACHMENT, 23 * MIB, WASTE_REVIEW_LIMIT),
+    ("/api/v1/waste-review/cases", 13 * MIB, DEFAULT_LIMIT),
 ]
 
 
@@ -117,26 +120,36 @@ def send(host):
 
 def upload(host):
     wrong = []
-    for path, size, reaches_backend in UPLOADS:
+    for index, (path, size, _) in enumerate(UPLOADS):
         body = (
             b'--x\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n'
             b"Content-Type: application/pdf\r\n\r\n" + bytes(size) + b"\r\n--x--\r\n"
         )
-        headers = {"Host": "waf.example.test", "Content-Type": "multipart/form-data; boundary=x"}
+        headers = {
+            "Host": "waf.example.test",
+            "Content-Type": "multipart/form-data; boundary=x",
+            "X-Upload": str(index),
+        }
         conn = http.client.HTTPConnection(host, 8080, timeout=30)
         try:
             conn.request("POST", path, body, headers)
             response = conn.getresponse()
             status, received = response.status, response.getheader("X-Received")
-        except OSError as error:  # WAF 拒收時可能沒等本體送完就斷線
+        except OSError as error:
             status, received = error, None
         conn.close()
-        if received != (str(len(body)) if reaches_backend else None):
-            want = "該完整到後端" if reaches_backend else "該被 WAF 擋下"
-            wrong.append(f"{path} {size // MIB} MiB：{want}，實際 {status}，後端收到 {received}")
+        if received != str(len(body)):
+            wrong.append(f"{path} {size // MIB} MiB：該完整到後端，實際 {status}，後端收到 {received}")
+    # 傳到一半就斷線。WAF 收到的檔案同樣不完整，run.sh 確認它也不留在容器裡。
+    conn = http.client.HTTPConnection(host, 8080, timeout=30)
+    conn.putrequest("POST", ATTACHMENT)
+    conn.putheader("Content-Type", "multipart/form-data; boundary=x")
+    conn.putheader("Content-Length", str(len(body)))
+    conn.endheaders(body[: 5 * MIB])
+    conn.close()
     if wrong:
-        sys.exit("\n".join(["✗ WAF 上傳上限", *wrong]))
-    print(f"✓ {len(UPLOADS)} 個上傳請求，該收的完整到後端，該擋的都擋下")
+        sys.exit("\n".join(["✗ WAF 上傳", *wrong]))
+    print(f"✓ {len(UPLOADS)} 個上傳請求都完整到後端")
 
 
 def get(host, path, headers):
@@ -155,11 +168,12 @@ def check(*paths):
         with open(path, encoding="utf-8", errors="replace") as f:
             lines += f
     errors = [f"憑證外洩：{line.strip()[:400]}" for line in lines if MARK in line]
-    entries = {}
+    entries, uploads = {}, {}
     for line in lines:
         if line.startswith('{"transaction"'):
             entry = json.loads(line)
             entries[entry["request"]["request_line"].split()[1].rsplit("/", 1)[-1]] = entry
+            uploads[entry["request"]["headers"].get("X-Upload")] = entry
     # 沒有紀錄也就沒有外洩：先確認每個請求都有紀錄，且診斷資訊還在。
     for name, (_, _, status, hit) in CASES.items():
         entry = entries.get(name)
@@ -181,9 +195,17 @@ def check(*paths):
             errors.append(f"{name}：狀態碼沒有保留")
         if hit and not any(hit in m for m in entry["audit_data"].get("messages", [])):
             errors.append(f"{name}：{hit} 應該仍受 CRS 檢查，卻沒有命中")
+    for index, (path, size, limit) in enumerate(UPLOADS):
+        entry = uploads.get(str(index))
+        if entry is None:
+            errors.append(f"{path} {size // MIB} MiB：稽核日誌沒有這筆請求")
+            continue
+        found = set(re.findall(r"larger than the configured limit \((\d+)\)", json.dumps(entry["audit_data"])))
+        if found != ({str(limit)} if limit else set()):
+            errors.append(f"{path} {size // MIB} MiB：該超過的上限是 {limit}，日誌記的是 {sorted(found)}")
     if errors:
         sys.exit("\n".join(["✗ WAF 稽核日誌", *errors]))
-    print(f"✓ {len(CASES)} 個請求都有稽核紀錄，憑證沒有出現在任何一行")
+    print(f"✓ {len(CASES)} 個請求都有稽核紀錄，憑證沒有出現在任何一行；{len(UPLOADS)} 個上傳的本體上限正確")
 
 
 if __name__ == "__main__":

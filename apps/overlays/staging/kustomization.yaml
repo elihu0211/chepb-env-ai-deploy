@@ -59,7 +59,7 @@ resources:
   # WAF：Apache + ModSecurity v2 + OWASP CRS（僅 staging），見該目錄
   # kustomization.yaml 頂部註解。
   - waf/
-  # 法規本體週流水線：chepb-legal-ontology-pipeline（週五 14:00 UTC，六階段失敗即停）。
+  # 法規本體週流水線：chepb-legal-ontology-pipeline（週五 14:00 UTC，七階段失敗即停）。
   # 行政規則仍是每日 chepb-sync-moenv-rules。
   # 需立即觸發時：kubectl create job --from=cronjob/chepb-legal-ontology-pipeline manual-seed -n chepb-staging
   #             kubectl create job --from=cronjob/chepb-sync-moenv-rules manual-seed -n chepb-staging

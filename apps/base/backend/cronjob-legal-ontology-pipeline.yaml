@@ -3,7 +3,7 @@ kind: CronJob
 metadata:
   name: chepb-legal-ontology-pipeline
 spec:
-  # 週五 14:00 UTC 起依序跑完六階段（見 chepb.cli.cron_runner legal-ontology-pipeline）。
+  # 週五 14:00 UTC 起依序跑完七階段（見 chepb.cli.cron_runner legal-ontology-pipeline）。
   # 舊的五支週 CronJob 已 suspend，避免同一週雙寫。sync-moenv-rules 仍是每日獨立 Job。
   # 階段失敗即停：cron_runner 回非零，本 Job 失敗，後面的階段不會在這次排程裡補跑。
   schedule: "0 14 * * 5"           # 週五 14:00 UTC（台北週五 22:00），對齊原 sync-moj-laws
@@ -72,7 +72,7 @@ spec:
             - secretRef:
                 name: litellm-api-key-secret
             resources:
-              # 六階段共用一個容器，上限必須蓋過最吃記憶體的那一階：compile-normative-units
+              # 七階段共用一個容器，上限必須蓋過最吃記憶體的那一階：compile-normative-units
               # 在記憶體持有約 3 萬組向量，staging 手動編譯以 5Gi 上限跑完；1536Mi 只夠函釋同步。
               requests:
                 cpu: "200m"

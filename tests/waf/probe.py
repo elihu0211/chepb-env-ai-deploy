@@ -134,6 +134,13 @@ def upload(host):
         if received != (str(len(body)) if reaches_backend else None):
             want = "該完整到後端" if reaches_backend else "該被 WAF 擋下"
             wrong.append(f"{path} {size // MIB} MiB：{want}，實際 {status}，後端收到 {received}")
+    # 傳到一半就斷線。WAF 收到的檔案同樣不完整，run.sh 確認它也不留在容器裡。
+    conn = http.client.HTTPConnection(host, 8080, timeout=30)
+    conn.putrequest("POST", ATTACHMENT)
+    conn.putheader("Content-Type", "multipart/form-data; boundary=x")
+    conn.putheader("Content-Length", str(len(body)))
+    conn.endheaders(body[: 5 * MIB])
+    conn.close()
     if wrong:
         sys.exit("\n".join(["✗ WAF 上傳上限", *wrong]))
     print(f"✓ {len(UPLOADS)} 個上傳請求，該收的完整到後端，該擋的都擋下")

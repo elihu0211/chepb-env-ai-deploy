@@ -39,9 +39,14 @@ docker run --detach --name "$NET-waf" --network "$NET" --network-alias waf \
 
 tool python3 tests/waf/probe.py send waf || { docker logs "$NET-waf" 2>&1 | tail -20; exit 1; }
 tool python3 tests/waf/probe.py upload waf || { docker logs "$NET-waf" 2>&1 | grep -v '^{"transaction"' | tail -20; exit 1; }
-# shellcheck disable=SC2016  # 變數在容器裡展開
-kept="$(docker exec "$NET-waf" sh -c 'find "$MODSEC_UPLOAD_DIR" -type f')"
-[ -z "$kept" ] || { echo "✗ 上傳的檔案留在 WAF 容器裡："; echo "$kept"; exit 1; }
+# 檔案在回應送出後才刪，所以等幾秒；仍在的就是不會有人清的。
+for _ in 1 2 3 4 5; do
+  # shellcheck disable=SC2016  # 變數在容器裡展開
+  kept="$(docker exec "$NET-waf" sh -c 'find "$MODSEC_UPLOAD_DIR" "$MODSEC_TMP_DIR" -type f -printf "%s %p\n"')"
+  [ -n "$kept" ] || break
+  sleep 1
+done
+[ -z "$kept" ] || { echo "✗ 上傳的檔案留在 WAF 容器裡（位元組數、路徑）："; echo "$kept"; exit 1; }
 docker stop "$NET-waf" >/dev/null
 docker logs "$NET-waf" >"$WORK/stdout" 2>"$WORK/stderr"
 tool python3 tests/waf/probe.py check /out/stdout /out/stderr

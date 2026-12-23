@@ -152,18 +152,43 @@ jobs:
           docker run --rm --volume "$PWD:/work" --workdir /work --entrypoint renovate-config-validator \
             "$IMG_RENOVATE" --strict renovate.jsonc
 
+  # staging WAF 的稽核日誌不得留下登入憑證：用部署的同一張映像與規則檔實跑（tests/waf/run.sh）。遮蔽設定失效時
+  # Apache 照常啟動、清單檢查也全綠，只有實跑看得出來；映像升版同樣要重驗。只在動到相關檔案時跑（要拉 WAF 映像）。
+  waf-audit-log:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: 是否動到 WAF
+        id: changed
+        run: |
+          # HEAD^1 的意義同 renovate-config。
+          if git diff --quiet HEAD^1 HEAD -- apps/overlays/staging/waf tests/waf ci/tool-images.env 2>/dev/null; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 稽核日誌不含登入憑證
+        if: ${{ steps.changed.outputs.changed == 'true' }}
+        run: bash tests/waf/run.sh
+
   ci-ok:
     if: ${{ always() }}
-    needs: [validate, renovate-config]
+    needs: [validate, renovate-config, waf-audit-log]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: 全部 job 成功
         env:
-          RESULTS: ${{ needs.validate.result }} ${{ needs.renovate-config.result }}
+          RESULTS: ${{ needs.validate.result }} ${{ needs.renovate-config.result }} ${{ needs.waf-audit-log.result }}
         run: |
-          echo "validate / renovate-config: $RESULTS"
-          [ "$RESULTS" = "success success" ]
+          echo "validate / renovate-config / waf-audit-log: $RESULTS"
+          [ "$RESULTS" = "success success success" ]
 
   # ci-ok 全綠後讀 automerge 標籤自動合併：本庫不設必要檢查、不用 branch protection
   # （見 docs/github-settings.md），標籤是意圖記號不是授權閘。只用內建 GITHUB_TOKEN，

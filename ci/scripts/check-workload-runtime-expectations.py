@@ -2,7 +2,7 @@
 """
 check-workload-runtime-expectations.py
 
-六條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
+七條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
 屬部署側責任）。驗的都是渲染結果，不讀應用原始碼。
 
 1. **探針 CronJob 的 deadline**（staging `chepb-probe-structured-output-window`）：最後一發可能在 duration
@@ -25,6 +25,9 @@ check-workload-runtime-expectations.py
    缺連線設定時該步驟記 `skipped`、結束碼 0，排程照樣成功，只是永遠不清。連線 env 與 chepb-backend
    逐項相同；放行 chepb-backend 到 Langfuse 的 egress 與 Langfuse 側 ingress 也要放行它（port 與目標從
    放行 backend 的那幾條規則推導，不另寫常數）。
+7. **兩區 `chepb-sync-admin-nightly` 的記憶體上限必須大於同一批資料的補空窗排程**：它以子行程跑同樣的解析，
+   外面還常駐一個 cron_runner 行程，兩者算在同一個容器。來源沒有新版時不會解析，上限寫小了平常照樣成功，
+   直到來源發布新版那天才 OOMKilled，之後每天失敗（2026-12-24 兩區門牌同步）。
 
 Usage:
   python3 ci/scripts/check-workload-runtime-expectations.py
@@ -39,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
+from _capacity_manifest_lib import parse_mem
 from _np_manifest_lib import kustomize_build, labels_match_selector, pod_template
 
 SCRIPT_NAME = "check-workload-runtime-expectations"
@@ -66,6 +70,9 @@ S3_PORT_RE = re.compile(r"-s3\.port=(\d+)")
 LANGFUSE = {STAGING: "apps/overlays/staging/langfuse", PROD: "apps/overlays/prod/langfuse"}
 HOUSEKEEPING = "chepb-housekeeping-daily"
 LANGFUSE_ENV = ("OTEL_EXPORTER_OTLP_ENDPOINT", "LANGFUSE_OTLP_AUTH_HEADER")
+ADMIN_NIGHTLY = "chepb-sync-admin-nightly"
+# 只在從未載入過時跑同一套解析的補空窗排程。
+ADMIN_BOOTSTRAPS = ("chepb-bootstrap-admin-reference", "chepb-bootstrap-door-plates")
 
 
 def _find(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any] | None:
@@ -232,6 +239,31 @@ def housekeeping_langfuse_violations(app: list[dict[str, Any]], langfuse: list[d
     return errs
 
 
+def _memory_limit(docs: list[dict[str, Any]], name: str) -> tuple[str | None, int]:
+    """CronJob 主容器的 limits.memory：(原字串, bytes)；CronJob 不見或沒寫上限時是 (None, 0)。"""
+    cj = _find(docs, "CronJob", name)
+    containers = pod_template(cj)["spec"].get("containers") or [] if cj else []
+    raw = ((containers[0].get("resources") or {}).get("limits") or {}).get("memory") if containers else None
+    return raw, parse_mem(raw)
+
+
+def admin_nightly_memory_violations(docs: list[dict[str, Any]]) -> list[str]:
+    raw, nightly = _memory_limit(docs, ADMIN_NIGHTLY)
+    if raw is None:
+        return [f"渲染結果沒有 CronJob {ADMIN_NIGHTLY}，或它沒有 limits.memory"]
+    errs: list[str] = []
+    for name in ADMIN_BOOTSTRAPS:
+        want, limit = _memory_limit(docs, name)
+        if want is None:
+            errs.append(f"渲染結果沒有 CronJob {name}，或它沒有 limits.memory（推導不出 {ADMIN_NIGHTLY} 的下限）")
+        elif nightly <= limit:
+            errs.append(
+                f"{ADMIN_NIGHTLY} 的 limits.memory={raw} 必須大於 {name} 的 {want}"
+                "（同樣的解析再加常駐的 cron_runner；來源發布新版那天會 OOMKilled）"
+            )
+    return errs
+
+
 def main() -> int:
     errs: list[tuple[str, str]] = []
     staging = kustomize_build(STAGING)
@@ -241,12 +273,13 @@ def main() -> int:
         errs += [(overlay, e) for e in data_init_violations(docs, DATA_INIT[overlay])]
         errs += [(overlay, e) for e in parse_worker_violations(docs)]
         errs += [(overlay, e) for e in housekeeping_langfuse_violations(docs, kustomize_build(LANGFUSE[overlay]))]
+        errs += [(overlay, e) for e in admin_nightly_memory_violations(docs)]
     for overlay, name in SEAWEEDFS.items():
         errs += [(overlay, e) for e in seaweedfs_probe_violations(kustomize_build(overlay), name)]
     for overlay, e in errs:
         print(f"[{SCRIPT_NAME}] ERROR: {overlay}: {e}", file=sys.stderr)
     if not errs:
-        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道、SeaweedFS 探針、清除排程接得到 Langfuse")
+        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道、SeaweedFS 探針、清除排程接得到 Langfuse、行政區同步記憶體上限")
     return 1 if errs else 0
 
 
@@ -397,6 +430,22 @@ def _selftest() -> int:
     assert housekeeping(egress=only_backend), "egress 沒放行排程必須擋"
     assert housekeeping(ingress=only_backend), "ingress 沒放行排程必須擋"
     assert housekeeping_langfuse_violations([], []), "資源不見必須擋"
+
+    def admin_jobs(nightly: str | None, bootstrap: str | None = "1Gi") -> list[dict[str, Any]]:
+        def job(name: str, memory: str | None) -> dict[str, Any]:
+            resources = {"limits": {"memory": memory}} if memory else {}
+            pod = {"spec": {"containers": [{"resources": resources}]}}
+            return {"kind": "CronJob", "metadata": {"name": name}, "spec": {"jobTemplate": {"spec": {"template": pod}}}}
+
+        return [job(ADMIN_NIGHTLY, nightly), *(job(n, bootstrap) for n in ADMIN_BOOTSTRAPS)]
+
+    assert admin_nightly_memory_violations(admin_jobs("1536Mi")) == []
+    assert len(admin_nightly_memory_violations(admin_jobs("512Mi"))) == 2, "兩支補空窗排程都要比"
+    assert admin_nightly_memory_violations(admin_jobs("1Gi")), "相等時容不下常駐的 cron_runner，必須擋"
+    assert admin_nightly_memory_violations(admin_jobs(None)), "沒寫上限會吃到 LimitRange 的 512Mi，必須擋"
+    assert admin_nightly_memory_violations(admin_jobs("1536Mi", None)), "推導不出下限必須擋，不能默默略過"
+    assert admin_nightly_memory_violations(admin_jobs("1536Mi")[:2]), "少一支補空窗排程必須擋"
+    assert admin_nightly_memory_violations([]), "CronJob 不見必須擋"
     print(f"{SCRIPT_NAME} selftest OK")
     return 0
 

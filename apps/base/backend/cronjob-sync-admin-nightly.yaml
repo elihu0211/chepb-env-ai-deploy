@@ -64,7 +64,9 @@ spec:
                 cpu: "100m"
                 memory: "256Mi"
               limits:
-                memory: "512Mi"
+                # 門牌有新版時要解析整份：47 萬列的子行程約 750 MiB，加上常駐的 cron_runner 約 200 MiB；
+                # 60 萬列合計約 1.1 GiB。沒有新版的日子用不到，所以寫太小平常看不出來。
+                memory: "1536Mi"
             volumeMounts:
             - mountPath: /tmp
               name: tmp

@@ -241,11 +241,11 @@ curl -s http://127.0.0.1:4000/health/liveliness
 2. staging 在 `apps/overlays/staging/patches/backend-deployment.yaml` 設 `"true"`，上傳合成的掃描檔，觀察 backend 日誌：
    - `waste_review.page_scan_failed`：單頁讀不到，`code` 是原因，例如 `timeout`、`unreachable`、`http_<狀態碼>`。
    - `waste_review.recognition_finished`：整份結束，`error` 有值代表整份讀取失敗。沒有值時仍可能有個別頁讀不到，要和上一項一起看。
-3. 正式區部署的版本也通過第 1 步，且業主已同意（內容要包含影像會經過 Cloudflare），才開正式區：把共用清單的值改成 `"true"`、刪掉 staging 的 patch，經 `promote-prod` 晉升。在那之前，共用清單維持 `"false"`。
+3. 正式區部署的版本也通過第 1 步，且 `CI-29`（影像、辨識結果與判定紀錄的保存年限與銷毀方式）已定案，才開正式區：把共用清單的值改成 `"true"`、刪掉 staging 的 patch，經 `promote-prod` 晉升。在那之前，共用清單維持 `"false"`。
 
 ## 資料界線
 
 - **走網域**（目前）：Cloudflare 在自己的節點解密，頁面影像與辨字結果會經過這個第三方。
 - **走 VPN**：只在叢集與閘道主機兩端解密。
 - **知識庫**：科室文件未遮蔽，兩條路徑都會離開叢集；切 prod 前要有《系統定位、使用角色與資料政策》SC-Q12 的決定。
-- **廢清書附件**：掃描檔可能夾帶身分證明頁。正式區開啟前要先經業主同意，並讓業主知道影像會經過 Cloudflare；測試區不要放真實案件。
+- **廢清書附件**：掃描檔可能夾帶身分證明頁。正式區開啟前要定案 `CI-29`（影像、辨識結果與判定紀錄的保存年限與銷毀方式）；測試區不要放真實案件。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/waf/run.sh 的四個步驟：抽出部署設定、假後端、送請求、檢查日誌。
+"""tests/waf/run.sh 的五個步驟：抽出部署設定、假後端、送請求、上傳大檔、檢查日誌。
 
 所有憑證都是假值，共同帶 MARK；容器輸出的任何一行出現 MARK 就是外洩。
 """
@@ -32,6 +32,19 @@ CASES = {
     "attack-traversal-cookie": (f"x=/../../etc/passwd; access_token={MARK}", BEARER, 401, None),
     "attack-other-cookie": (f"x=<script>alert(1)</script>; access_token={MARK}", BEARER, 401, "REQUEST_COOKIES:x"),
 }
+
+# (路徑, 檔案大小, 是否該到後端)。廢清書的兩條上傳路徑收得下 20 MiB 的檔案，但仍有上限；其他路徑維持映像預設的
+# 12.5 MiB。
+MIB = 2**20
+RECOGNITION = "/api/v1/waste-review/recognition/cases"
+ATTACHMENT = "/api/v1/waste-review/cases/00000000-0000-0000-0000-000000000001/attachments/upload"
+UPLOADS = [
+    (RECOGNITION, 20 * MIB, True),
+    (ATTACHMENT, 20 * MIB, True),
+    (RECOGNITION, 23 * MIB, False),
+    (ATTACHMENT, 23 * MIB, False),
+    ("/api/v1/waste-review/cases", 13 * MIB, False),
+]
 
 
 def extract(out):
@@ -72,6 +85,15 @@ class Backend(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def do_POST(self):
+        received = 0
+        while chunk := self.rfile.read(min(MIB, int(self.headers["Content-Length"]) - received)):
+            received += len(chunk)
+        self.send_response(401)
+        self.send_header("X-Received", str(received))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
 
 def send(host):
     for _ in range(60):
@@ -90,6 +112,30 @@ def send(host):
             wrong.append(f"{name}：狀態碼 {got}，期望 {want}")
     if wrong:
         sys.exit("\n".join(wrong))
+
+
+def upload(host):
+    wrong = []
+    for path, size, reaches_backend in UPLOADS:
+        body = (
+            b'--x\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n'
+            b"Content-Type: application/pdf\r\n\r\n" + bytes(size) + b"\r\n--x--\r\n"
+        )
+        headers = {"Host": "waf.example.test", "Content-Type": "multipart/form-data; boundary=x"}
+        conn = http.client.HTTPConnection(host, 8080, timeout=30)
+        try:
+            conn.request("POST", path, body, headers)
+            response = conn.getresponse()
+            status, received = response.status, response.getheader("X-Received")
+        except OSError as error:  # WAF 拒收時可能沒等本體送完就斷線
+            status, received = error, None
+        conn.close()
+        if received != (str(len(body)) if reaches_backend else None):
+            want = "該完整到後端" if reaches_backend else "該被 WAF 擋下"
+            wrong.append(f"{path} {size // MIB} MiB：{want}，實際 {status}，後端收到 {received}")
+    if wrong:
+        sys.exit("\n".join(["✗ WAF 上傳上限", *wrong]))
+    print(f"✓ {len(UPLOADS)} 個上傳請求，該收的完整到後端，該擋的都擋下")
 
 
 def get(host, path, headers):
@@ -143,4 +189,4 @@ if __name__ == "__main__":
     step, *args = sys.argv[1:]
     if step == "backend":
         http.server.ThreadingHTTPServer(("", 8000), Backend).serve_forever()
-    {"extract": extract, "send": send, "check": check}[step](*args)
+    {"extract": extract, "send": send, "upload": upload, "check": check}[step](*args)

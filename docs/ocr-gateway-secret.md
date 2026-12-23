@@ -60,7 +60,7 @@ flowchart LR
 閘道不可用時**不退回本機**：
 
 - parse-worker：暫時性錯誤（逾時、429、5xx）讓文件走佇列退避，閘道恢復後從檢查點續跑；解析在這段期間暫停。
-- backend：廢清書附件辨字回 503（閘道不可用）或 502（閘道回應異常），前端顯示錯誤。
+- backend：廢清書附件在上傳後於背景逐頁辨字。讀不到的頁記下原因，其他頁照常；整份都讀不到，這個檔案才算讀取失敗。閘道恢復後不會自動重讀，要由承辦重新讀取。
 
 走 VPN 而閘道主機離線時，`chepb-ocr-vpn` 的 pod 仍是 Ready（原因見 [D37](decisions.md)），呼叫端要等到自己的逾時才會失敗，不會立刻被拒絕連線。
 
@@ -233,11 +233,15 @@ curl -s http://127.0.0.1:4000/health/liveliness
 
 ### 廢清書附件（`WASTE_REVIEW_OCR_ENABLED`）
 
-沒有本機辨字，也沒有對照模式：`"true"` 把檔案送閘道，`"false"` 掃描頁不辨字（[D36](decisions.md)）。
+沒有本機辨字，也沒有對照模式：`"true"` 把掃描頁送閘道，每個請求一頁；`"false"` 掃描頁不辨字（[D36](decisions.md)）。
 
-1. 確認該區的 backend 映像已支援這個變數；舊映像會忽略它，設了也不會送閘道。
-2. staging 在 `apps/overlays/staging/patches/backend-deployment.yaml` 設 `"true"`，觀察 backend 日誌 `waste_review.ocr_service_error`。
-3. 業主同意後才開正式區，同意的內容要包含影像會經過 Cloudflare：把共用清單的值改成 `"true"`、刪掉 staging 的 patch，經 `promote-prod` 晉升。同意前共用清單維持 `"false"`。
+1. 確認該區部署的 app 版本，測試區與正式區各自確認：
+   - backend 映像已支援這個變數。舊映像會忽略它，設了也不會送閘道。
+   - 已包含新的審閱畫面：承辦看得到辨識結果，也能重新讀取。辨識在上傳後於背景執行；沒有畫面時，掃描檔照樣送到閘道，承辦卻看不到結果，也無法重讀。
+2. staging 在 `apps/overlays/staging/patches/backend-deployment.yaml` 設 `"true"`，上傳合成的掃描檔，觀察 backend 日誌：
+   - `waste_review.page_scan_failed`：單頁讀不到，`code` 是原因，例如 `timeout`、`unreachable`、`http_<狀態碼>`。
+   - `waste_review.recognition_finished`：整份結束，`error` 有值代表整份讀取失敗。沒有值時仍可能有個別頁讀不到，要和上一項一起看。
+3. 正式區部署的版本也通過第 1 步，且業主已同意（內容要包含影像會經過 Cloudflare），才開正式區：把共用清單的值改成 `"true"`、刪掉 staging 的 patch，經 `promote-prod` 晉升。在那之前，共用清單維持 `"false"`。
 
 ## 資料界線
 

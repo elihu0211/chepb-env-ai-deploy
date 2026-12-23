@@ -181,6 +181,12 @@ spec:
               value: /dev/stdout
             - name: MODSEC_AUDIT_LOG_FORMAT
               value: JSON
+            # 映像預設 RelevantOnly：回應是 5xx、4xx（404 除外）或命中 CRS 規則的請求，上傳的檔案會留在
+            # /tmp/modsecurity/upload，沒有人清。留下的是使用者的原檔，未登入的請求（401）也算，每次最多一個
+            # 完整檔案，容器磁碟又沒有上限。沒有任何流程讀這些檔，所以請求結束就刪；CRS 對檔名與表單欄位的
+            # 檢查不受影響（實測）。
+            - name: MODSEC_UPLOAD_KEEP_FILES
+              value: "Off"
           ports:
             - name: http
               containerPort: 8080

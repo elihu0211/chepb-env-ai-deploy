@@ -15,7 +15,7 @@ applies-to: staging, prod
 |------|------|
 | 出口 | 能力標籤 `ocr-gateway-access`（`allow-ocr-gateway-access-egress`）：只開 443，排除 RFC1918、CGNAT、link-local。backend 與 parse-worker 已掛標籤 |
 | 機密 | Secret `chepb-ocr-gateway`，鍵 `OCR_GATEWAY_URL`、`OCR_GATEWAY_API_KEY`。兩個工作負載以 `optional: true` 掛載，Secret 不存在時照常啟動 |
-| 開關 | backend 的 `WASTE_REVIEW_OCR_BACKEND`、parse-worker 的 `KB_OCR_BACKEND`，都是 `local` |
+| 開關 | backend 的 `WASTE_REVIEW_OCR_ENABLED` 是 `"false"`（掃描頁不辨字），parse-worker 的 `KB_OCR_BACKEND` 是 `local`；兩區相同 |
 | 主機名與金鑰 | 不進本庫明文（本庫公開）。只存在密文裡 |
 
 這份機密沒有放進 `chepb-app-secret`：該 Secret 的加密來源 `.env.<env>.enc` 已落後叢集現值，[重新封裝流程在兩區都停用](reseal-prod-secret.md)。獨立的 Secret 不牽動它，作法同 `chepb-kb-sources-s3`。
@@ -62,13 +62,24 @@ unset URL KEY; rm -f "$CERT"
 
 ## 切換順序
 
-切換是改一個環境變數的單行 PR，前三步都不改行為。
+兩個開關互不相依，各自切換；都要機密先就位。兩個變數寫在兩區共用的清單，只開 staging 時把值寫進 `apps/overlays/staging/` 的 patch：改共用清單會隨下一次晉升帶到正式區。
 
-1. 機密就位後，backend 先設 `WASTE_REVIEW_OCR_BACKEND=shadow`（staging）：結果仍取本機，背景送閘道只記對照。
-2. 離線對照知識庫樣本（277 頁）：字錯率不劣於本機、禁字違規為 0、方向校正有增益、429 與逾時在容忍範圍。門檻與結果記在 docs 倉的驗收文件。
-3. 通過後 staging 設 `KB_OCR_BACKEND=gateway`、`WASTE_REVIEW_OCR_BACKEND=gateway`，觀察知識庫佇列狀態，以及 backend 日誌 `waste_review.ocr_service_error`、parse-worker 日誌 `kb_parse_worker.ocr`。
-4. staging 穩定後經 `promote-prod` 晉升；正式區的機密與切換值另開 PR，不直接改 prod。
+### 知識庫（`KB_OCR_BACKEND`）
+
+1. 離線對照知識庫樣本（277 頁）：字錯率不劣於本機、禁字違規為 0、方向校正有增益、429 與逾時在容忍範圍。門檻與結果記在 docs 倉的驗收文件。
+2. 通過後 staging 設 `KB_OCR_BACKEND=gateway`，觀察知識庫佇列狀態與 parse-worker 日誌 `kb_parse_worker.ocr`。
+3. staging 穩定後經 `promote-prod` 晉升；正式區的機密與切換值另開 PR，不直接改 prod。
+
+### 廢清書附件（`WASTE_REVIEW_OCR_ENABLED`）
+
+沒有本機辨字，也沒有對照模式：`"true"` 把檔案送閘道，`"false"` 掃描頁不辨字（[D36](decisions.md)）。
+
+1. 確認該區的 backend 映像已支援這個變數；舊映像會忽略它，設了也不會送閘道。
+2. staging 在 `apps/overlays/staging/patches/backend-deployment.yaml` 設 `"true"`，觀察 backend 日誌 `waste_review.ocr_service_error`。
+3. 業主同意後才開正式區：把共用清單的值改成 `"true"`、刪掉 staging 的 patch，經 `promote-prod` 晉升。同意前共用清單維持 `"false"`。
 
 ## 資料界線
 
 Cloudflare Tunnel 在邊緣解密，知識庫科室文件未遮蔽，頁面影像會經過 Cloudflare。這項取捨與《系統定位、使用角色與資料政策》SC-Q12 的決定有關；切 prod 前要有該決定。
+
+廢清書附件的檔案同樣會經過 Cloudflare；正式區開啟前要先經業主同意。

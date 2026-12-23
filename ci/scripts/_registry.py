@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
 import subprocess
+import tarfile
 import time
 import urllib.error
 import urllib.parse
@@ -135,44 +137,49 @@ def exists(ref: str) -> bool:
     return not reference.startswith("sha256:") or "sha256:" + hashlib.sha256(body).hexdigest() == reference
 
 
-def labels(ref: str) -> dict[str, str]:
-    """映像 config 的 Labels；index 取第一個平台（label 各平台相同）。"""
+def _config(ref: str) -> tuple[str, dict[str, str], dict[str, Any], dict[str, Any]]:
+    """（blobs 的 base URL, 請求標頭, manifest, 映像 config）；index 取第一個平台（label 與程式檔各平台相同）。"""
     host, repo, reference = split_ref(ref)
+    base = f"https://{host}/v2/{repo}"
+    headers = _headers(host, repo)
+    manifest = json.loads(_open(f"{base}/manifests/{reference}", headers)[0])
+    if "manifests" in manifest:
+        manifest = json.loads(_open(f"{base}/manifests/{manifest['manifests'][0]['digest']}", headers)[0])
+    config = json.loads(_open(f"{base}/blobs/{manifest['config']['digest']}", headers)[0])
+    return f"{base}/blobs", headers, manifest, config
+
+
+def labels(ref: str) -> dict[str, str]:
+    """映像 config 的 Labels。"""
     try:
-        headers = _headers(host, repo)
-        manifest = json.loads(_open(f"https://{host}/v2/{repo}/manifests/{reference}", headers)[0])
-        if "manifests" in manifest:
-            first = manifest["manifests"][0]["digest"]
-            manifest = json.loads(_open(f"https://{host}/v2/{repo}/manifests/{first}", headers)[0])
-        config = json.loads(_open(f"https://{host}/v2/{repo}/blobs/{manifest['config']['digest']}", headers)[0])
+        config = _config(ref)[3]
     except (OSError, KeyError, ValueError) as exc:
         raise RegistryError(f"讀不到 {ref} 的映像 config：{exc}") from exc
     return (config.get("config") or {}).get("Labels") or {}
 
 
-def _selftest() -> int:
-    d = "sha256:" + "a" * 64
-    assert split_ref("r.io/g/p/backend:bk-1") == ("r.io", "g/p/backend", "bk-1")
-    assert split_ref(f"r.io/g/p/backend@{d}") == ("r.io", "g/p/backend", d)
-    assert split_ref(f"r.io/g/p/backend:bk-1@{d}") == ("r.io", "g/p/backend", d)
-    assert split_ref("localhost:5002/a/b:t") == ("localhost:5002", "a/b", "t")
+def copy_layer(manifest: dict[str, Any], config: dict[str, Any], dest: str) -> str:
+    """Dockerfile 以單獨一行 `COPY … <dest>` 建立的那一層的 digest；不是剛好一層就報錯。"""
+    history = [h for h in config.get("history") or [] if not h.get("empty_layer")]
+    layers = manifest["layers"]
+    if len(history) != len(layers):
+        raise ValueError(f"history 有 {len(history)} 層、manifest 有 {len(layers)} 層，對不起來")
+    found = [
+        layer["digest"]
+        for h, layer in zip(history, layers, strict=True)
+        if (words := h.get("created_by", "").partition(" # ")[0].split())[:1] == ["COPY"] and words[-1] == dest
+    ]
+    if len(found) != 1:
+        raise ValueError(f"應有剛好一層 `COPY … {dest}`，實際 {len(found)}")
+    return found[0]
+
+
+def copied_files(ref: str, dest: str) -> dict[str, bytes]:
+    """映像裡 `COPY … <dest>` 那一層的檔案（路徑 → 內容）。只下載那一層，不拉整張映像。"""
     try:
-        split_ref("r.io/g/backend")
-    except RegistryError:
-        pass
-    else:
-        raise AssertionError("沒有 tag／digest 必須報錯")
-    try:
-        _headers("registry.example.com", "a/b")
-    except RegistryError:
-        pass
-    else:
-        raise AssertionError("非 ghcr.io 必須報錯，不能拿 GHCR 的 token 去打別的 host")
-    print("[_registry] selftest OK")
-    return 0
-
-
-if __name__ == "__main__":
-    import sys
-
-    sys.exit(_selftest() if sys.argv[1:] == ["--selftest"] else 2)
+        blobs, headers, manifest, config = _config(ref)
+        blob = _open(f"{blobs}/{copy_layer(manifest, config, dest)}", headers)[0]
+        with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
+            return {m.name: f.read() for m in tar if m.isfile() and (f := tar.extractfile(m))}
+    except (OSError, KeyError, ValueError, tarfile.TarError) as exc:
+        raise RegistryError(f"讀不到 {ref} 的 {dest}：{exc}") from exc

@@ -121,6 +121,19 @@ patches:
       version: v1
       kind: Deployment
       name: chepb-backend
+  # 只有正式區會回退到舊映像：資料庫比映像新時不升級、照常啟動（D40）。ci/release/migration_gate.py 以這個變數
+  # 判斷目標版本能不能跨過 migration，不要改名。用 JSON patch：strategic merge 會把 run-migrations 排到
+  # wait-for-postgres 前面；test 讓順序變動時建置失敗，不會改到別的 init container。
+  - target: {kind: Deployment, name: chepb-backend}
+    patch: |
+      - op: test
+        path: /spec/template/spec/initContainers/1/name
+        value: run-migrations
+      - op: add
+        path: /spec/template/spec/initContainers/1/env/-
+        value:
+          name: MIGRATIONS_ALLOW_NEWER_DATABASE
+          value: "true"
   # Embedding：TWCC 8 核容量下壓回 replicas=1 + 釘死執行緒預算，見 patch 檔內註解
   - path: patches/patch-embedding-deployment.yaml
     target:

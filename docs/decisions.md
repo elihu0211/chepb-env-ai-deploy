@@ -501,7 +501,7 @@ applies-to: staging, prod
 
 ## D34 辨字閘道走 Cloudflare Tunnel，獨立能力標籤與獨立 Secret，停機時暫停不降級
 
-- 狀態：已採用（2026-12-21）；連線方式（第 1 點與取捨中的 Cloudflare Tunnel、443 出口）由 D37 取代；第 3 點的廢清書附件部分（`WASTE_REVIEW_OCR_BACKEND` 與 `shadow`）由 D36 取代；`KB_OCR_BACKEND` 仍是 `local`，切換見 [ocr-gateway-secret.md](ocr-gateway-secret.md)
+- 狀態：已採用（2026-12-21）；連線方式由 D37 擴充為網域與 VPN 兩條路徑；第 3 點的廢清書附件部分（`WASTE_REVIEW_OCR_BACKEND` 與 `shadow`）由 D36 取代；`KB_OCR_BACKEND` 仍是 `local`，切換見 [ocr-gateway-secret.md](ocr-gateway-secret.md)
 - 背景：統一的辨字服務是一台 Mac 上的 `macos-ai-gateway`（LiteLLM 加 OCR 服務），由 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）呼叫。叢集到它之間經 Cloudflare Tunnel 走公網 HTTPS。
 - 決定：
   1. 新能力標籤 `ocr-gateway-access`，對應 `allow-ocr-gateway-access-egress`：只開 TCP 443，排除 RFC1918、CGNAT 與 link-local，作法同 `allow-litellm-egress`。只有 backend 與 parse-worker 掛。
@@ -557,26 +557,30 @@ applies-to: staging, prod
   - **把 RapidOCR 裝進 backend 映像，照 D34 先跑 `shadow`**：線上 API 多背一份只在遷移期使用的模型與記憶體。
   - **每頁先在本機辨字檢查，再送閘道**：每頁多辨一次，影像品質差的頁在本機一樣會誤判。
 
-## D37 辨字閘道改走 WireGuard：叢集端用使用者空間的 wireproxy，由閘道主機主動連入
+## D37 辨字閘道支援網域與 WireGuard 兩條路徑，先走網域
 
-- 狀態：已採用（2026-12-23）；取代 D34 的 Cloudflare Tunnel 與 443 出口，其餘（獨立 Secret、停機時不退回本機）不變。清單先行，兩區的端點副本數是 0，等各區放行 UDP 埠並封裝機密後才開
-- 背景：Cloudflare Tunnel 在 Cloudflare 的節點解密，未遮蔽的頁面影像會經過第三方；而且它的位址不固定，出口只能開成「443 到整個網際網路」。
+- 狀態：已採用（2026-12-23）；擴充 D34 的連線方式，其餘（獨立 Secret、停機時不退回本機）不變。目前先走網域；VPN 的清單先就位，兩區的端點副本數是 0，等各區放行 UDP 埠並封裝機密後才開
+- 背景：Cloudflare Tunnel 架起來快，叢集端不用開埠，但它在 Cloudflare 的節點解密，未遮蔽的頁面影像會經過第三方。要能不等 VPN 建好就先用，又能在需要時改成影像不經第三方。
 - 決定：
-  1. 叢集與閘道主機以 WireGuard 直連，兩端都跑 [`wireproxy`](https://github.com/windtf/wireproxy)（ISC 授權）。它在使用者空間實作 WireGuard 與 TCP/IP，不需要 root、`NET_ADMIN` 或主機網卡，符合 namespace 的 Pod Security 限制。
-  2. 叢集端是 Deployment `chepb-ocr-vpn`，只等連線、不寫 `Endpoint`；閘道主機主動連入每區的 NodePort UDP 31820，所以它不用開埠，也不需要固定位址。
-  3. backend 與 parse-worker 連叢集內的 `http://chepb-ocr-vpn:4000`。能力標籤 `ocr-gateway-access` 改成只能連這個端點，不再開對網際網路的出口。
-  4. 探針只看 wireproxy 自己，不看閘道主機在不在線。wireproxy 的 `/readyz` 能反映對端狀態，但 Argo CD 把沒有可用副本的 Deployment 判成 Progressing，後面的 sync wave 與 PostSync 都會等它；閘道主機關機就會卡住整區的部署。
-  5. 副本數由密文決定：base 是 0，各區在加入 SealedSecret 的同一個 PR 改成 1。用 `optional` 掛載不可行，wireproxy 缺設定會直接結束，結果同樣是 Progressing。
-  6. 映像用上游官方的 `ghcr.io/windtf/wireproxy`，釘 commit 標籤與 digest。最新發行版 v1.1.3 不能用：它在 Linux 6.7 以上會被自己的 Landlock 規則擋住 `TCPClientTunnel` 的埠（[#218](https://github.com/windtf/wireproxy/issues/218)），連不到對端時也不關閉呼叫端的連線（[#223](https://github.com/windtf/wireproxy/pull/223)）。兩項都已在 `main` 修正，尚未發行。
+  1. 兩條路徑並存，由 Secret 的 `OCR_GATEWAY_URL` 選擇。能力標籤 `ocr-gateway-access` 同時放行 443（D34 的範圍）與叢集內的 VPN 端點 `chepb-ocr-vpn` 的 4000。
+  2. 斷線時不自動改走另一條。兩條路徑能看到影像的對象不同，換路徑是資料政策的決定，由人改密文。
+  3. VPN 兩端都跑 [`wireproxy`](https://github.com/windtf/wireproxy)（ISC 授權）。它在使用者空間實作 WireGuard 與 TCP/IP，不需要 root、`NET_ADMIN` 或主機網卡，符合 namespace 的 Pod Security 限制。
+  4. 叢集端只等連線、不寫 `Endpoint`；閘道主機主動連入每區的 NodePort UDP 31820，所以它不用開埠，也不需要固定位址。
+  5. 閘道主機每區跑一個獨立的 `wireproxy`，由 launchd 常駐，另有定時檢查在握手中斷超過五分鐘時重啟。規格與驗收見 [ocr-gateway-secret.md](ocr-gateway-secret.md)。
+  6. 叢集端的探針只看 wireproxy 自己，不看閘道主機在不在線。wireproxy 的 `/readyz` 能反映對端狀態，但 Argo CD 把沒有可用副本的 Deployment 判成 Progressing，後面的 sync wave 與 PostSync 都會等它；閘道主機關機就會卡住整區的部署。
+  7. 副本數由密文決定：base 是 0，各區在加入 SealedSecret 的同一個 PR 改成 1。用 `optional` 掛載不可行，wireproxy 缺設定會直接結束，結果同樣是 Progressing。
+  8. 叢集端映像用上游官方的 `ghcr.io/windtf/wireproxy`，釘 commit 標籤與 digest。最新發行版 v1.1.3 不能用：它在 Linux 6.7 以上會被自己的 Landlock 規則擋住 `TCPClientTunnel` 的埠（[#218](https://github.com/windtf/wireproxy/issues/218)），連不到對端時也不關閉呼叫端的連線（[#223](https://github.com/windtf/wireproxy/pull/223)）。兩項都已在 `main` 修正，尚未發行。閘道主機是 macOS，沒有 Landlock，用 v1.1.3。
 - 取捨：
-  - 每區多開一個對外的 UDP 埠。WireGuard 對沒有正確金鑰的封包不回應，但防火牆規則與金鑰輪替由人維護。
-  - 閘道主機離線時 pod 仍是 Ready，呼叫端要等到自己的逾時才失敗，也沒有專屬告警；現況用 `/metrics` 的 `last_handshake_time_sec` 人工查。
-  - 通道是 TCP 層，不像 Cloudflare Tunnel 能只放行呼叫路徑：掛標籤的 pod 連得到閘道的 Admin UI 與管理 API，擋它的是閘道的登入與管理金鑰。
+  - 只要還支援網域，掛標籤的 pod 就保有對網際網路 443 的出口；影像走哪裡靠網址控制，網路政策擋不了。
+  - VPN 每區多開一個對外的 UDP 埠。WireGuard 對沒有正確金鑰的封包不回應，但防火牆規則與金鑰輪替由人維護。
+  - 走 VPN 時閘道主機離線，pod 仍是 Ready，呼叫端要等到自己的逾時才失敗，也沒有專屬告警；現況用 `/metrics` 的 `last_handshake_time_sec` 人工查。
+  - VPN 是 TCP 層，不像 Cloudflare Tunnel 能只放行呼叫路徑：掛標籤的 pod 連得到閘道的 Admin UI 與管理 API，擋它的是閘道的登入與管理金鑰。
   - MTU 降到 1280：pod 網卡是 1450（VXLAN），外層標頭佔 60，留餘裕給中間網路；每個封包載得少一點。
   - commit 標籤沒有版本可比，Renovate 不會提更新；已知漏洞由 `audit` 每週掃描提示。
-  - backend 另有自己的 443／80 出口（`allow-backend-egress`），不因這項決定改變；parse-worker 從此沒有對網際網路的出口。
 - 被否決：
-  - **維持 Cloudflare Tunnel**：影像要在第三方節點解密。
+  - **只留網域**：影像一定要在第三方節點解密，正式區的廢清書附件不適用。
+  - **只留 VPN**：要等對外埠與金鑰都備妥才能開始用。
+  - **一個 `wireproxy` 同時連兩區**：少一個行程，但重啟或換金鑰會讓兩區一起中斷。
   - **主機層的 `wg-quick`**：要 root 與主機網卡，設定不在 git，叢集重建時容易漏；與 Cilium 共用主機路由也有風險。
   - **`hostNetwork` 或 `hostPort`**：正式區 namespace 的 baseline 兩者都擋；`hostPort` 本叢集的 Cilium CNI 也不實作。
   - **由叢集連到閘道主機**：閘道主機要開對外埠並有固定位址。

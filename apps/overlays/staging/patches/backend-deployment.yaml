@@ -22,6 +22,9 @@ spec:
             # 未全面上線的功能預設關閉，只在這裡列到的開啟（逗號分隔）；prod 不設這個值。
             - name: ENABLED_FEATURES
               value: "waste_review"
+            # 廢清書附件的掃描頁送辨字閘道；prod 沿用共用清單的 "false"。
+            - name: WASTE_REVIEW_OCR_ENABLED
+              value: "true"
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: "http://langfuse-web.langfuse.svc.cluster.local:3000/api/public/otel"
             - name: LANGFUSE_OTLP_AUTH_HEADER

@@ -16,3 +16,4 @@ resources:
   - litellm-api-key-secret.yaml
   - chepb-golden-eval-heldout-key.yaml
   - chepb-kb-sources-s3.yaml
+  - chepb-ocr-gateway.yaml

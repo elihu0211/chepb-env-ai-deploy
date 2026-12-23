@@ -8,6 +8,8 @@ set -euo pipefail
 # overlay。映像沒變、但 prod 渲染所讀的目錄與目前上線的 tag 不同時，照樣晉升（清單變更只在晉升時進 prod）。
 # 兩者都沒變就不發。digest 只在這裡解析一次：契約實檢與最後推送的是同一組 digest（promote/images.yaml）。
 #
+# 要發的 backend 映像必須包含正式區已套用的 migration（migration_gate.py，D40），同時印出這次帶了哪些新的 migration。
+#
 # 不掃描映像：掃描由程式碼庫 build 的 container-scan 與本庫的 audit 把關（docs/promote-prod.md「掃描把關在哪裡」、D22）。
 
 OUT=promote
@@ -51,6 +53,7 @@ git diff -- "$PROD" | tee "$OUT/prod-images.diff"
 
 # 契約實檢（清單 lint，不是安全邊界）：CONTRACT_OVERLAYS 含 prod，驗這次要發的清單與它引用的 backend digest（GHCR_TOKEN）。
 python3 ci/scripts/check-app-deploy-contract.py
+git ls-remote --tags origin 'refs/tags/prod/v*' | python3 "$HERE/migration_gate.py" promote
 
 [ "$images_changed" = "true" ] || echo "映像與 ${live} 相同，這次只發清單變更。"
 # 下一步會 checkout 別的 commit，工作樹回到本次 run 的 commit。

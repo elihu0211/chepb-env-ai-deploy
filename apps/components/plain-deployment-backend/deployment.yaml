@@ -108,7 +108,8 @@ spec:
             memory: "32Mi"
           limits:
             memory: "64Mi"
-      # run-migrations: Alembic upgrade heads 在 backend app 啟動前執行。
+      # run-migrations: Alembic upgrade heads 在 backend app 啟動前執行（run_migrations.py）。資料庫比映像新
+      # （正式區回退）時，正式區略過升級、照常啟動，其他環境失敗。
       # Kubernetes-native 方案取代 ArgoCD Sync hook Job：
       #   - hook 失敗 = 整個 Application sync 卡死；init container 失敗 = 只有 backend pod
       #     停在 Init:Error，其餘資源（frontend 等）正常部署
@@ -118,7 +119,7 @@ spec:
       - name: run-migrations
         image: backend
         imagePullPolicy: IfNotPresent
-        command: ["alembic", "upgrade", "heads"]
+        command: ["python", "/app/release/run_migrations.py"]
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -151,6 +152,9 @@ spec:
         volumeMounts:
         - mountPath: /tmp
           name: tmp
+        - mountPath: /app/release
+          name: run-migrations
+          readOnly: true
       # ingest-severity-amount-tiers: 補寫 reg.severity_amount_tiers 罰鍰金額級距資料，緊接
       # run-migrations 之後跑，同一套 Kubernetes-native 取代 ArgoCD hook 的理由：
       #   - CLI 本身以 criterion_id 做 upsert，冪等，每次 pod 啟動重跑皆安全
@@ -409,3 +413,6 @@ spec:
         - name: severity-amount-tiers-seed
           configMap:
             name: chepb-regulations-seed
+        - name: run-migrations
+          configMap:
+            name: chepb-run-migrations

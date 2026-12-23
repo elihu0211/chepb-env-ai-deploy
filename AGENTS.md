@@ -20,7 +20,7 @@ chepb 的 Kubernetes 部署清單（GitOps）。系統全貌、目錄與上線�
 ## 職責邊界
 
 - 應用程式碼與映像建置在 [`KMENV/chepb-env-ai`](https://github.com/KMENV/chepb-env-ai)；叢集共用元件與節點設定在平台庫 `cluster-deploy`。
-- 門禁需要的應用事實（上傳上限、Postgres 映像、metrics、必要設定鍵等）只從 overlay `images:` 引用的 backend 映像 OCI label 取得（`ci/scripts/_app_contract.py`），不讀程式碼庫的檔案；缺 label 即失敗。
+- 門禁需要的應用事實（上傳上限、Postgres 映像、metrics、必要設定鍵等）只從 overlay `images:` 引用的 backend 映像 OCI label 取得（`ci/scripts/_app_contract.py`），不讀程式碼庫的檔案；缺 label 即失敗。例外是 migration 清單，讀映像裡的檔案（[D40](docs/decisions.md)）。
 
 ## 變更流程
 
@@ -36,6 +36,7 @@ chepb 的 Kubernetes 部署清單（GitOps）。系統全貌、目錄與上線�
 | base 不帶環境名；環境差異用 overlay patch，不複製 base | 兩區共用同一份定義 |
 | `overlays/staging` 的 `images:` 由 Image Updater 寫，`overlays/prod` 的由 `promote-prod` 寫 | 手改會被覆蓋或破壞 digest 釘選 |
 | `prod/*` tag 只增加，不移動、不刪除 | prod 追最高版本；回退靠更高版號 |
+| 正式區 overlay 的 `MIGRATIONS_ALLOW_NEWER_DATABASE` 不改名、不移除 | 回退前以它判斷目標版本能不能接上較新的資料庫（[D40](docs/decisions.md)） |
 | prod 的任何改動（含 base、`clusters/prod`）經晉升生效 | prod 追 tag，不追 `main` |
 | CI 只用 `GHCR_TOKEN` 與內建 `GITHUB_TOKEN` | [D22](docs/decisions.md) |
 | `main` 不設「必須經 PR」或「必要檢查」 | 晉升與 Image Updater 直接推 `main` |

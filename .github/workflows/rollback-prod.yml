@@ -1,9 +1,10 @@
 # prod 回退：回到目前上線內容所屬那次晉升的前一次晉升（或 input 指定的 tag），在那個 commit 建一個更高 patch 的
 # prod/v* tag（roll-forward），Argo CD 追最高版本，建 tag 即生效；不動既有 tag。不重跑掃描與驗證：回到的是先前發過的內容。
+# 建 tag 前比對 migration：回去的版本接不上正式區現在的資料庫就停，什麼都不建（ci/release/migration_gate.py，D40）。
 # 版號規則見 ci/release/prod_tags.py 與 docs/promote-prod.md。
 # 同 promote-prod：只能手動觸發、只能從 main 執行、執行者受限、綁 environment production；只用內建 GITHUB_TOKEN
 # （job 的 permissions: contents: write），不依賴 GitHub App（docs/decisions.md D22）。
-# secrets：不需要（只推 tag、建 Release）。
+# secrets：GHCR_TOKEN（讀 backend 映像的 migration）。
 name: rollback-prod
 run-name: ${{ inputs.dry_run && 'rollback-prod（dry-run）' || 'rollback-prod' }}
 
@@ -14,8 +15,12 @@ on:
         description: 要回去的 tag（prod/vX.Y.Z）；留空＝回到目前上線內容所屬晉升的前一次晉升
         type: string
         default: ''
+      db_revision:
+        description: 已由人執行 alembic downgrade 時，資料庫現在的 revision；平常留空
+        type: string
+        default: ''
       dry_run:
-        description: dry-run：只印出會建什麼 tag，不建 tag、不留部署紀錄
+        description: dry-run：只比對 migration 並印出會建什麼 tag，不建 tag、不留部署紀錄
         type: boolean
         default: false
 
@@ -37,6 +42,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +58,8 @@ jobs:
       - name: 回退
         env:
           GH_TOKEN: ${{ github.token }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || github.token }}
+          DB_REVISION: ${{ inputs.db_revision }}
           ROLLBACK_DRY_RUN: ${{ inputs.dry_run }}
           TO: ${{ inputs.to }}
         run: bash ci/release/rollback-prod.sh "$TO"

@@ -56,6 +56,12 @@ jobs:
             --volume "$PWD:/work" --workdir /work "$IMG_ALPINE_K8S" \
             bash ci/scripts/run-deploy-gates.sh
 
+      # 回退後舊映像接上較新的資料庫（D40）：要真的 alembic，部署門禁的映像沒有。版本寫在測試檔開頭（PEP 723）。
+      - name: run-migrations 測試
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: pipx run apps/components/plain-deployment-backend/run_migrations_test.py
+
       # promtool 的映像沒有 python，規則檔在這裡先抽好。不放進 rendered/：kubeconform／kube-linter 會把整個 rendered/ 當 k8s manifest 掃。
       - name: 抽出 PrometheusRule
         id: rules

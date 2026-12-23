@@ -2,3 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:
   - deployment.yaml
+configMapGenerator:
+  # run-migrations 的進入點。由清單帶、不放進映像：回退用的是舊映像，改不了它。
+  - name: chepb-run-migrations
+    files:
+      - run_migrations.py

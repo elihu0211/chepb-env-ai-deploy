@@ -28,10 +28,9 @@ class ContractError(RuntimeError):
     """取不到契約（映像、label 或 schema）：守門該紅，不能靜默跳過。"""
 
 
-def image_ref(overlay: str | Path, name: str = CONTRACT_IMAGE) -> str:
-    """overlay kustomization.yaml 的 `images:` 中 name 對應的 `<repo>:<tag>`、`<repo>:<tag>@<digest>` 或 `<repo>@<digest>`。"""
-    kpath = Path(overlay) / "kustomization.yaml"
-    doc = yaml.safe_load(kpath.read_text(encoding="utf-8")) or {}
+def image_ref_in(text: str, where: str, name: str = CONTRACT_IMAGE) -> str:
+    """kustomization.yaml 內容的 `images:` 中 name 對應的 `<repo>:<tag>`、`<repo>:<tag>@<digest>` 或 `<repo>@<digest>`。"""
+    doc = yaml.safe_load(text) or {}
     for img in doc.get("images") or []:
         if img.get("name") != name:
             continue
@@ -40,7 +39,12 @@ def image_ref(overlay: str | Path, name: str = CONTRACT_IMAGE) -> str:
             return f"{repo}@{img['digest']}"
         if img.get("newTag"):
             return f"{repo}:{img['newTag']}"
-    raise ContractError(f"{kpath} 的 images: 沒有 {name} 的 newTag／digest")
+    raise ContractError(f"{where} 的 images: 沒有 {name} 的 newTag／digest")
+
+
+def image_ref(overlay: str | Path, name: str = CONTRACT_IMAGE) -> str:
+    kpath = Path(overlay) / "kustomization.yaml"
+    return image_ref_in(kpath.read_text(encoding="utf-8"), str(kpath), name)
 
 
 def image_labels(ref: str) -> dict[str, str]:

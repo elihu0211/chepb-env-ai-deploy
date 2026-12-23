@@ -197,7 +197,7 @@ applies-to: staging, prod
 
 ## D18 晉升後 smoke test，退步自動回退；公網沒有版本訊號，所以固定等待後驗證
 
-- 狀態：已採用（2026-11-12）。登入與檢索兩項檢查由 D20 取代，其餘仍有效。
+- 狀態：已採用（2026-11-12）。登入與檢索兩項檢查由 D20 取代；取捨中「自動回退不退資料庫 schema」的假設由 D40 更正；其餘仍有效。
 - 背景：晉升的閘門都在建 tag 之前（契約實檢、container scan、MR 守門），建 tag 之後沒有任何東西驗證 prod 真的能用。能偵測壞掉的只有人事後發現；`check-staging-ready.sh` 擋的是 staging 的滾動更新，擋不到 prod 才有的問題（Keycloak、對外網域、上游服務）。
 - 決定：`promote-prod` 在同一個 job 內，建 tag 與 Release 之後驗 prod 的對外網址：前端、登入（Keycloak 本地測試帳號）、一次檢索、一次公民問答。**回退只在「退步」時觸發**：同一項檢查在建 tag 之前通過、之後失敗；晉升前就失敗的項目標為既有故障，不回退（回退修不好 LLM 上游被封鎖或沒設帳號這類問題，只會把一次無辜的發版退掉）。回退直接呼叫既有的 `rollback-prod.sh`，行為與手動按沒有差別。放在同一個 job：`CI_JOB_TOKEN` 是按下 Run 的人（Maintainer），能建 protected tag；接在後面的自動 job 用的是 pipeline 建立者，建不了（同 `.promote-prod` 的註解）。
 - 為什麼沒有「等到新版出現」：CI 在 pull 模式下沒有叢集存取，而 `/api/v1/health` 經公網一律 404（它未經認證就回 commit 與依賴狀態，2026-09-03 刻意擋掉）。為了驗證重開它，等於為了一個 CI 檢查放寬安全決定。所以改成固定等待（預設 7 分鐘，涵蓋 Argo CD 輪詢、同步、滾動更新）再在窗口內重試。
@@ -608,3 +608,27 @@ applies-to: staging, prod
   2. 正式區開啟前要定案 `CI-29`：影像、辨識結果與判定紀錄的保存年限與銷毀方式。
 - 取捨：
   - 走網域期間，Cloudflare 在自己的節點解密，掃描檔可能夾帶身分證明頁。測試區不要放真實案件。
+
+## D40 回退前比對 migration：只新增的讓舊版直接起來，破壞性的擋下
+
+- 狀態：已採用（2026-12-23）；更正 D18 對資料庫 schema 的假設
+- 背景：D18 認為 migration 採 expand/contract，舊程式就能跑在新 schema 上。程式讀寫沒問題，但舊版後端根本起不來：資料庫的 `alembic_version` 是舊映像裡沒有的 revision，`run-migrations` 的 `alembic upgrade heads` 會以 `Can't locate revision` 失敗。`maxUnavailable` 是 0，所以新版後端繼續服務，前端、解析 worker 與裁罰 controller 卻已換回舊版，成為新舊混跑。2026-12-23 `prod/v0.143.0` 上線後查退版作法時發現，以 `prod/v0.142.0` 的程式重現；沒有實際發生過。只要晉升帶了新 migration，之後的手動與自動回退都會遇到。
+- 決定：
+  1. 正式區的 `run-migrations` 遇到資料庫比映像新，就不升級、照常啟動（`run_migrations.py`，由清單帶，以 `MIGRATIONS_ALLOW_NEWER_DATABASE` 開啟）。其他工具的預設也是如此：[Flyway](https://documentation.red-gate.com/fd/flyway-ignore-migration-patterns-setting-277579002.html) 忽略 `future` migration，[Rails](https://github.com/rails/rails/blob/main/activerecord/lib/active_record/migration.rb) 與 [Django](https://github.com/django/django/blob/main/django/db/migrations/loader.py) 升級時略過沒有檔案的版本；Alembic 沒有這個選項。
+  2. 測試區用同一支腳本但不開啟，照樣失敗。那裡沒有回退，映像缺少資料庫的 revision 代表 migration 檔被刪掉或改名，要當場看到。
+  3. 建回退 tag 之前，`migration_gate.py` 比對目標映像與 prod 已套用的 migration。跨過標了 `expand-contract-exempt` 的就擋下；目標版本沒有第 1 點的腳本，跨過任何 migration 都擋下。以破壞性變更為界、回退前先檢查，也是大型服務公開的部署手冊採用的作法（出處見本決策的 PR）。
+  4. 由人 `alembic downgrade` 之後，以 `db_revision` 告知資料庫現在的 revision。流程不自動降版。
+  5. 晉升前檢查新映像包含 prod 已套用的全部 revision。有了第 1 點，缺 revision 的映像會讓後面的 migration 無聲漏跑，不再當場失敗。
+- 取捨：
+  - CI 讀不到資料庫，「已套用」由最近一次晉升起各 tag 的映像推定。migration 其實沒跑成功時會多擋，不會漏擋。
+  - migration 清單讀自映像裡的檔案，是「應用事實只從 label 取得」的例外。label 沒有這份清單，而要回去的正是已發布、補不了 label 的映像。檔案在單獨一層，只下載那一層。
+  - 標記的意思是「程式碼庫的檢查判定為破壞性，作者說明了為何仍可執行」，其中有些舊版其實讀得了。仍一律擋下：標記裡的理由只對當時的前一版成立，機器判斷不了。
+  - 原生 SQL 的破壞性變更沒有標記就看不到，這是程式碼庫那項檢查既有的範圍。
+  - 帶破壞性 migration 的晉升退步時，prod 會留在退步的新版，直到有人處理。
+  - 回退從此需要 `GHCR_TOKEN` 與讀得到映像的 registry；讀不到就不回退。
+- 被否決：
+  - **跨過任何 migration 都擋**：改動較小，但帶 migration 的晉升都失去自動回退，而 expand/contract 的目的正是讓舊版能接著跑。
+  - **只改 `run-migrations`，不在回退前比對**：跨過破壞性 migration 時舊版會起來再出錯；`prod/v0.143.0` 以前的目標仍會新舊混跑。
+  - **回退時自動 `alembic downgrade`**：新版還在服務就改掉它的 schema，`downgrade()` 也可能丟資料。
+  - **`alembic stamp` 回舊的 revision**：版本紀錄與實際 schema 不符，下次晉升會重跑已套用的 migration。
+  - **由 `alembic` 的錯誤訊息判斷資料庫較新**：訊息一改就失效，而且要等到回退時才知道。

@@ -50,7 +50,7 @@ flowchart LR
 | VPN 端點 | 叢集端在 [`apps/base/ocr-vpn/`](../apps/base/ocr-vpn/)：副本數 `0`，密文就位才改成 `1`。閘道主機端由閘道倉提供 |
 | 閘道機密 | Secret `chepb-ocr-gateway`，鍵 `OCR_GATEWAY_URL`、`OCR_GATEWAY_API_KEY`。兩個工作負載以 `optional: true` 掛載，Secret 不存在時照常啟動 |
 | VPN 機密 | Secret `chepb-ocr-vpn`：這一端的私鑰、閘道主機的公鑰、兩端的 VPN 位址 |
-| 開關 | backend 的 `WASTE_REVIEW_OCR_ENABLED` 是 `"false"`（掃描頁不辨字），parse-worker 的 `KB_OCR_BACKEND` 是 `local`；兩區相同 |
+| 開關 | backend 的 `WASTE_REVIEW_OCR_ENABLED`：測試區 `"true"`，正式區 `"false"`（掃描頁不辨字）。parse-worker 的 `KB_OCR_BACKEND` 兩區都是 `local` |
 | 主機名、位址與金鑰 | 不進本庫明文（本庫公開）。只存在密文與各主機上 |
 
 這些機密沒有放進 `chepb-app-secret`：該 Secret 的加密來源 `.env.<env>.enc` 已落後叢集現值，[重新封裝流程在兩區都停用](reseal-prod-secret.md)。獨立的 Secret 不牽動它，作法同 `chepb-kb-sources-s3`。

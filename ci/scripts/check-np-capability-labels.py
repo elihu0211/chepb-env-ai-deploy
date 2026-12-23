@@ -54,6 +54,7 @@ _RAW_MAP: list[tuple[Any, str]] = [
                               lbl.get("app", "")),                 "seaweedfs-access"),
     (lambda lbl: lbl.get("app") == "litellm-proxy",               "litellm-access"),
     (lambda lbl: lbl.get("app") == "chepb-gotenberg",             "gotenberg-access"),
+    (lambda lbl: lbl.get("app") == "chepb-ocr-vpn",               "ocr-gateway-access"),
 ]
 
 # Reverse: capability label → service display name (for error messages only)
@@ -65,6 +66,7 @@ CAPABILITY_SERVICE: dict[str, str] = {
     "seaweedfs-access": "seaweedfs:8333",
     "litellm-access":   "litellm-proxy:4000",
     "gotenberg-access": "chepb-gotenberg:3000",
+    "ocr-gateway-access": "chepb-ocr-vpn:4000",
 }
 
 ALL_CAPABILITY_LABELS = set(CAPABILITY_SERVICE)

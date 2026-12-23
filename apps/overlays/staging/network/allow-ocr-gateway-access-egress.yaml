@@ -4,17 +4,18 @@ metadata:
   name: allow-ocr-gateway-access-egress
   namespace: chepb-staging
 spec:
-  # 能力標籤 ocr-gateway-access：呼叫統一的辨字閘道（macos-ai-gateway，經 Cloudflare Tunnel 對外的 HTTPS）。
+  # 能力標籤 ocr-gateway-access：呼叫統一的辨字閘道（macos-ai-gateway）。
   # 只有 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）掛這個標籤。
-  # 閘道在公網上以 Cloudflare 的位址回應，IP 不固定，無法釘住；做法同 allow-litellm-egress：
-  # 只開 443，並排除 RFC1918／CGNAT／link-local，避免經由純 IP 橫向通到叢集內其他服務。
-  # 不用 internet-egress：那個標籤另開 80 且給 CronJob 用，語意不同。DNS 由 namespace-wide allow-dns 涵蓋。
+  # 到閘道有兩條路徑，走哪一條由 Secret 的 OCR_GATEWAY_URL 決定（D37、docs/ocr-gateway-secret.md）。
   podSelector:
     matchLabels:
       ocr-gateway-access: "true"
   policyTypes:
     - Egress
   egress:
+    # 網域：經 Cloudflare Tunnel 對外的 HTTPS。閘道以 Cloudflare 的位址回應，IP 不固定，無法釘住；做法同
+    # allow-litellm-egress：只開 443，並排除 RFC1918／CGNAT／link-local，避免經由純 IP 橫向通到叢集內其他服務。
+    # 不用 internet-egress：那個標籤另開 80 且給 CronJob 用，語意不同。DNS 由 namespace-wide allow-dns 涵蓋。
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -27,3 +28,11 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+    # VPN：同 namespace 的 WireGuard 端點 chepb-ocr-vpn。
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chepb-ocr-vpn
+      ports:
+        - protocol: TCP
+          port: 4000

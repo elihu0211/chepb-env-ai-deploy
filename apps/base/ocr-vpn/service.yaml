@@ -1,0 +1,31 @@
+# backend 與 parse-worker 連這裡（OCR_GATEWAY_URL），由 wireproxy 經 WireGuard 轉到閘道。
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-ocr-vpn
+spec:
+  type: ClusterIP
+  selector:
+    app: chepb-ocr-vpn
+  ports:
+    - name: gateway
+      port: 4000
+      targetPort: gateway
+      protocol: TCP
+---
+# 閘道主機從外面連進來的 WireGuard 埠。NodePort 由 kube-proxy 轉送，不用 hostPort（本叢集的 Cilium CNI 不實作）。
+# WireGuard 對沒有正確金鑰的封包不回應，掃描看不出這個埠有服務。
+apiVersion: v1
+kind: Service
+metadata:
+  name: chepb-ocr-vpn-wireguard
+spec:
+  type: NodePort
+  selector:
+    app: chepb-ocr-vpn
+  ports:
+    - name: wireguard
+      port: 51820
+      targetPort: wireguard
+      nodePort: 31820
+      protocol: UDP

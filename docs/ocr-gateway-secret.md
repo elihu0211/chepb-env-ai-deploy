@@ -5,7 +5,7 @@ applies-to: staging, prod
 
 # 辨字閘道的連線、機密與切換
 
-給要把 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）接上統一辨字閘道（`macos-ai-gateway`）的維運者。閘道在一台 Mac 上，叢集有兩條路徑連到它：網域與 VPN（[D37](decisions.md)）。目前先走網域。
+給要把 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）接上統一辨字閘道（`macos-ai-gateway`）的維運者。閘道在一台 Mac 上，叢集有兩條路徑連到它：網域與 VPN（[D37](decisions.md)）。兩區都先走網域（[D38](decisions.md)）。
 
 [← 文件索引](README.md)
 
@@ -40,14 +40,14 @@ flowchart LR
 | 上限 | 125 秒內要回應，否則回 524；上傳 100 MB | 沒有額外上限 |
 | 看得到的閘道路徑 | 只有呼叫路徑 | 全部，管理介面靠登入與管理金鑰擋 |
 | 對外要開的埠 | 無 | 每區一個 UDP `31820`（叢集端） |
-| 適用 | 測試區、沒有個資的文件 | 正式區的廢清書附件、不能讓第三方看到的文件 |
+| 何時用 | 目前兩區都用 | 影像不能讓第三方看到時改用 |
 
 ## 現況
 
 | 項目 | 狀態 |
 |------|------|
 | 網路政策 | 能力標籤 `ocr-gateway-access` 能連網際網路的 443（排除私有網段）與 `chepb-ocr-vpn` 的 4000。backend 與 parse-worker 已掛標籤 |
-| VPN 端點 | [`apps/base/ocr-vpn/`](../apps/base/ocr-vpn/)：副本數 `0`，密文就位才改成 `1` |
+| VPN 端點 | 叢集端在 [`apps/base/ocr-vpn/`](../apps/base/ocr-vpn/)：副本數 `0`，密文就位才改成 `1`。閘道主機端由閘道倉提供 |
 | 閘道機密 | Secret `chepb-ocr-gateway`，鍵 `OCR_GATEWAY_URL`、`OCR_GATEWAY_API_KEY`。兩個工作負載以 `optional: true` 掛載，Secret 不存在時照常啟動 |
 | VPN 機密 | Secret `chepb-ocr-vpn`：這一端的私鑰、閘道主機的公鑰、兩端的 VPN 位址 |
 | 開關 | backend 的 `WASTE_REVIEW_OCR_ENABLED` 是 `"false"`（掃描頁不辨字），parse-worker 的 `KB_OCR_BACKEND` 是 `local`；兩區相同 |
@@ -114,27 +114,11 @@ unset URL KEY
 
 ## 走 VPN
 
-### 閘道主機的規格
-
-目標是無人看管也能自己恢復。除了開機後登入桌面，斷線、換網路、程式當掉都不需要人處理。
-
-| 項目 | 規格 | 原因 |
-|------|------|------|
-| 程式 | [`wireproxy`](https://github.com/windtf/wireproxy/releases) v1.1.3，在使用者空間執行 | 不需要 root，不建網卡、不改路由，不和這台 Mac 上其他 VPN 相衝；閘道維持只聽 `127.0.0.1` |
-| 行程 | 每區一個，各有自己的金鑰與設定檔 | 一區斷線、換金鑰或重啟，不影響另一區 |
-| 啟動 | LaunchAgent，登入後啟動，結束就重開 | 閘道的金鑰在登入 Keychain，也要登入才起得來，VPN 先起來沒有用 |
-| 連線維持 | `PersistentKeepalive = 25` | 連線只能由這一端發起，靠它維持防火牆與 NAT 的對應 |
-| 自動恢復 | 每兩分鐘檢查一次，超過五分鐘沒有握手就重啟該區的行程 | `KeepAlive` 只處理程式結束，處理不了活著但不通；`Endpoint` 寫網域時，`wireproxy` 也只在啟動時解析一次（[上游 #109](https://github.com/windtf/wireproxy/issues/109)） |
-| 叢集端位址 | 優先寫固定 IP | 少一個 DNS 故障點 |
-| MTU | 兩端都是 `1280` | 叢集的 pod 網卡是 1450，扣掉外層標頭後預設的 1420 會被切片 |
-| 電源 | 不睡眠、復電自動開機；重開機後怎麼登入照閘道倉 `docs/zh-TW/deploy-server.md` 步驟 1、2 | 睡眠時通道與閘道都會停 |
-| 金鑰 | 在使用它的那一端產生，只交換公鑰；檔案權限 `600` | 私鑰不經過任何傳輸 |
-
-不採用 WireGuard 官方 App（會建網卡，設定要在桌面匯入，閘道也得改成聽 VPN 位址）與 `wg-quick`（同樣的問題，還要 root）。
+這一節是叢集端。閘道主機端的安裝、金鑰、設定與常駐由閘道倉負責，照它的 `docs/zh-TW/deploy-server.md` 步驟 10「改用 WireGuard」；閘道倉還沒有這一節時，不能啟用 VPN。
 
 ### 前提（人做）
 
-1. 選兩個 VPN 位址：閘道主機與叢集各一個 `/32`。兩區是各自獨立的通道，可以用同一組。用私有網段，避開叢集的 pod 與 service 網段，以及閘道主機所在的區域網路。下面的範例用文件保留網段 `192.0.2.0/24`，實際值不寫進本庫。
+1. 選三個 VPN 位址：閘道主機、測試區、正式區各一個 `/32`。用私有網段，避開叢集的 pod 與 service 網段，以及閘道主機所在的區域網路。下面的範例用文件保留網段 `192.0.2.0/24`，實際值不寫進本庫。
 2. 該區的對外防火牆（雲端是安全性群組）放行 **UDP 31820** 到節點，不限來源。閘道主機不用開埠。
 3. 確認該區沒有別的 Service 占用 31820：
 
@@ -142,28 +126,28 @@ unset URL KEY
    kubectl --context <kubectl-context> get svc -A | grep 31820
    ```
 
-### 1. 閘道主機：安裝並產生金鑰
+4. 安裝 `wg`：`brew install wireguard-tools`。
 
-從 [wireproxy 的發行頁](https://github.com/windtf/wireproxy/releases)下載 macOS 版，用同頁的 `checksums.txt` 核對後放進 `~/.local/bin/wireproxy`。`wg` 用 `brew install wireguard-tools` 安裝。
+### 1. 和閘道主機交換資料
 
-每區做一次。印出來的是這一區要用的公鑰，下一步會用到：
+私鑰留在產生它的那一端，只交換公鑰：
 
-```bash
-ZONE=staging                     # 或 prod
-```
+| 閘道主機給叢集 | 叢集給閘道主機 |
+|----------------|----------------|
+| 公鑰 | 公鑰（下一步封裝時印出來） |
+| VPN 位址 | 這一區的 VPN 位址 |
+| | `Endpoint`：這一區的對外位址加埠 `31820`，優先寫固定 IP |
 
-```bash
-mkdir -p -m 700 ~/.wireproxy && (umask 077; wg genkey > ~/.wireproxy/$ZONE.key) && wg pubkey < ~/.wireproxy/$ZONE.key
-```
+兩端的 `MTU` 都是 `1280`：叢集的 pod 網卡是 1450，扣掉外層標頭後，WireGuard 預設的 1420 會被切片。
 
 ### 2. 封裝叢集端的機密
 
-先照[準備封裝](#準備封裝)設好 `ENV`、`NS`、`CERT`，並以 `http://chepb-ocr-vpn:4000` 封裝閘道機密，加密由 WireGuard 負責。再封裝 VPN 機密。最後印出來的是叢集這一端的公鑰，下一步填進閘道主機；私鑰只留在密文裡，要換就重做一次：
+先照[準備封裝](#準備封裝)設好 `ENV`、`NS`、`CERT`，並以 `http://chepb-ocr-vpn:4000` 封裝閘道機密，加密由 WireGuard 負責。再封裝 VPN 機密。最後印出來的是叢集這一端的公鑰，交給閘道主機；私鑰只留在密文裡，要換就重做一次：
 
 ```bash
-read -r "?叢集的 VPN 位址（例 192.0.2.2/32）: " WG_ADDRESS
+read -r "?這一區的 VPN 位址（例 192.0.2.2/32）: " WG_ADDRESS
 read -r "?閘道主機的 VPN 位址，不含 /32（例 192.0.2.1）: " WG_PEER
-read -r "?閘道主機這一區的公鑰: " WG_PEER_PUBLIC_KEY
+read -r "?閘道主機的公鑰: " WG_PEER_PUBLIC_KEY
 WG_PRIVATE_KEY=$(wg genkey)
 kubectl create secret generic chepb-ocr-vpn --from-env-file=/dev/stdin \
   --namespace "$NS" --dry-run=client -o yaml <<EOF | kubeseal --format yaml --cert "$CERT" --namespace "$NS" \
@@ -192,92 +176,7 @@ wg pubkey <<< "$WG_PRIVATE_KEY"; unset WG_PRIVATE_KEY
 
 之後重新封裝 `chepb-ocr-vpn` 時，把 [`deployment.yaml`](../apps/base/ocr-vpn/deployment.yaml) 的 `chepb.io/restart-generation` 加一，pod 才會讀到新值。
 
-### 3. 閘道主機：設定並啟動
-
-每區做一次。寫 `~/.wireproxy/<區>.conf`，權限設 `600`：
-
-```ini
-[Interface]
-Address = 192.0.2.1/32
-PrivateKey = <~/.wireproxy/<區>.key 的內容>
-MTU = 1280
-
-[Peer]
-PublicKey = <叢集這一區的公鑰>
-Endpoint = <叢集這一區的對外位址>:31820
-AllowedIPs = 192.0.2.2/32
-PersistentKeepalive = 25
-
-# 從 WireGuard 進來的 4000 轉給本機的閘道
-[TCPServerTunnel]
-ListenPort = 4000
-Target = 127.0.0.1:4000
-```
-
-檢查設定檔，再裝成常駐服務：
-
-```bash
-~/.local/bin/wireproxy --configtest --config ~/.wireproxy/$ZONE.conf
-```
-
-```bash
-INFO_PORT=$([ "$ZONE" = staging ] && echo 9081 || echo 9082)
-cat > ~/Library/LaunchAgents/local.wireproxy.$ZONE.plist <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>local.wireproxy.$ZONE</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$HOME/.local/bin/wireproxy</string>
-    <string>--config</string><string>$HOME/.wireproxy/$ZONE.conf</string>
-    <string>--info</string><string>127.0.0.1:$INFO_PORT</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Interactive</string>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/wireproxy.$ZONE.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/wireproxy.$ZONE.log</string>
-</dict>
-</plist>
-EOF
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wireproxy.$ZONE.plist
-```
-
-自動恢復的檢查只裝一次，兩區共用；沒有安裝的區會略過：
-
-```bash
-cat > ~/.wireproxy/watchdog.sh <<'EOF'
-#!/bin/bash
-# 通道斷掉超過五分鐘就重啟那一區的 wireproxy。正常時大約每兩分鐘握手一次。
-for entry in staging:9081 prod:9082; do
-  job="gui/$(id -u)/local.wireproxy.${entry%:*}"
-  launchctl print "$job" >/dev/null 2>&1 || continue
-  last=$(curl -s -m 5 "http://127.0.0.1:${entry#*:}/metrics" | awk -F= '$1 == "last_handshake_time_sec" { print $2 }')
-  [ $(($(date +%s) - ${last:-0})) -gt 300 ] || continue
-  echo "$(date '+%F %T') ${entry%:*}：超過五分鐘沒有握手，重啟"
-  launchctl kickstart -k "$job"
-done
-EOF
-cat > ~/Library/LaunchAgents/local.wireproxy.watchdog.plist <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>local.wireproxy.watchdog</string>
-  <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>$HOME/.wireproxy/watchdog.sh</string></array>
-  <key>StartInterval</key><integer>120</integer>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/wireproxy.watchdog.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/wireproxy.watchdog.log</string>
-</dict>
-</plist>
-EOF
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wireproxy.watchdog.plist
-```
-
-### 4. 確認連線
+### 3. 確認連線
 
 `last_handshake_time_sec` 不是 `0`，代表閘道主機已經連進來：
 
@@ -301,22 +200,22 @@ curl -s http://127.0.0.1:4000/health/liveliness
 | 有握手，存活檢查沒有回應 | 兩端的 `AllowedIPs` 是否是對方的 VPN 位址、閘道主機的 `Target`、閘道是否在執行 |
 | pod 重建後短暫不通 | 閘道主機要重新握手；依 WireGuard 的計時，最慢約兩到三分鐘自己恢復 |
 
-### 5. 驗收穩定性
+### 4. 驗收穩定性
 
 全部通過，才把 `OCR_GATEWAY_URL` 換成 VPN。每一項都不需要人動手恢復：
 
 | 做什麼 | 通過條件 |
 |--------|----------|
-| 在閘道主機 `kill` 該區的 `wireproxy` | 一分鐘內存活檢查恢復 |
-| 閘道主機斷網十分鐘再接回 | 接回後七分鐘內恢復 |
-| 閘道主機重開機並登入 | 七分鐘內恢復 |
-| 重建 `chepb-ocr-vpn` 的 pod | 七分鐘內恢復 |
-| 停掉測試區的行程 | 正式區不受影響 |
-| 連續執行 24 小時 | `wireproxy.watchdog.log` 沒有重啟紀錄 |
+| 在閘道主機結束 VPN 的行程 | 一分鐘內存活檢查恢復 |
+| 閘道主機斷網十分鐘再接回 | 接回後十分鐘內恢復 |
+| 閘道主機重開機並登入桌面 | 十分鐘內恢復 |
+| 重建 `chepb-ocr-vpn` 的 pod | 十分鐘內恢復 |
+| 停掉其中一區的 `chepb-ocr-vpn` | 另一區不中斷 |
+| 連續執行 24 小時 | 每次查，`last_handshake_time_sec` 都在三分鐘以內 |
 
 ## 換路徑
 
-1. 確認新的路徑已經通：網域看[走網域](#走網域)的兩個 `curl`，VPN 看[驗收穩定性](#5-驗收穩定性)。
+1. 確認新的路徑已經通：網域看[走網域](#走網域)的兩個 `curl`，VPN 看[驗收穩定性](#4-驗收穩定性)。
 2. 以新的網址重新[封裝閘道機密](#準備封裝)。
 3. 同一個 PR 把 backend 與 parse-worker 的 pod 註記 `chepb.io/restart-generation` 加一（沒有就在 `apps/overlays/$ENV/patches/` 加上）。環境變數只在啟動時讀，只換 Secret 不會生效。
 
@@ -338,11 +237,11 @@ curl -s http://127.0.0.1:4000/health/liveliness
 
 1. 確認該區的 backend 映像已支援這個變數；舊映像會忽略它，設了也不會送閘道。
 2. staging 在 `apps/overlays/staging/patches/backend-deployment.yaml` 設 `"true"`，觀察 backend 日誌 `waste_review.ocr_service_error`。
-3. 正式區改走 VPN，並且業主同意後才開：把共用清單的值改成 `"true"`、刪掉 staging 的 patch，經 `promote-prod` 晉升。在那之前共用清單維持 `"false"`。
+3. 業主同意後才開正式區，同意的內容要包含影像會經過 Cloudflare：把共用清單的值改成 `"true"`、刪掉 staging 的 patch，經 `promote-prod` 晉升。同意前共用清單維持 `"false"`。
 
 ## 資料界線
 
-- **走網域**：Cloudflare 在自己的節點解密，頁面影像與辨字結果會經過這個第三方。
+- **走網域**（目前）：Cloudflare 在自己的節點解密，頁面影像與辨字結果會經過這個第三方。
 - **走 VPN**：只在叢集與閘道主機兩端解密。
 - **知識庫**：科室文件未遮蔽，兩條路徑都會離開叢集；切 prod 前要有《系統定位、使用角色與資料政策》SC-Q12 的決定。
-- **廢清書附件**：掃描檔可能夾帶身分證明頁。正式區只走 VPN，開啟前要先經業主同意；測試區走網域時不要放真實案件。
+- **廢清書附件**：掃描檔可能夾帶身分證明頁。正式區開啟前要先經業主同意，並讓業主知道影像會經過 Cloudflare；測試區不要放真實案件。

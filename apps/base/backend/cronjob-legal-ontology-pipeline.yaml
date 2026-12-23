@@ -15,9 +15,10 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
-      # 各階段原 activeDeadline 加總後再留編譯餘裕：
+      # 前六階段原 activeDeadline 加總後再留餘裕：
       # moj 14400 + 函釋 7200 + 罰鍰附表 3600 + sanctions 7200 + 金額對帳 1800 + normative units 14400
-      # = 48600，取 50400（14h）。重啟會從第一階段重跑，各階段本身冪等。
+      # = 48600，取 50400（14h）。第七階段 extract-special-law-relations 只讀寫資料庫、不呼叫外部服務，
+      # 算在餘裕內。重啟會從第一階段重跑，各階段本身冪等。
       activeDeadlineSeconds: 50400
       template:
         metadata:

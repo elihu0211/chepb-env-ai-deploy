@@ -620,7 +620,7 @@ replacements:
 images:
   - name: backend
     newName: ghcr.io/kmenv/chepb-env-ai/backend
-    newTag: bk-b27ee3a74679dff6
+    newTag: bk-9067eadec14a11af
   - name: frontend
     newName: ghcr.io/kmenv/chepb-env-ai/frontend
     newTag: fe-058448db513d3dd4
@@ -632,7 +632,7 @@ images:
     newTag: bm-69ae02e52bfb4c8f
   - name: parse-worker
     newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
-    newTag: pw-9a622ba69bb48ba8
+    newTag: pw-65e74e4f01bfdecf
   - name: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.8.4-events-0.75
     digest: sha256:7af6aa68c581a0bb2ac43b913caaeb7474f456e1766e69f4ff4a06291662a82b

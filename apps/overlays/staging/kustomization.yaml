@@ -621,7 +621,7 @@ images:
     newTag: bk-066552a12f6f2e0a
   - name: frontend
     newName: ghcr.io/kmenv/chepb-env-ai/frontend
-    newTag: fe-d14d8b9e827b5f46
+    newTag: fe-336d427fb3dd23f9
   - name: embedding
     newName: ghcr.io/kmenv/chepb-env-ai/embedding
     newTag: emb-96b8cfb01fd6271a

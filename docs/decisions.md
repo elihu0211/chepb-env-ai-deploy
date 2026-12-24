@@ -658,3 +658,23 @@ applies-to: staging, prod
   - **由 Argo CD 通知回寫 GitHub commit status**：叢集內要放一把能寫本庫的憑證，違反 D22，而且要改平台庫。
   - **正式區拿掉 `ApplyOutOfSyncOnly`**：重試就會看全部資源的健康，可以不用 Job；但它改變整個 Application 每次同步的行為，影響比多一個 Job 大。
   - **等不到就當退步並回退**（D19 的作法）：D32 之後，等不到多半是下載慢，不是新版壞。
+
+## D42 應用層的 pod 設 `ndots: 2`，叢集內完整名稱不再先出叢集查一輪
+
+- 狀態：已採用（2026-12-24）
+- 背景：正式區約一成的民眾問答追蹤沒有 `citizen-answered` 評分。30 天內漏掉的 23 筆，逐筆都對到後端在連線階段逾時（`ConnectTimeout`，上限 2 秒）；同期 8 筆 `ReadTimeout` 的評分其實都寫進去了。慢的不是 Langfuse，是名稱解析：
+  - pod 預設 `ndots: 5`，而 `<服務>.<ns>.svc.cluster.local` 只有四個點，會先逐一補上 search 網域去查。search 清單除了叢集的三個後綴，還繼承節點主機的網域（雲端商與私網各一個）。補上主機網域的查詢由 CoreDNS 轉給外部 DNS，實測 0.1 到 2.3 秒。CoreDNS 只快取 30 秒，所以流量稀疏時幾乎每次都重查。
+  - 在正式區後端 pod 內量同一個名稱（每次都等快取過期）：預設值 164 到 316 毫秒，偶爾超過 2 秒；`ndots: 2` 約 7 毫秒，與單段服務名稱相同。模型上游的外部主機名稱也一樣，最慢量到 2 秒，改後 5 毫秒。
+  - 測試區的節點沒有額外的 search 網域，同期沒有任何一筆逾時。
+- 決定：
+  1. `apps/components/pod-dns` 對兩區應用層的每個 pod 範本設 `ndots: 2`。Kubernetes 文件就以 [`dnsConfig`](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-dns-config) 的這個選項為例。
+  2. 部署門禁 `check-workload-runtime-expectations.py` 驗渲染結果，新的工作負載漏掉就擋下。名稱解析變慢不會讓任何清單檢查或健康探針失敗。
+- 取捨：
+  - 只有一個點的外部名稱仍會先走 search 清單。取 1 可以連它們一起解決，但 `<服務>.<ns>` 會變成先出叢集。
+  - 第一次套用會重啟應用層的每個工作負載。只有一個副本的 Keycloak 會短暫不能登入。
+  - 不含 `infrastructure/` 與 Langfuse 的 ClickHouse、Valkey：它們只接受連線，不值得為此重啟。
+  - 不含 Langfuse 的 web 與 worker：它們由 chart 部署，要改 `clusters/<env>/` 的 values。它們連物件儲存也用四個點的名稱，所以 `ReadTimeout` 還可能出現，但不會漏記。
+- 被否決：
+  - **把評分的逾時調大或加重試**：每次仍要先等那一輪查詢，其他用到完整名稱的呼叫也照樣慢。
+  - **名稱結尾加點**：只修到改過的那幾個設定值，而且結尾的點會進到 HTTP `Host` 與 TLS 名稱比對。
+  - **拿掉節點主機的 search 網域**：能連叢集共用元件一起解決，但那是主機層的狀態，本庫看不到也守不住，換主機就會再出現。

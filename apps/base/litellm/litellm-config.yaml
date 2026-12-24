@@ -20,13 +20,9 @@ litellm_settings:
   # 起因：上游不接受的參數（例如 `reasoning_effort`）會讓 litellm 整個呼叫回
   # UnsupportedParamsError；沒有 fallback 時該群組全面不可用（classify fail_closed）。
   #
-  # 現況（2026-09-12 c29b0d8ff 起）：**backend 刻意送 `reasoning_effort`**。全域值是
-  # backend/llm-config.env 的 `LLM_REASONING_EFFORT`，節點層級覆寫（如分類）在
-  # regulations-flags.env；由 shared/infrastructure/llm/client.py `_build_llm` 放進 request body，
-  # 設定為 None（不設）才不送。
-  #   * 生不生效取決於系統設定（LiteLLM 資料庫）接的模型，換模型後要重驗。上游支援就生效；
-  #     不支援就**被這裡的 drop_params 靜默丟棄**：送出不報錯，但完全不生效。不支援的那一區，
-  #     延遲與輸出不反映 reasoning_effort 的效果，不能拿它的數字推另一區。
+  # backend 不設全域的 `reasoning_effort`（見 backend/llm-config.env）：drop_params 只丟「模型不支援的
+  # 參數」，丟不掉「支援該參數、但不接受這個值」，後者照樣回 400 並轉備援，請求仍成功，
+  # 只在失敗計數看得到。
   #
   # 取捨：drop_params 是 proxy 全域的，往後任何「客戶端送了 provider 不支援的參數」都會被靜默
   # 丟棄而不是回 400。對這個 gateway 划算——它同時服務 backend 各節點、系統設定頁的測試連線、

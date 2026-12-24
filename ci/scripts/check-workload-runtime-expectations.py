@@ -2,7 +2,7 @@
 """
 check-workload-runtime-expectations.py
 
-七條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
+八條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
 屬部署側責任）。驗的都是渲染結果，不讀應用原始碼。
 
 1. **探針 CronJob 的 deadline**（staging `chepb-probe-structured-output-window`）：最後一發可能在 duration
@@ -28,6 +28,9 @@ check-workload-runtime-expectations.py
 7. **兩區 `chepb-sync-admin-nightly` 的記憶體上限必須大於同一批資料的補空窗排程**：它以子行程跑同樣的解析，
    外面還常駐一個 cron_runner 行程，兩者算在同一個容器。來源沒有新版時不會解析，上限寫小了平常照樣成功，
    直到來源發布新版那天才 OOMKilled，之後每天失敗（2026-12-24 兩區門牌同步）。
+8. **兩區應用層的每個 pod 範本 `ndots` 不大於 2**：預設 5 會讓 `<服務>.<ns>.svc.cluster.local`（四個點）與外部主機名稱
+   先逐一補上 search 網域去查，而 search 清單會繼承節點主機的網域，那幾次查詢要出叢集、有時超過兩秒。名稱最後仍解得出來，
+   所以清單檢查與健康探針都看不到，只有逾時較短的呼叫會失敗（正式區的 Langfuse 評分漏記，docs/decisions.md D42）。
 
 Usage:
   python3 ci/scripts/check-workload-runtime-expectations.py
@@ -73,6 +76,8 @@ LANGFUSE_ENV = ("OTEL_EXPORTER_OTLP_ENDPOINT", "LANGFUSE_OTLP_AUTH_HEADER")
 ADMIN_NIGHTLY = "chepb-sync-admin-nightly"
 # 只在從未載入過時跑同一套解析的補空窗排程。
 ADMIN_BOOTSTRAPS = ("chepb-bootstrap-admin-reference", "chepb-bootstrap-door-plates")
+# 2 讓 `<服務>.<ns>`（一個點）仍走 search 清單，兩個點以上的名稱先照原樣查。
+MAX_NDOTS = 2
 
 
 def _find(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any] | None:
@@ -264,6 +269,22 @@ def admin_nightly_memory_violations(docs: list[dict[str, Any]]) -> list[str]:
     return errs
 
 
+def ndots_violations(docs: list[dict[str, Any]]) -> list[str]:
+    templates = [(d, t) for d in docs if (t := pod_template(d)) is not None]
+    if not templates:
+        return ["渲染結果沒有任何 pod 範本"]
+    errs: list[str] = []
+    for doc, tmpl in templates:
+        options = ((tmpl.get("spec") or {}).get("dnsConfig") or {}).get("options") or []
+        raw = next((o.get("value") for o in options if o.get("name") == "ndots"), None)
+        if raw is None or int(raw) > MAX_NDOTS:
+            errs.append(
+                f"{doc['kind']}/{doc['metadata']['name']} 的 dnsConfig ndots={raw or '未設（預設 5）'}，必須不大於 {MAX_NDOTS}"
+                "（由 apps/components/pod-dns 套用；它要排在產生工作負載的 component 之後）"
+            )
+    return errs
+
+
 def main() -> int:
     errs: list[tuple[str, str]] = []
     staging = kustomize_build(STAGING)
@@ -274,12 +295,13 @@ def main() -> int:
         errs += [(overlay, e) for e in parse_worker_violations(docs)]
         errs += [(overlay, e) for e in housekeeping_langfuse_violations(docs, kustomize_build(LANGFUSE[overlay]))]
         errs += [(overlay, e) for e in admin_nightly_memory_violations(docs)]
+        errs += [(overlay, e) for e in ndots_violations(docs)]
     for overlay, name in SEAWEEDFS.items():
         errs += [(overlay, e) for e in seaweedfs_probe_violations(kustomize_build(overlay), name)]
     for overlay, e in errs:
         print(f"[{SCRIPT_NAME}] ERROR: {overlay}: {e}", file=sys.stderr)
     if not errs:
-        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道、SeaweedFS 探針、清除排程接得到 Langfuse、行政區同步記憶體上限")
+        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道、SeaweedFS 探針、清除排程接得到 Langfuse、行政區同步記憶體上限、pod 的 ndots")
     return 1 if errs else 0
 
 
@@ -446,6 +468,18 @@ def _selftest() -> int:
     assert admin_nightly_memory_violations(admin_jobs("1536Mi", None)), "推導不出下限必須擋，不能默默略過"
     assert admin_nightly_memory_violations(admin_jobs("1536Mi")[:2]), "少一支補空窗排程必須擋"
     assert admin_nightly_memory_violations([]), "CronJob 不見必須擋"
+
+    def workloads(ndots: str | None) -> list[dict[str, Any]]:
+        dns = {"dnsConfig": {"options": [{"name": "ndots", "value": ndots}]}} if ndots else {}
+        tmpl = {"spec": {"containers": [], **dns}}
+        plain = [{"kind": k, "metadata": {"name": "w"}, "spec": {"template": tmpl}} for k in ("Deployment", "StatefulSet", "Job")]
+        cron = {"kind": "CronJob", "metadata": {"name": "w"}, "spec": {"jobTemplate": {"spec": {"template": tmpl}}}}
+        return [*plain, cron, {"kind": "Service", "metadata": {"name": "w"}, "spec": {}}]
+
+    assert ndots_violations(workloads("2")) == []
+    assert len(ndots_violations(workloads(None))) == 4, "沒設就是預設 5，四種工作負載都要擋"
+    assert ndots_violations(workloads("5")), "明寫 5 也要擋"
+    assert ndots_violations([]), "推導不出工作負載必須擋"
     print(f"{SCRIPT_NAME} selftest OK")
     return 0
 

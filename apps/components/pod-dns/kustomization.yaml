@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# 應用層每個 pod 的 DNS 查詢順序：兩個點以上的名稱先照原樣查，查不到才補 search 網域（預設要五個點）。
+#
+# pod 的 search 清單是叢集三個後綴加上節點主機自己的網域。預設值下，`<服務>.<ns>.svc.cluster.local` 與外部主機名稱
+# 都要先補完整份清單才輪到原樣，補上主機網域的那幾次查詢會轉到叢集外的 DNS，慢的時候超過兩秒，而且把叢集內的服務名稱
+# 送了出去。取 2 不取 1：`<服務>.<ns>` 這種寫法只有一個點，仍要靠 search 清單。依據見 docs/decisions.md D42。
+#
+# overlay 引入時排在產生工作負載的 component 之後：component 依序套用，只改得到前面已經存在的資源。
+# 漏掉的工作負載由 ci/scripts/check-workload-runtime-expectations.py 擋下。
+#
+# 不套用在 infrastructure/ 與 Langfuse 的 ClickHouse、Valkey：它們只接受連線，改 pod 範本只會白白重啟。
+patches:
+  - target: {kind: Deployment}
+    patch: &template |
+      - op: add
+        path: /spec/template/spec/dnsConfig
+        value: {options: [{name: ndots, value: "2"}]}
+  - target: {kind: StatefulSet}
+    patch: *template
+  - target: {kind: Job}
+    patch: *template
+  - target: {kind: CronJob}
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/dnsConfig
+        value: {options: [{name: ndots, value: "2"}]}

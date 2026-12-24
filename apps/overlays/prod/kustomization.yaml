@@ -55,6 +55,8 @@ components:
   # golden eval 一次性 Job 範本（CronJob suspend＋Service／ServiceMonitor），兩區共用；
   # 與 chepb-backend 同源的部分由下方 replacements 帶入。觸發用 scripts/ops/run-golden-eval.sh。
   - ../../components/golden-eval
+  # pod 的 DNS 查詢順序（ndots）。排在上面幾個產生工作負載的 component 之後才套得到。
+  - ../../components/pod-dns
   # 版本標籤要放在最後：component 依序套用，只會標到排在它前面的元件產生的資源。
   - version
 patches:

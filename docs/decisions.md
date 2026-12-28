@@ -501,7 +501,7 @@ applies-to: staging, prod
 
 ## D34 辨字閘道走 Cloudflare Tunnel，獨立能力標籤與獨立 Secret，停機時暫停不降級
 
-- 狀態：已採用（2026-12-21）；連線方式由 D37 擴充為網域與 VPN 兩條路徑；第 3 點的廢清書附件部分（`WASTE_REVIEW_OCR_BACKEND` 與 `shadow`）由 D36 取代；`KB_OCR_BACKEND` 仍是 `local`，切換見 [ocr-gateway-secret.md](ocr-gateway-secret.md)
+- 狀態：已採用（2026-12-21）；連線方式由 D37 擴充為網域與 VPN 兩條路徑；第 3 點的廢清書附件部分（`WASTE_REVIEW_OCR_BACKEND` 與 `shadow`）由 D36 取代；`KB_OCR_BACKEND` 仍是 `local`，切換見 [ocr-gateway-secret.md](ocr-gateway-secret.md)；第 2、3 點由 D43 取代
 - 背景：統一的辨字服務是一台 Mac 上的 `macos-ai-gateway`（LiteLLM 加 OCR 服務），由 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）呼叫。叢集到它之間經 Cloudflare Tunnel 走公網 HTTPS。
 - 決定：
   1. 新能力標籤 `ocr-gateway-access`，對應 `allow-ocr-gateway-access-egress`：只開 TCP 443，排除 RFC1918、CGNAT 與 link-local，作法同 `allow-litellm-egress`。只有 backend 與 parse-worker 掛。
@@ -542,7 +542,7 @@ applies-to: staging, prod
 
 ## D36 廢清書附件辨字只走閘道，用獨立的布林開關，不留本機辨字與 shadow
 
-- 狀態：已採用（2026-12-23）；取代 D34 第 3 點的廢清書附件部分，其餘不變。兩區都關閉；第 3 點的業主同意條件由 D39 取代
+- 狀態：已採用（2026-12-23）；取代 D34 第 3 點的廢清書附件部分，其餘不變。兩區都關閉；第 3 點的業主同意條件由 D39 取代；第 1 到 4 點的環境變數開關由 D43 取代
 - 背景：D34 讓廢清書附件先取本機 RapidOCR 的結果、以 `shadow` 對照，再切到閘道。但 backend 映像沒有安裝 RapidOCR；要照原路徑走，得先把它裝進線上 API 的映像，讓 API 行程負擔轉圖與辨字，而這條路徑切換後就要移除。
 - 決定：
   1. backend 的 `WASTE_REVIEW_OCR_BACKEND`（`local`／`shadow`／`gateway`）換成 `WASTE_REVIEW_OCR_ENABLED`。`"true"` 把檔案送辨字閘道，轉圖與辨字都在閘道，失敗如實回報；`"false"` 掃描頁不辨字。
@@ -559,7 +559,7 @@ applies-to: staging, prod
 
 ## D37 辨字閘道支援網域與 WireGuard 兩條路徑，先走網域
 
-- 狀態：已採用（2026-12-23）；第 5 點（閘道主機端的做法）與「正式區的廢清書附件不適用網域」由 D38 取代；擴充 D34 的連線方式，其餘（獨立 Secret、停機時不退回本機）不變。目前先走網域；VPN 的清單先就位，兩區的端點副本數是 0，等各區放行 UDP 埠並封裝機密後才開
+- 狀態：已採用（2026-12-23）；第 5 點（閘道主機端的做法）與「正式區的廢清書附件不適用網域」由 D38 取代；擴充 D34 的連線方式，其餘（獨立 Secret、停機時不退回本機）不變。目前先走網域；VPN 的清單先就位，兩區的端點副本數是 0，等各區放行 UDP 埠並封裝機密後才開；第 1、2 點的「由 Secret 選擇、改密文」由 D43 取代
 - 背景：Cloudflare Tunnel 架起來快，叢集端不用開埠，但它在 Cloudflare 的節點解密，未遮蔽的頁面影像會經過第三方。要能不等 VPN 建好就先用，又能在需要時改成影像不經第三方。
 - 決定：
   1. 兩條路徑並存，由 Secret 的 `OCR_GATEWAY_URL` 選擇。能力標籤 `ocr-gateway-access` 同時放行 443（D34 的範圍）與叢集內的 VPN 端點 `chepb-ocr-vpn` 的 4000。
@@ -678,3 +678,15 @@ applies-to: staging, prod
   - **把評分的逾時調大或加重試**：每次仍要先等那一輪查詢，其他用到完整名稱的呼叫也照樣慢。
   - **名稱結尾加點**：只修到改過的那幾個設定值，而且結尾的點會進到 HTTP `Host` 與 TLS 名稱比對。
   - **拿掉節點主機的 search 網域**：能連叢集共用元件一起解決，但那是主機層的狀態，本庫看不到也守不住，換主機就會再出現。
+
+## D43 辨字閘道的連線與啟用只由系統設定管理，本庫不帶 Secret 與開關
+
+- 狀態：已採用（2026-12-28）；取代 D34 第 2、3 點、D36 第 1 到 4 點的環境變數開關，以及 D37 第 1、2 點由密文選擇路徑的做法
+- 背景：app 改由系統設定頁保存閘道網址、金鑰與啟用狀態（[KMENV/chepb-env-ai#344](https://github.com/KMENV/chepb-env-ai/pull/344)），不再讀 `WASTE_REVIEW_OCR_ENABLED`、`KB_OCR_BACKEND` 與 `OCR_GATEWAY_*`。清單裡留著這些值會讓人以為改清單有作用。
+- 決定：
+  1. 移除上述環境變數、Secret `chepb-ocr-gateway` 與它的掛載。網域或 VPN 由系統設定的閘道網址選擇，做法見 [ocr-gateway-secret.md](ocr-gateway-secret.md)。
+  2. 能力標籤 `ocr-gateway-access` 的出口政策與 VPN 端點（含 Secret `chepb-ocr-vpn`）照舊：系統設定填的網址仍要連得到。
+  3. 不留相容讀取。尚未晉升新版的正式區跑舊映像，這些變數全部不設時取程式預設值（廢清書不辨字、知識庫本機辨字），與移除前清單所設的值相同。
+- 取捨：
+  - 連線與啟用不再經 git，變更紀錄看系統設定的稽核，重建叢集後要靠資料庫備份或重填。
+  - 網路政策無法限制影像實際送往哪個網址，由有系統設定權限的人決定。

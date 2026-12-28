@@ -3,9 +3,9 @@ type: how-to
 applies-to: staging, prod
 ---
 
-# 辨字閘道的連線、機密與切換
+# 辨字閘道的連線與 VPN 機密
 
-給要把 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）接上統一辨字閘道（`macos-ai-gateway`）的維運者。閘道在一台 Mac 上，叢集有兩條路徑連到它：網域與 VPN（[D37](decisions.md)）。兩區都先走網域（[D38](decisions.md)）。
+給要讓 backend（廢清書附件）與 parse-worker（知識庫整頁辨字）連上統一辨字閘道（`macos-ai-gateway`）的維運者。連線在應用的系統設定頁填（[D43](decisions.md)），本庫只管網路出口與 VPN 端點。閘道在一台 Mac 上，叢集有兩條路徑連到它：網域與 VPN（[D37](decisions.md)）。兩區都先走網域（[D38](decisions.md)）。
 
 [← 文件索引](README.md)
 
@@ -31,11 +31,11 @@ flowchart LR
     app -->|"VPN：TCP 4000"| vpn ==>|"WireGuard"| wp --> gw
 ```
 
-走哪一條由 Secret `chepb-ocr-gateway` 的 `OCR_GATEWAY_URL` 決定。兩條可以同時架好；斷線時不會自動改走另一條，要由人換網址，因為兩條路徑能看到影像的對象不同。
+走哪一條由系統設定「辨字閘道」的閘道網址決定。兩條可以同時架好；斷線時不會自動改走另一條，要由人換網址，因為兩條路徑能看到影像的對象不同。
 
 | | 網域 | VPN |
 |---|------|-----|
-| `OCR_GATEWAY_URL` | `https://<主機名>`，不含 `/v1` | `http://chepb-ocr-vpn:4000` |
+| 閘道網址 | `https://<主機名>`，不含 `/v1` | `http://chepb-ocr-vpn:4000` |
 | 誰看得到影像 | 叢集、閘道主機、Cloudflare | 叢集、閘道主機 |
 | 上限 | 125 秒內要回應，否則回 524；上傳 100 MB | 沒有額外上限 |
 | 看得到的閘道路徑 | 只有呼叫路徑 | 全部，管理介面靠登入與管理金鑰擋 |
@@ -46,14 +46,11 @@ flowchart LR
 
 | 項目 | 狀態 |
 |------|------|
+| 連線與啟用 | 系統設定頁，存在各區的應用資料庫。網址、金鑰與啟用狀態不在本庫，清單也沒有對應的環境變數 |
 | 網路政策 | 能力標籤 `ocr-gateway-access` 能連網際網路的 443（排除私有網段）與 `chepb-ocr-vpn` 的 4000。backend 與 parse-worker 已掛標籤 |
 | VPN 端點 | 叢集端在 [`apps/base/ocr-vpn/`](../apps/base/ocr-vpn/)：副本數 `0`，密文就位才改成 `1`。閘道主機端由閘道倉提供 |
-| 閘道機密 | Secret `chepb-ocr-gateway`，鍵 `OCR_GATEWAY_URL`、`OCR_GATEWAY_API_KEY`。兩個工作負載以 `optional: true` 掛載，Secret 不存在時照常啟動 |
 | VPN 機密 | Secret `chepb-ocr-vpn`：這一端的私鑰、閘道主機的公鑰、兩端的 VPN 位址 |
-| 開關 | backend 的 `WASTE_REVIEW_OCR_ENABLED`：測試區 `"true"`，正式區 `"false"`（掃描頁不辨字）。parse-worker 的 `KB_OCR_BACKEND` 兩區都是 `local` |
-| 主機名、位址與金鑰 | 不進本庫明文（本庫公開）。只存在密文與各主機上 |
-
-這些機密沒有放進 `chepb-app-secret`：該 Secret 的加密來源 `.env.<env>.enc` 已落後叢集現值，[重新封裝流程在兩區都停用](reseal-prod-secret.md)。獨立的 Secret 不牽動它，作法同 `chepb-kb-sources-s3`。
+| 主機名、位址與金鑰 | 不寫進本庫明文（本庫公開） |
 
 ## 失敗語意
 
@@ -64,38 +61,17 @@ flowchart LR
 
 走 VPN 而閘道主機離線時，`chepb-ocr-vpn` 的 pod 仍是 Ready（原因見 [D37](decisions.md)），呼叫端要等到自己的逾時才會失敗，不會立刻被拒絕連線。
 
-目前沒有專屬告警：現有的 `chepb_kb_docs_parse_lag_seconds` 只在有人開啟知識庫統計端點時才更新，閘道停機時不會可靠地反映積壓；parse-worker 沒有 `/metrics`。要有可靠的告警，得先由 app 倉讓 backend 與 worker 輸出閘道呼叫結果的計數，再於本庫加規則。切換期間以日誌與佇列狀態人工觀察。
+目前沒有專屬告警：現有的 `chepb_kb_docs_parse_lag_seconds` 只在有人開啟知識庫統計端點時才更新，閘道停機時不會可靠地反映積壓；parse-worker 沒有 `/metrics`。要有可靠的告警，得先由 app 倉讓 backend 與 worker 輸出閘道呼叫結果的計數，再於本庫加規則。在那之前以日誌與佇列狀態人工觀察。
 
-## 準備封裝
+## 在系統設定填連線
 
-閘道為每個環境、每個呼叫方各核發一把 API key（staging 與 prod 分開，backend 與 parse-worker 分開時各一把），可個別撤銷。
+閘道為每個環境各核發 API key（staging 與 prod 分開），可個別撤銷。
 
-staging 與 prod 各做一次，namespace 與公鑰憑證不同。以下在 zsh 執行；金鑰用互動輸入，不要寫進指令列或 shell 歷史。
+1. 在該區的系統設定頁打開「辨字閘道」，網址照[選路徑](#選路徑)的表填，填入這一區的金鑰。
+2. 執行連線測試，通過後儲存。
+3. 啟用範圍照頁面上的說明設定。
 
-```bash
-ENV=staging                      # 或 prod
-NS=$([ "$ENV" = staging ] && echo chepb-staging || echo chepb)
-CERT=$(mktemp)
-
-# 取公鑰憑證：staging 見 scripts/ops/reseal-secrets.sh 的 STAGING_CERT_URL；prod 經管理網路：
-#   kubeseal --fetch-cert --context twcc-prod --controller-namespace sealed-secrets > "$CERT"
-```
-
-封裝閘道機密，兩條路徑都要。網址照[選路徑](#選路徑)的表填：
-
-```bash
-read -r  "?OCR_GATEWAY_URL: " URL
-read -rs "?OCR_GATEWAY_API_KEY: " KEY; echo
-kubectl create secret generic chepb-ocr-gateway --from-env-file=/dev/stdin \
-  --namespace "$NS" --dry-run=client -o yaml <<EOF | kubeseal --format yaml --cert "$CERT" --namespace "$NS" \
-  > apps/overlays/$ENV/sealed-secrets/chepb-ocr-gateway.yaml
-OCR_GATEWAY_URL=$URL
-OCR_GATEWAY_API_KEY=$KEY
-EOF
-unset URL KEY
-```
-
-把檔名加進 `apps/overlays/$ENV/sealed-secrets/kustomization.yaml` 的 `resources`，開 PR（部署倉加 `automerge` 標籤）。密文綁名稱與 namespace，兩區不能互用。
+存檔即生效，不用改清單或重啟 pod。兩區的資料庫各自獨立，各填一次。
 
 ## 走網域
 
@@ -110,7 +86,7 @@ unset URL KEY
    curl -s -o /dev/null -w '%{http_code}\n' https://<主機名>/ui
    ```
 
-3. 以 `https://<主機名>` [封裝閘道機密](#準備封裝)，再照[切換順序](#切換順序)打開開關。
+3. 以 `https://<主機名>` [在系統設定填連線](#在系統設定填連線)。
 
 ## 走 VPN
 
@@ -126,7 +102,7 @@ unset URL KEY
    kubectl --context <kubectl-context> get svc -A | grep 31820
    ```
 
-4. 安裝 `wg`：`brew install wireguard-tools`。
+4. 安裝 `wg` 與 `kubeseal`：`brew install wireguard-tools kubeseal`。
 
 ### 1. 和閘道主機交換資料
 
@@ -142,7 +118,16 @@ unset URL KEY
 
 ### 2. 封裝叢集端的機密
 
-先照[準備封裝](#準備封裝)設好 `ENV`、`NS`、`CERT`，並以 `http://chepb-ocr-vpn:4000` 封裝閘道機密，加密由 WireGuard 負責。再封裝 VPN 機密。最後印出來的是叢集這一端的公鑰，交給閘道主機；私鑰只留在密文裡，要換就重做一次：
+staging 與 prod 各做一次，namespace 與公鑰憑證不同。以下在 zsh 執行。最後印出來的是叢集這一端的公鑰，交給閘道主機；私鑰只留在密文裡，要換就重做一次：
+
+```bash
+ENV=staging                      # 或 prod
+NS=$([ "$ENV" = staging ] && echo chepb-staging || echo chepb)
+CERT=$(mktemp)
+
+# 取公鑰憑證：staging 見 scripts/ops/reseal-secrets.sh 的 STAGING_CERT_URL；prod 經管理網路：
+#   kubeseal --fetch-cert --context twcc-prod --controller-namespace sealed-secrets > "$CERT"
+```
 
 ```bash
 read -r "?這一區的 VPN 位址（例 192.0.2.2/32）: " WG_ADDRESS
@@ -202,7 +187,7 @@ curl -s http://127.0.0.1:4000/health/liveliness
 
 ### 4. 驗收穩定性
 
-全部通過，才把 `OCR_GATEWAY_URL` 換成 VPN。每一項都不需要人動手恢復：
+全部通過，才把系統設定的閘道網址換成 VPN。每一項都不需要人動手恢復：
 
 | 做什麼 | 通過條件 |
 |--------|----------|
@@ -216,32 +201,9 @@ curl -s http://127.0.0.1:4000/health/liveliness
 ## 換路徑
 
 1. 確認新的路徑已經通：網域看[走網域](#走網域)的兩個 `curl`，VPN 看[驗收穩定性](#4-驗收穩定性)。
-2. 以新的網址重新[封裝閘道機密](#準備封裝)。
-3. 同一個 PR 把 backend 與 parse-worker 的 pod 註記 `chepb.io/restart-generation` 加一（沒有就在 `apps/overlays/$ENV/patches/` 加上）。環境變數只在啟動時讀，只換 Secret 不會生效。
+2. 在[系統設定](#在系統設定填連線)換成新的網址，連線測試通過後儲存。
 
 退回原路徑做法相同。
-
-## 切換順序
-
-兩個開關互不相依，各自切換；都要選定的路徑先通、閘道機密先就位。兩個變數寫在兩區共用的清單，只開 staging 時把值寫進 `apps/overlays/staging/` 的 patch：改共用清單會隨下一次晉升帶到正式區。
-
-### 知識庫（`KB_OCR_BACKEND`）
-
-1. 離線對照知識庫樣本（277 頁）：字錯率不劣於本機、禁字違規為 0、方向校正有增益、429 與逾時在容忍範圍。門檻與結果記在 docs 倉的驗收文件。
-2. 通過後 staging 設 `KB_OCR_BACKEND=gateway`，觀察知識庫佇列狀態與 parse-worker 日誌 `kb_parse_worker.ocr`。
-3. staging 穩定後經 `promote-prod` 晉升；正式區的機密與切換值另開 PR，不直接改 prod。
-
-### 廢清書附件（`WASTE_REVIEW_OCR_ENABLED`）
-
-沒有本機辨字，也沒有對照模式：`"true"` 把掃描頁送閘道，每個請求一頁；`"false"` 掃描頁不辨字（[D36](decisions.md)）。
-
-1. 確認該區部署的 app 版本，測試區與正式區各自確認：
-   - backend 映像已支援這個變數。舊映像會忽略它，設了也不會送閘道。
-   - 已包含新的審閱畫面：承辦看得到辨識結果，也能重新讀取。辨識在上傳後於背景執行；沒有畫面時，掃描檔照樣送到閘道，承辦卻看不到結果，也無法重讀。
-2. staging 在 `apps/overlays/staging/patches/backend-deployment.yaml` 設 `"true"`，上傳合成的掃描檔，觀察 backend 日誌：
-   - `waste_review.page_scan_failed`：單頁讀不到，`code` 是原因，例如 `timeout`、`unreachable`、`http_<狀態碼>`。
-   - `waste_review.recognition_finished`：整份結束，`error` 有值代表整份讀取失敗。沒有值時仍可能有個別頁讀不到，要和上一項一起看。
-3. 正式區部署的版本也通過第 1 步，且 `CI-29`（影像、辨識結果與判定紀錄的保存年限與銷毀方式）已定案，才開正式區：把共用清單的值改成 `"true"`、刪掉 staging 的 patch，經 `promote-prod` 晉升。在那之前，共用清單維持 `"false"`。
 
 ## 資料界線
 

@@ -86,6 +86,7 @@ flowchart TD
 | 項目 | 說明 |
 |------|------|
 | `main` 沒有必要檢查 | 合併前由合併者確認 `ci-ok`；GitHub 原生 auto-merge 不會等待檢查，勿依賴它 |
+| `automerge` 標籤何時讀 | `ci-ok` 通過後讀 PR 的即時標籤，不看事件 payload（`gh pr create --label` 先建 PR 才加標籤）。job 跑完後才加：重跑 `automerge` job；job 開始前拿掉則不合併 |
 | Renovate | 需安裝 Renovate GitHub App；`platformAutomerge` 保持關閉（[D30](decisions.md)） |
 | workflow 變更 | 改 `.github/workflows/` 的 PR 不加 `automerge` 標籤（[D23](decisions.md)） |
 

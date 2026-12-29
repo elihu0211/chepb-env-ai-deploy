@@ -202,9 +202,12 @@ jobs:
   # 不補跑 main 的 ci：本檔頭「只在 PR 跑（合併後不重跑）」是既有設計，不因合併者是
   # bot 還是人而改變。bot 合併也不會觸發「自動刪除已合併分支」，改走 API 刪。改
   # .github/workflows/ 的 PR 依本庫慣例不帶 automerge 標籤、手動合併，這個 job 不會
-  # 對它們動作。
+  # 合併它們。
+  # 標籤在步驟裡讀 PR 的即時值，不看事件 payload：`gh pr create --label` 先建 PR、再加標籤，
+  # opened 事件的 payload 可能沒有它（#136 因此全綠卻停著）。本 job 排在 ci-ok 之後，
+  # 讀的時候標籤早已加上，不另外等待或重試。
   automerge:
-    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'automerge') }}
+    if: ${{ github.event_name == 'pull_request' }}
     needs: [ci-ok]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -224,6 +227,11 @@ jobs:
           state=$(gh pr view "$PR" --json state --jq .state)
           if [ "$state" != OPEN ]; then
             echo "PR 已是 $state，略過"
+            exit 0
+          fi
+          labeled=$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "automerge")')
+          if [ "$labeled" != true ]; then
+            echo "PR 沒帶 automerge 標籤，不合併"
             exit 0
           fi
           gh pr merge "$PR" --squash --match-head-commit "$SHA"

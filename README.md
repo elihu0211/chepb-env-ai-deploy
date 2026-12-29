@@ -129,6 +129,7 @@ flowchart LR
 | Argo CD 與平台 | AppProject 未涵蓋來源或種類、sync hook 風險、Helm chart 渲染失敗 |
 | 應用契約 | 清單不滿足所引用映像的要求 |
 | 映像與機密 | 釘選的 digest 不存在、沒人使用的 `images:` 項目、SealedSecret 密文格式錯誤 |
+| 合併流程 | `automerge` job 合併了沒帶標籤的 PR，或依事件 payload 判斷標籤 |
 | 守門自測 | 帶 `--selftest` 的腳本先自我驗證 |
 
 ## 與程式碼庫的介面

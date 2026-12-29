@@ -19,7 +19,6 @@ metadata:
     # wave 1：早於 config-cli（wave 2），確保 client 在 config-cli 以 client_credentials 認證前已存在。
     argocd.argoproj.io/sync-wave: "1"
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
-    ignore-check.kube-linter.io/no-read-only-root-fs: "kcadm.sh (java) writes config/temp under /tmp; /tmp is an emptyDir, root fs stays read-only"
 spec:
   activeDeadlineSeconds: 1200
   ttlSecondsAfterFinished: 1800

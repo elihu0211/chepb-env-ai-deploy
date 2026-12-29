@@ -4,10 +4,8 @@ metadata:
   name: chepb-penalty-embed-controller
   labels:
     app: chepb-penalty-embed-controller
-  annotations:
-    # 常駐 Control Plane：取代 sync_moenv_penalty_cases.py 掛在 --enrich 尾端、
-    # 一次性、無自動重試的 _embed_batch()（penalty-embed-controller-rearch）。
-    ignore-check.kube-linter.io/no-read-only-root-fs: "Shares backend image; app writes runtime caches under /tmp"
+  # 常駐 Control Plane：取代 sync_moenv_penalty_cases.py 掛在 --enrich 尾端、
+  # 一次性、無自動重試的 _embed_batch()（penalty-embed-controller-rearch）。
 spec:
   replicas: 1
   strategy:

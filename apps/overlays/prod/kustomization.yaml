@@ -1,15 +1,12 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: chepb
-# chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）與
-# chepb-frontend-config 名稱帶內容 hash，理由見 ../../base/backend/kustomization.yaml 開頭。
+# chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）名稱帶內容 hash，
+# 理由見 ../../base/backend/kustomization.yaml 開頭。
 configMapGenerator:
   - name: chepb-cluster-config
     envs:
       - cluster-config.env
-  - name: chepb-frontend-config
-    envs:
-      - frontend/frontend-config.env
 resources:
   # 繼承 base 共同服務（backend / frontend / keycloak / embedding / litellm / kg-extraction）
   - ../../base
@@ -17,7 +14,7 @@ resources:
   - ../../base/parse-worker/general
   - ../../base/parse-worker/oversize
   - ../../base/parse-worker/vision
-  # Cluster-scoped PriorityClasses (chepb-prod / chepb-staging) — prod overlay 單一擁有者，刻意不放 base。
+  # Cluster-scoped PriorityClasses：兩區是各自的叢集，prod 與 staging overlay 各引入一次。
   # 應用告警（chepb-alerts／llm-upstream-alerts／golden-eval-alerts／pgbouncer-pool-alerts）：隨應用版本發布。
   - ../../base/alerts
   # chepb 的 Loki 規則（loki_rule ConfigMap，由平台 Loki 的 sidecar 載入）。
@@ -323,11 +320,6 @@ replacements:
           name: chepb-cluster-config
         fieldPaths:
           - data.external-url
-      - select:
-          kind: ConfigMap
-          name: chepb-frontend-config
-        fieldPaths:
-          - data.VITE_API_URL
   - source:
       kind: ConfigMap
       name: cluster-domain

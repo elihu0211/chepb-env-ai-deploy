@@ -28,15 +28,16 @@ spec:
   allocatable:
     # 取實測 allocatable（kube-reserved 200m＋system-reserved 200m 已扣掉），不是 capacity 的 28。
     cpu: "27600m"
-    memory: 58588296Ki
+    memory: 123606356Ki
   systemSlack:
     memory: 5Gi
     cpu: "1"
   siblingSteady:
-    # 2026-09-23 實測（節點 requests 總和 − chepb-staging RQ used）：memory 7.51Gi、
-    # cpu 3.18。memory 7Gi→8Gi 補上已經超出的部分，cpu 留 4500m 的保守值。
-    memory: 8Gi
-    cpu: "4500m"
+    # 2026-12-29 實測（節點 requests 總和 − chepb-staging 兩份 RQ used）：memory 49.7Gi、
+    # cpu 7.2（含量測當下在跑的排程 Job），其中同機的 envcite 約 38.6Gi。
+    # memory 進位到 50Gi，cpu 留 7500m 的保守值。
+    memory: 50Gi
+    cpu: "7500m"
   namespaceChepbStaging:
     # ⚠ 以下是推導產物，不要手改：check-staging-quota-headroom.py 從 render 推導成服務
     # （steady＋最大滾動更新 surge，必須放得進節點預算）與批次（CronJob 同時啟動尖峰；

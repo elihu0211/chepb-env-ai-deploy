@@ -349,8 +349,8 @@ spec:
             # 讀取，Office／xlsx 轉檔每個請求仍有約 2-3 倍檔案大小（上限 50 MiB，xlsx 頁面調整另有 lxml
             # DOM 約 200-400 MiB）的暫時用量，2 worker 同時各一份就是 +0.8 GiB。limit 只是單 pod 的
             # OOM 邊界（namespace ResourceQuota 不設 limits.memory hard，見 overlays/*/resourcequota.yaml），
-            # 調高不影響排程與 quota；requests 不動。節點實際用量 staging 67%、prod 53%（可用 14 GiB／
-            # 23 GiB 以上），兩區節點各有 58 GiB。
+            # 調高不影響排程與 quota；requests 不動。當時節點實際用量 staging 67%、prod 53%（可用 14 GiB／
+            # 23 GiB 以上）；節點容量見 capacity/。
             limits:
               memory: 3Gi
             requests:

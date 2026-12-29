@@ -1,12 +1,11 @@
-# 把「已成功、而且 parser_version 還不是這支映像自己的版本」的 PDF 排進回填佇列。
-# 兩區各寫自己的資料庫。只寫佇列，不等解析跑完。
+# 把兩種 PDF 排進回填佇列：已成功、但 parser_version 還不是這支映像自己版本的；以及因依賴中斷而失敗的
+# （不看版本）。兩區各寫自己的資料庫。只寫佇列，不等解析跑完。
 #
 # 這是受管的 CronJob，不是 PostSync hook。hook 不進應用的期望狀態，自動同步只在比對出
 # 差異時才開一次同步操作，所以只加一支 hook、別的資源都沒變時，它永遠不會跑
 # （2026-11-07 測試區：main 已有 Job，chepb-apps-staging 仍停在上一筆真正套用）。
 # CronJob 會進比對；映像或這份清單一變，同步就把它更新，排程再把落後的 PDF 入列。
-# 跑完的文件印上新版本，下一輪選不到。排隊中、解析中、失敗、非 PDF 都不選。
-# 映像還是舊版（沒有 SELECTS_PDFS_BEHIND_PARSER）時直接結束。
+# 跑完的文件印上新版本，下一輪選不到。排隊中、解析中、非 PDF、檔案本身的失敗都不選。
 # namespace 由 overlay 套上。優先級由各環境的 CronJob patch 套上批次 class。
 apiVersion: batch/v1
 kind: CronJob
@@ -54,25 +53,16 @@ spec:
               imagePullPolicy: IfNotPresent
               command:
                 - python
-                - -c
-                - |
-                  import sys
-                  from chepb.cli import enqueue_kb_reparse as cli
-                  if not getattr(cli, "SELECTS_PDFS_BEHIND_PARSER", False):
-                      sys.exit(0)
-                  argv = [
-                      "enqueue_kb_reparse",
-                      "--all-parsers",
-                      "--status", "succeeded",
-                      "--pdf",
-                      "--behind-current-parser",
-                      "--apply",
-                  ]
-                  # 舊映像沒有這道篩選；加上 failed 會把檔案本身的失敗也整批重跑。
-                  if getattr(cli, "RECOVERS_DEPENDENCY_FAILURES", False):
-                      argv += ["--status", "failed"]
-                  sys.argv = argv
-                  cli.main()
+                - -m
+                - chepb.cli.enqueue_kb_reparse
+                - --all-parsers
+                - --status
+                - succeeded
+                - --status
+                - failed
+                - --pdf
+                - --behind-current-parser
+                - --apply
               env:
                 - name: _PG_PASS
                   valueFrom:

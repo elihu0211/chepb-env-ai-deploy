@@ -5,15 +5,12 @@ kind: Kustomization
 # Secrets: SealedSecret（bitnami-labs/sealed-secrets）管理，加密後 commit 進 Git。
 # ESO ExternalSecret → Vault 架構已移除（單叢集不需要 Vault + ESO）。
 namespace: chepb-staging
-# chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）與
-# chepb-frontend-config 名稱帶內容 hash，理由見 ../../base/backend/kustomization.yaml 開頭。
+# chepb-cluster-config（環境外部 URL 唯一真相來源，kustomize replacements 從此注入）名稱帶內容 hash，
+# 理由見 ../../base/backend/kustomization.yaml 開頭。
 configMapGenerator:
   - name: chepb-cluster-config
     envs:
       - cluster-config.env
-  - name: chepb-frontend-config
-    envs:
-      - frontend/frontend-config.env
 resources:
   # 繼承 base 共同服務（backend / frontend / keycloak / embedding / litellm / kg-extraction）
   - ../../base
@@ -148,10 +145,8 @@ patches:
       version: v1
       kind: Deployment
       name: chepb-backend
-  # Embedding: staging-rightsize-ci-concurrent → replicas=1 + CPU↑（見 patch 註解）
-  # memory request 6Gi→5Gi。舊版註解「壓回 replicas=1／quota 24Gi」跟這份 patch 檔實際內容
-  # 對不上（那其實是 prod 那份同名 patch 的行為），quota SSOT 見 capacity profile／resourcequota.yaml，
-  # quota 現為 36Gi（公式輸出，見 resourcequota.yaml）。
+  # Embedding：單副本、滾動更新先起新再停舊（見 patch 註解）。quota 由 render 推導，
+  # 輸入見 capacity/staging-server.yaml，結果見 resourcequota.yaml。
   - path: patches/patch-embedding-deployment.yaml
     target:
       group: apps
@@ -331,9 +326,8 @@ patches:
         value:
           name: ENVIRONMENT
           value: staging
-  # PriorityClass injection — every staging workload gets chepb-staging so it
-  # yields to prod under node memory pressure. The class is defined+owned by the
-  # prod overlay (cluster-scoped, single owner); here we only reference it by name.
+  # PriorityClass injection — 測試區工作負載掛 chepb-staging。class 定義在 ../../base/priorityclasses
+  # （本檔 resources 引入），分級理由見 priorityclasses.yaml 開頭。
   - target: {kind: Deployment}
     patch: |
       - op: add
@@ -450,7 +444,7 @@ replacements:
   # ── 對外網域注入（唯一真相：cluster-domain component）────────────────────────
   # 換網域只改 components/cluster-domain/cluster-domain.yaml。
   # url-staging → chepb-cluster-config.external-url（Keycloak 經 patches/patch-keycloak-
-  # deployment.yaml 的 configMapKeyRef 在 runtime 讀此值當 KC_HOSTNAME，接線不變）+ VITE_API_URL。
+  # deployment.yaml 的 configMapKeyRef 在 runtime 讀此值當 KC_HOSTNAME，接線不變）。
   # KC_HOSTNAME 不用 replacements 直注（prefix 匹配 bug 會污染 KC_HOSTNAME_STRICT）。
   - source:
       kind: ConfigMap
@@ -462,11 +456,6 @@ replacements:
           name: chepb-cluster-config
         fieldPaths:
           - data.external-url
-      - select:
-          kind: ConfigMap
-          name: chepb-frontend-config
-        fieldPaths:
-          - data.VITE_API_URL
   - source:
       kind: ConfigMap
       name: cluster-domain

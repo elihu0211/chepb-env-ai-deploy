@@ -111,4 +111,7 @@ run_check "Release Signal" python3 ci/scripts/check-release-signal.py
 # 手動 Job 腳本的 kubectl 呼叫都帶 --context（假的 kubectl 實跑，不碰叢集）。
 run_check "Ops Scripts Kube Context" bash ci/scripts/check-ops-kube-context.sh
 
+# 4. 合併流程：main 沒有必要檢查，ci.yml 的 automerge job 是唯一的自動合併路徑（假的 gh 實跑，不碰 GitHub）。
+run_check "Automerge Reads Live Labels" python3 ci/scripts/check-automerge-job.py
+
 run_checks_finish

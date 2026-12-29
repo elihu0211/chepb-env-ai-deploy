@@ -41,21 +41,7 @@ flowchart LR
 
 不手改 ResourceQuota 或 live 的 PVC 大小。
 
-## 節點擴充後同步
-
-腳本讀取節點 allocatable，更新 profile 與配額：
-
-```bash
-scripts/ops/sync-node-capacity.sh <staging|prod> context <kubectl-context>
-```
-
-只能 SSH 進主機時：
-
-```bash
-scripts/ops/sync-node-capacity.sh <staging|prod> ssh <ssh-host>
-```
-
-## 手動調整
+## 節點擴充或調整工作負載
 
 1. 查 allocatable：
 

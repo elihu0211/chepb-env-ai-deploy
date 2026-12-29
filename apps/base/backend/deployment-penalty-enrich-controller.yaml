@@ -4,11 +4,9 @@ metadata:
   name: chepb-penalty-enrich-controller
   labels:
     app: chepb-penalty-enrich-controller
-  annotations:
-    # 常駐 Control Plane：取代 sync_moenv_penalty_cases.py --enrich/--enrich-only 掛在
-    # CronJob 8h activeDeadlineSeconds 上的批次執行方式（moenv-penalty-enrich-controller，
-    # 同 chepb-penalty-embed-controller 的既有架構精神）。
-    ignore-check.kube-linter.io/no-read-only-root-fs: "Shares backend image; app writes runtime caches under /tmp"
+  # 常駐 Control Plane：取代 sync_moenv_penalty_cases.py --enrich/--enrich-only 掛在
+  # CronJob 8h activeDeadlineSeconds 上的批次執行方式（moenv-penalty-enrich-controller，
+  # 同 chepb-penalty-embed-controller 的既有架構精神）。
 spec:
   replicas: 1
   strategy:

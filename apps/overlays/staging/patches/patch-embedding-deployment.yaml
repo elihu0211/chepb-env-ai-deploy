@@ -5,7 +5,7 @@ metadata:
 spec:
   # staging-rightsize-ci-concurrent：2→1 回收 ~5Gi steady requests，讓節點帳本
   # max_concurrent≥2。
-  # prod 本來就是 replicas=1（TWCC 核數限制）；共機 64Gi 的瓶頸是 RAM 不是核。
+  # prod 本來就是 replicas=1（TWCC 核數限制）；共機節點的瓶頸是 RAM 不是核（容量見 capacity/staging-server.yaml）。
   # 禁止為「善用 28 核」加回第二副本（常駐第二副本＝永久多 ~5Gi steady request）——
   # 核應用垂直並行吃。
   replicas: 1

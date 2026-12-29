@@ -4,9 +4,6 @@ metadata:
   name: chepb-parse-worker
   labels:
     app: chepb-parse-worker
-  annotations:
-    # 自成一體的映像（backend/Dockerfile.parse-worker）；Docling 模型與 OCR 資產在映像內，執行期不下載。
-    ignore-check.kube-linter.io/no-read-only-root-fs: "Docling／ONNX 在 /tmp 與 HOME 下寫快取"
 spec:
   # 三個通道（../general、../oversize、../vision）共用的 pod 規格；名稱、標籤、通道鍵 KB_PARSE_WORKER_LANE 與
   # 通道專屬的資源由各通道目錄的 patch 補上，這份不單獨被引用。一個行程只服務一條通道，通道各是各自的
@@ -53,6 +50,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: parse-worker
+          # 自成一體的映像（backend/Dockerfile.parse-worker）；Docling 模型在映像內，執行期不下載。
+          # 辨字送辨字閘道，映像不帶辨字模型。
           image: parse-worker
           imagePullPolicy: IfNotPresent
           command:

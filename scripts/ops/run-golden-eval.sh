@@ -358,17 +358,6 @@ spec["spec"]["activeDeadlineSeconds"] = 604800
 if "--no-checkpoint-progress" in extra_args or eval_cli != "chepb.cli.run_golden_eval":
     spec["spec"]["backoffLimit"] = 0
 
-# 題庫隨映像出貨，CronJob 不再有等題庫的 init container。叢集裡的 CronJob 若還是舊版（ArgoCD 尚未
-# 同步），--from=cronjob 繼承到的 wait-for-golden-set 會無限等一個再也沒人送的檔案，Job 卡在 Init。
-# 寧可在這裡擋下並說清楚。
-if any(c["name"] == "wait-for-golden-set" for c in spec["spec"]["template"]["spec"].get("initContainers", [])):
-    print(
-        "ERROR: 叢集中的 CronJob 仍含 wait-for-golden-set init container（題庫改為隨映像出貨之前的舊版）。"
-        "等 ArgoCD 同步到新版再執行。",
-        file=sys.stderr,
-    )
-    sys.exit(9)
-
 containers = spec["spec"]["template"]["spec"]["containers"]
 main = next(c for c in containers if c["name"] == "run-golden-eval")
 
@@ -822,17 +811,6 @@ print('OK' if ok else f'BAD first={first} env={env}')")
     echo "FAIL: --petition-assignment 的 spec 修補不正確（${got11}）" >&2; exit 1
   fi
 
-  # 舊版 CronJob（還帶 wait-for-golden-set init container）：ArgoCD 尚未同步時，--from=cronjob 會繼承
-  # 一個無限等待的 init container，Job 卡在 Init 直到有人發現。必須在建 Job 前擋下（exit 9）。
-  legacy_job='{"spec":{"template":{"spec":{"containers":[{"name":"run-golden-eval",
-"image":"r/x:old","env":[]}],"initContainers":[{"name":"wait-for-postgres","command":["true"]},
-{"name":"wait-for-golden-set","command":["python3","-c","pass"],"env":[]}]}}}}'
-  legacy_err=$(printf '%s' "$legacy_job" \
-    | PIN_IMAGE="" python3 -c "$SPEC_BUILDER_PY" "" "chepb.cli.run_golden_eval" 2>&1 >/dev/null) && legacy_rc=0 || legacy_rc=$?
-  if [[ $legacy_rc -ne 9 || "$legacy_err" != *"wait-for-golden-set"* ]]; then
-    echo "FAIL: 舊版 CronJob（含 wait-for-golden-set）應以 exit 9 擋下（rc=$legacy_rc err=${legacy_err}）" >&2; exit 1
-  fi
-
   # 手動 Job 預設關掉 nightly 旗標；--persist 不關任何一個；--require-heldout 明示時保留。
   p_default=$(golden_profile_args "" "")
   p_heldout=$(golden_profile_args "" "1")
@@ -865,7 +843,6 @@ print('OK' if ok else f'BAD first={first} env={env}')")
   echo "PASS: --measure-classify 在題庫檔名與全量模式相同時仍正確換掉容器命令"
   echo "PASS: --overlay-file 多檔掛載 volume／subPath／期望 sha 與前置 guard 皆正確，未指定時不注入"
   echo "PASS: --kg-ab／--smart-query-answer／--petition-assignment 換掉容器命令、不傳題庫旗標、輸出寫 /eval-output"
-  echo "PASS: 舊版 CronJob（含 wait-for-golden-set init container）在建 Job 前被擋下"
 
   # 送 Job 前的磁碟餘裕檢查：用假 kubectl 餵 imagefs 可用比例與 DiskPressure，驗證放行／拒絕／
   # 無法判斷（fail closed）三種結果，以及門檻確實取自告警規則檔（不是本檔手填）。

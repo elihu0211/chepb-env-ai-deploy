@@ -101,9 +101,6 @@ spec:
           envFrom:
             - secretRef:
                 name: chepb-app-secret
-            - secretRef:
-                name: chepb-infra-secret
-                optional: true
             # LLM_BASE_URL／LLM_VISION_MODEL。沒掛上時 worker 啟動日誌是 vision.enabled=false，圖區不轉寫。
             - configMapRef:
                 name: chepb-llm-config

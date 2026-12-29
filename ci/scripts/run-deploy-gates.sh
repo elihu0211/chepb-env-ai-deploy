@@ -79,6 +79,8 @@ run_check "ArgoCD Source Repos" python3 ci/scripts/check-argocd-source-repos.py 
 # targetRevision，CI 照綠、合併後 Argo 才渲染失敗（2026-11-16 langfuse v2）。這裡先用同樣的 values 渲染一次。
 run_check "Helm Chart Renders" python3 ci/scripts/check-helm-chart-render.py "$REPO_ROOT"
 run_check "SealedSecret EncryptedData" python3 ci/scripts/check-sealedsecret-encrypteddata.py "$REPO_ROOT"
+# chepb-infra-secret（Keycloak 管理員、DB 管理帳號、Valkey 密碼）只逐鍵引用；envFrom 整包注入會讓每個行程都拿到。
+run_check "Infra Secret Not Injected" python3 ci/scripts/check-infra-secret-not-injected.py
 run_check "LiteLLM Config Sync" bash ci/scripts/check-litellm-config.sh
 run_check "LiteLLM Invariants" python3 ci/scripts/check-litellm-invariants.py
 run_check "Trivy Ignore Policy Format" python3 ci/scripts/check-trivy-ignore-policy.py

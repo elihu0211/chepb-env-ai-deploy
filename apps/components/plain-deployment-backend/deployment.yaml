@@ -138,10 +138,6 @@ spec:
         envFrom:
         - secretRef:
             name: chepb-app-secret
-        # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
-        - secretRef:
-            name: chepb-infra-secret
-            optional: true
         resources:
           requests:
             cpu: 100m
@@ -195,10 +191,6 @@ spec:
         envFrom:
         - secretRef:
             name: chepb-app-secret
-        # 同上：環境專屬基礎設施密鑰，optional 讓同一份 manifest 跨環境。
-        - secretRef:
-            name: chepb-infra-secret
-            optional: true
         resources:
           requests:
             cpu: 20m
@@ -294,10 +286,6 @@ spec:
             # 同一個 secret 已掛在 litellm-proxy 本身（general_settings.master_key）。
             - secretRef:
                 name: litellm-master-key-secret
-            # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
-            - secretRef:
-                name: chepb-infra-secret
-                optional: true
           # startup 刻意不打 /api/v1/health（原因同下方 liveness 的說明）：新 pod 啟動時
           # 下游依賴若剛好不可達超過下方的 150s 預算，會被誤判啟動失敗而 kill+restart，
           # 即使程式本身其實沒事。

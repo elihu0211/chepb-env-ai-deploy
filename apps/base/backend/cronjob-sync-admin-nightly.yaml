@@ -44,9 +44,6 @@ spec:
             envFrom:
             - secretRef:
                 name: chepb-app-secret
-            - secretRef:
-                name: chepb-infra-secret
-                optional: true
             env:
             - name: _PG_PASS
               valueFrom:

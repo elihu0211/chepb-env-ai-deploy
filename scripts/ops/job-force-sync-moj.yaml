@@ -62,9 +62,6 @@ spec:
         - secretRef:
             name: litellm-api-key-secret
             optional: true
-        - secretRef:
-            name: chepb-infra-secret
-            optional: true
         resources:
           requests:
             cpu: "500m"

@@ -65,10 +65,6 @@ spec:
             # 本腳本不打 LLM、也不讀 regulations 設定；production 仍要 IDP／Keycloak 設定。
             - secretRef:
                 name: chepb-app-secret
-            # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
-            - secretRef:
-                name: chepb-infra-secret
-                optional: true
             resources:
               requests:
                 cpu: "100m"

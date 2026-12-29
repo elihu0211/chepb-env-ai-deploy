@@ -96,10 +96,6 @@ spec:
             # LLM_API_KEY（split from chepb-app-secret；見 scripts/ops/reseal-secrets.sh）。
             - secretRef:
                 name: litellm-api-key-secret
-            # 環境專屬基礎設施密鑰。optional：同一份 manifest 跨環境，缺的 secret 跳過。
-            - secretRef:
-                name: chepb-infra-secret
-                optional: true
             resources:
               requests:
                 cpu: "100m"

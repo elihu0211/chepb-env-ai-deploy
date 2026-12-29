@@ -82,9 +82,6 @@ spec:
                 name: chepb-regulations-flags
             - secretRef:
                 name: chepb-app-secret
-            - secretRef:
-                name: chepb-infra-secret
-                optional: true
             resources:
               requests:
                 cpu: "100m"

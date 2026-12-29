@@ -73,9 +73,6 @@ spec:
               envFrom:
                 - secretRef:
                     name: chepb-app-secret
-                - secretRef:
-                    name: chepb-infra-secret
-                    optional: true
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

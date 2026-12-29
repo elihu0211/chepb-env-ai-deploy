@@ -609,7 +609,7 @@ replacements:
 images:
   - name: backend
     newName: ghcr.io/kmenv/chepb-env-ai/backend
-    newTag: bk-d7fa32447afa518e
+    newTag: bk-db5b94bc2f3d8b59
   - name: frontend
     newName: ghcr.io/kmenv/chepb-env-ai/frontend
     newTag: fe-19a63921c98bd133

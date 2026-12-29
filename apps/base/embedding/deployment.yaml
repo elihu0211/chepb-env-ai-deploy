@@ -53,17 +53,6 @@ spec:
               value: Asia/Taipei
             - name: EMBEDDING_SERVICE_PORT
               value: "8000"
-            # 這段 wiring 本身就是修復：2026-08-24 TEI 移除當下漏接，chepb-embedding-config
-            # 裡設了 RERANKER_ONNX_FILE 但從未接進本 Deployment，服務讀不到即回退
-            # 當時的舊預設 model_quantized.onnx（該檔已於 2026-11-12 不再隨映像出貨），實際上仍在跑 int8
-            # （詳見 remove-tei-reranker-backend 變更的部署後驗證發現）。該模組的預設值已於 2026-09-01
-            # 改為 fp32 model.onnx（現由 chepb.embedding.settings 定義），漏接時最壞只是慢、不會靜默換掉分數尺度；但 wiring 仍是
-            # 唯一讓部署值真正生效的地方，不要因為預設變安全就把它拿掉。
-            - name: RERANKER_ONNX_FILE
-              valueFrom:
-                configMapKeyRef:
-                  name: chepb-embedding-config
-                  key: RERANKER_ONNX_FILE
             # 執行緒預算來自 chepb-embedding-runtime-config ConfigMap 的 EMBEDDING_THREAD_BUDGET：
             # bge-m3 與 bge-reranker 兩個 ONNX Runtime session 共用的全域池大小（見
             # backend/src/chepb/embedding/settings.py、onnx_threads.py）。服務沒有 torch 路徑，
@@ -143,16 +132,13 @@ spec:
             # Burstable. Under node memory pressure it is evicted before a true Guaranteed pod —
             # mitigated by priorityClassName (chepb-prod/staging), not by QoS.
             # Memory: request = 觀測峰值 + headroom（解耦，≠ limit）；limit = 6Gi = activation 安全上限。
-            # bge-m3 (~1.1GB, /embed) + bge-reranker-base ONNX int8 (~0.28GB, /rerank) ≈ 1.4GB resident；
-            # prod 觀測峰值 ~1.7Gi（memory.peak）。8Gi OOMed with fp16 reranker；int8 + 6Gi limit 仍為
-            # activation 安全上限（保留不變，per-request worker 防跨請求累積）。
+            # 常駐的是 bge-m3（/embed）與 bge-reranker-base（/rerank）兩個 ONNX 模型，佔用量隨模型
+            # 精度而定，精度由映像決定。limit 6Gi 是 activation 安全上限（per-request worker 防跨請求累積）。
             # 2026-06-22 request 6Gi→3Gi：原 request==limit=6Gi 讓 scheduler 反映滿額 6Gi「幻影保留」
             # —— 3 pod 共保留 18Gi 但實用僅 ~7Gi、節點實體 RAM 仍空 ~19Gi —— 造成 CI／批次 Job pod
             # 假性 FailedScheduling: Insufficient memory。request 對齊實測為治本（mainstream rightsize），
             # limit 維持 6Gi 故 OOM 上限與爆量空間不變。
-            # 2026-08-24 request 3Gi→5Gi（rerank 移回本服務、且改用 fp32）：上方常駐估算的
-            # int8（~0.28GB）已不適用——RERANKER_ONNX_FILE 改指 fp32 model.onnx（~1.1GB，見
-            # base backend/embedding-config.env 註解），常駐約為 bge-m3 1.1GB + reranker 1.1GB。
+            # 2026-08-24 request 3Gi→5Gi：rerank 移回本服務，當時兩個模型都是 fp32、常駐各約 1.1GB。
             # 兩區實測基線：staging 3.8Gi、prod 2.9Gi（皆為 rerank 尚未移回時的用量）。放 base
             # 而非各 overlay：這是「本服務常駐哪些模型」的屬性，兩區一致，overlay 只保留真正
             # 環境專屬的差異（如 staging 的 cpu request）。

@@ -5,14 +5,15 @@ metadata:
   labels:
     kubernetes.io/metadata.name: chepb
     gateway-access: cluster-gateway
-    # Pod Security Admission (K8s v1.25 GA)
-    # Reference: https://kubernetes.io/docs/concepts/security/pod-security-admission/
-    # Phase 2 (2026-04-23): audit + warn = restricted（非阻斷觀察期）
-    # Phase 5 (計畫): enforce = baseline
+    # Pod Security：不符 restricted 的 pod 直接拒絕建立。同一組值也寫在
+    # clusters/base/appset-chepb-infrastructure.yaml，兩處要一起改（docs/decisions.md D46）。
+    # 版本釘在叢集的次版本，升級叢集時一併確認。
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.36
     pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/audit-version: v1.34
+    pod-security.kubernetes.io/audit-version: v1.36
     pod-security.kubernetes.io/warn: restricted
-    pod-security.kubernetes.io/warn-version: v1.34
+    pod-security.kubernetes.io/warn-version: v1.36
 spec:
   finalizers:
   - kubernetes

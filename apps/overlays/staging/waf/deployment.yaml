@@ -55,9 +55,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 999
         runAsGroup: 999
-        # chepb-staging 的 PodSecurity 是 enforce=baseline、warn/audit=restricted：
-        # 少了這行不會被擋下，但會永久留一筆 restricted 稽核違規。本 repo 其他
-        # 工作負載（cronjob-run-golden-eval 等）皆已宣告，這裡對齊。
+        # chepb-staging 的 Pod Security 是 enforce=restricted：少了這行，pod 會被拒絕建立。
         seccompProfile:
           type: RuntimeDefault
       containers:

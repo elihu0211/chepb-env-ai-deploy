@@ -447,19 +447,19 @@ replacements:
 images:
   - name: backend
     newName: ghcr.io/kmenv/chepb-env-ai/backend
-    newTag: bk-97840f8cf6fc7823@sha256:4054551f43168c7f7599c4f3b4398ae8791ce8e4ff70b7ad850fa94c037e46cb
+    newTag: bk-07f02eb2624c4fed@sha256:6f2131accb8df9b67a256e05ec67ea3daa91382e5448cd3a099070f03fa010fd
   - name: frontend
     newName: ghcr.io/kmenv/chepb-env-ai/frontend
-    newTag: fe-4cf50e11ab72fbeb@sha256:02d241119afe65ae4f902c0fc383ec9a4b795131199897a5e246f3c488ec42fd
+    newTag: fe-a0377ae92919b8c1@sha256:700261a210b72e2160446d4afa60e4b828fa6d4d54f962d5b3fada99482ee51d
   - name: embedding
     newName: ghcr.io/kmenv/chepb-env-ai/embedding
-    newTag: emb-604852ef801e8e9e@sha256:015f21063573c5fad765d9fff26a70a71b040cf41bc66ee41fc54ddb6e7501f7
+    newTag: emb-63c381a7a3ff2e68@sha256:733ec6828328d2ec5a45587cdcdeda7f89409032ce35bb4dbcc84477f21bdfe6
   - name: basemap
     newName: ghcr.io/kmenv/chepb-env-ai/basemap
     newTag: bm-fa8275b648acf9c7@sha256:44a883b380cf80f513ae24c6f2e766436aa6141ff5ea6c84c7d6744fed018ab4
   - name: parse-worker
     newName: ghcr.io/kmenv/chepb-env-ai/parse-worker
-    newTag: pw-82c87e75215db1d2@sha256:be2f66bafa1cf9820f3307da676a3c8b3bd24b5c0ce5419e2b54033d627224e1
+    newTag: pw-de38eac42e206637@sha256:98087264de92472910e46e7a76afb32a478b1a85ae7010024accee17e1e67ac8
   - name: ghcr.io/kmenv/chepb-env-ai/kc
     newName: ghcr.io/kmenv/chepb-env-ai/kc
     newTag: 26.8.4-events-0.75@sha256:c148d219506a6b902fc17772284e1aa5728961a15545e11a127dfa1e5706ac2b

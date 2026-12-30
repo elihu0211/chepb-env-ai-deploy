@@ -740,3 +740,17 @@ applies-to: staging, prod
 - 影響：標籤只在建立 pod 時檢查，不會重啟現有的 pod。臨時除錯的 pod 也要符合：`kubectl debug` 加 `--profile=restricted`，`kubectl run` 要自帶 `securityContext`。
 - 退回：三處一起改回 `baseline`。
 - 不在範圍：Langfuse、監控等第三方元件的 namespace，它們的 chart 還不符合 `restricted`。
+
+## D47 資源設定以實測為準：LiteLLM 記憶體 request 減半，正式區 Keycloak 上限與測試區相同
+
+- 狀態：已採用（2026-12-30）；正式區在下一次晉升生效
+- 背景：兩個設定的理由經查不成立，或兩區不一致：
+  - LiteLLM 以「Guaranteed QoS」為由要 3Gi 記憶體，但 CPU 的 request 與 limit 不相等，實際一直是 Burstable。兩個副本多佔 3Gi 配額，沒有換到任何保護。
+  - 正式區 Keycloak 的上限是 500m／1Gi，低於測試區的 2 核／2Gi。
+- 決定：
+  1. LiteLLM 記憶體 request 由 3Gi 降為 1536Mi，limit 維持 3Gi。兩區 15 天峰值 1112Mi。配額由 `check-*-quota-headroom.py --write` 重算：測試區 40Gi → 37Gi，正式區 44Gi → 41Gi。
+  2. Keycloak 上限 2 核／2Gi 寫在 base，測試區不再覆寫。request 不變，正式區 VPA 的 `maxAllowed` 跟著上限改。
+  3. 暫停中的 CronJob 範本補上 `timeZone` 與 `startingDeadlineSeconds`，解除暫停時不必再想起來；`housekeeping-frequent` 的 `/tmp` 補 `sizeLimit`。
+  4. `apps/base` 的 Keycloak 映像只換完整路徑，不寫版本：原本的 tag 與 digest 早已過期，兩區都由 overlay 覆寫，留著只會讓人誤以為在用。
+- 取捨：記憶體 request 降低後，節點記憶體用盡時核心選中 LiteLLM 的分數略升（`oom_score_adj` 依 request 佔節點記憶體的比例計算，正式區約 947 → 973）。用量仍低於 request，kubelet 的壓力驅逐不會先選它。
+- 被否決：把 LiteLLM 的 CPU 也設成 request＝limit 來得到真正的 Guaranteed（CPU 用量平常極低，會多佔配額並引入 CFS 節流）。

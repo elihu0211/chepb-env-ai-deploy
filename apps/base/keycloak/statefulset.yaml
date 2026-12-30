@@ -133,13 +133,14 @@ spec:
           failureThreshold: 10
           timeoutSeconds: 1
         resources:
+          # 兩區相同。正式區原本是 500m／1Gi：15 天內有 0.58% 的 CFS 週期被節流，測試區（2 核）是 0.05%；
+          # 記憶體上限只比 request 多 128Mi，而它是單副本，OOMKilled 期間沒有人能登入（2026-12-30）。
           limits:
-            cpu: 500m
-            memory: 1Gi
+            cpu: "2"
+            memory: 2Gi
           requests:
             cpu: 200m
-            # 512Mi → 896Mi（2026-11-03）：prod 7 天 working set max 682Mi／p95 677Mi，
-            # vpa target 826Mi、upperBound 923Mi；limit 1Gi 不動。
+            # prod 7 天 working set max 682Mi／p95 677Mi，vpa target 826Mi、upperBound 923Mi（2026-11-03）。
             memory: 896Mi
         volumeMounts:
         - mountPath: /opt/keycloak/data

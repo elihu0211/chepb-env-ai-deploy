@@ -13,8 +13,10 @@ spec:
   #   kubectl logs -n chepb-staging job/<上面的名稱>
   # 僅供語法合法，實際靠 suspend: true 保證不會自動觸發。
   schedule: "25 3 1 1 *"
+  timeZone: "Etc/UTC"
   suspend: true
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 1
   jobTemplate:

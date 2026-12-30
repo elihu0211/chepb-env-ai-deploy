@@ -14,8 +14,10 @@ spec:
   #     purge-delisted-statutes-$(date +%s) -n chepb-staging
   #   kubectl logs -n chepb-staging job/<上面的名稱>
   schedule: "0 3 1 1 *" # 僅供語法合法，實際靠 suspend: true 保證不會自動觸發
+  timeZone: "Etc/UTC"
   suspend: true
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 1
   jobTemplate:

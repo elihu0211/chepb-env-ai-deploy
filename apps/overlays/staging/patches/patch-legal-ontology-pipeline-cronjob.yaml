@@ -1,6 +1,0 @@
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: chepb-legal-ontology-pipeline
-spec:
-  suspend: false

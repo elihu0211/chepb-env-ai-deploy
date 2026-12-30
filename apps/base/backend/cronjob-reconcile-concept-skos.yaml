@@ -58,13 +58,11 @@ spec:
               value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
             - name: TZ
               value: Asia/Taipei
-            # base 寫死 production（k8s env 優先於 envFrom）；staging overlay 覆蓋回 staging，
-            # 同其他 staging CronJob patch 的慣例。
             - name: JSON_LOGS
               value: 'true'
             envFrom:
-            # ENVIRONMENT=production 會觸發 validate_production_secrets，要求
-            # IDP_ISSUER_URL／IDP_CLIENT_ID／KEYCLOAK_ADMIN_CLIENT_SECRET。這些在 chepb-app-secret。
+            # ENVIRONMENT 由這份 secret 帶入（各區的值不同）；production 會觸發 validate_production_secrets，
+            # 要求 IDP_ISSUER_URL／IDP_CLIENT_ID／KEYCLOAK_ADMIN_CLIENT_SECRET，也都在這裡。
             - secretRef:
                 name: chepb-app-secret
             resources:

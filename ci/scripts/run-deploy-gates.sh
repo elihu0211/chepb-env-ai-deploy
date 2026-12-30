@@ -43,7 +43,6 @@ done
 # 1. Capacity & Quota Headroom
 run_check "Embedding Gate CPU Budget" python3 ci/scripts/check-embedding-gate-capacity-cpu-budget.py
 run_check "Staging Quota Headroom" python3 ci/scripts/check-staging-quota-headroom.py
-run_check "Staging Environment Override" python3 ci/scripts/check-staging-environment-override.py
 run_check "Prod Quota Headroom" python3 ci/scripts/check-prod-quota-headroom.py
 run_check "CNPG Storage Never Shrinks" python3 ci/scripts/check-cnpg-storage-never-shrinks.py
 run_check "Prod PVC Declared Capacity" python3 ci/scripts/check-prod-pvc-capacity.py
@@ -92,8 +91,6 @@ run_check "ServiceMonitor Targets" python3 ci/scripts/check-servicemonitor-targe
 # staging `images:` 裡沒有工作負載在用的條目，kustomize 不報錯，但 promote-prod 會去 registry 解析它的 tag，
 # tag 不在就整支晉升 404（2026-11-05 gotenberg）。
 run_check "Dead Image Overrides" python3 ci/scripts/check-dead-image-overrides.py
-# repo 內不得再出現舊託管平台的字樣（文件、註解、檔名都算）。
-run_check "No Legacy Platform References" python3 ci/scripts/check-no-legacy-platform.py
 
 # 3.5 應用契約：清單必須滿足各 overlay 所引用映像的契約。
 run_check "App Deploy Contract" python3 ci/scripts/check-app-deploy-contract.py

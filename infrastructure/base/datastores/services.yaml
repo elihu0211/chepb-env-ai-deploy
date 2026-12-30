@@ -51,24 +51,6 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: chepb-valkey-cache
-  labels:
-    app: chepb-valkey-cache
-spec:
-  clusterIP: None
-  ports:
-    - name: valkey
-      port: 6379
-      targetPort: 6379
-    - name: metrics
-      port: 9121
-      targetPort: 9121
-  selector:
-    app: chepb-valkey-cache
----
-apiVersion: v1
-kind: Service
-metadata:
   name: chepb-seaweedfs
   # servicemonitor-seaweedfs.yaml 的 selector 比對這裡（Service 自己的 metadata.labels），
   # 缺了這個 label，Prometheus 端 targets 永遠是 0（同 chepb-valkey 上方的說明）。

@@ -135,7 +135,6 @@ spec:
             embedding-access: "true"
             postgres-access: "true"
             internet-egress: "true"
-            kg-extraction: "true"
             valkey-cache-access: "true"
         spec:
           serviceAccountName: chepb-backend

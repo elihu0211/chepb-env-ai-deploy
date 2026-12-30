@@ -710,7 +710,7 @@ applies-to: staging, prod
 
 ## D45 移除不再使用的工作負載：初始化收成一支、暫停的單階段排程改由流水線建 Job、一次性量測結案
 
-- 狀態：已採用（2026-12-30）；`stale-job-reaper` 的退役條件不變（D15）
+- 狀態：已採用（2026-12-30）；`stale-job-reaper` 的退役條件不變（D15）；「保留」列的 `purge-delisted-statutes*` 由 D48 移除
 - 背景：兩區清單留有做完的一次性作業、已併入流水線的暫停排程，以及每 10 分鐘空轉一次的初始化檢查。以下每一項都無狀態，刪除前以全倉搜尋、渲染結果與兩區 live 確認沒有人使用。
 - 決定：
   1. 初始化收成一支 `chepb-data-init`，兩區共用、每小時一次。原本三支（行政區界、門牌、法規）各自每 10 分鐘一次，每區每天 432 個 pod，幾乎每次都是「已載入，結束」。判空、各步逾時、一步失敗不擋下一步都照舊。新環境最多多等一小時，不想等就手動建 Job。
@@ -754,3 +754,11 @@ applies-to: staging, prod
   4. `apps/base` 的 Keycloak 映像只換完整路徑，不寫版本：原本的 tag 與 digest 早已過期，兩區都由 overlay 覆寫，留著只會讓人誤以為在用。
 - 取捨：記憶體 request 降低後，節點記憶體用盡時核心選中 LiteLLM 的分數略升（`oom_score_adj` 依 request 佔節點記憶體的比例計算，正式區約 947 → 973）。用量仍低於 request，kubelet 的壓力驅逐不會先選它。
 - 被否決：把 LiteLLM 的 CPU 也設成 request＝limit 來得到真正的 Guaranteed（CPU 用量平常極低，會多佔配額並引入 CFS 節流）。
+
+## D48 移除已用完的 `purge-delisted-statutes` 與 `purge-delisted-statutes-apply`
+
+- 狀態：已採用（2026-12-30）；正式區在下一次晉升生效
+- 背景：這兩支是一次性、手動觸發的 CronJob，用來把官網已下架、不會再同步的遷移殘留規範移出 `reg.*`。D45 因為測試區還有待處理的規範而留著它們。
+- 查證（2026-12-30）：指令只收 `extractor_version` 是空值的規範，兩區 `reg.statutes` 都已是 0 筆。兩支在兩區都是暫停，從沒有自動排程過。
+- 決定：兩個檔案從 base 移除。應用端的 `chepb.cli.purge_delisted_statutes` 在這之後才移除，避免清單指向不存在的模組。
+- 之後若再出現下架的殘留規範：依 [one-off-jobs.md](one-off-jobs.md) 處理，不恢復常駐的暫停排程。

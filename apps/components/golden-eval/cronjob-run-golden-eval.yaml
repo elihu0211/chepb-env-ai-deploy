@@ -30,6 +30,7 @@ spec:
   timeZone: "Etc/UTC"
   suspend: true
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 1
   jobTemplate:

@@ -114,7 +114,3 @@ spec:
             value: "30"
           - name: KC_TOKEN_NOT_BEFORE_LEEWAY
             value: "30"
-        resources:
-          limits:
-            cpu: "2"
-            memory: 2Gi

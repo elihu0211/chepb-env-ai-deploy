@@ -73,4 +73,5 @@ spec:
               name: tmp
           volumes:
           - name: tmp
-            emptyDir: {}
+            emptyDir:
+              sizeLimit: 100Mi

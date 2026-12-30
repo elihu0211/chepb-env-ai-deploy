@@ -19,7 +19,7 @@ metadata:
   name: chepb-quota
 spec:
   hard:
-    requests.memory: "44Gi"
+    requests.memory: "41Gi"
     requests.cpu: "9"
   scopeSelector:
     matchExpressions:

@@ -18,8 +18,8 @@ spec:
   #
   # 2026-09-17 複查是否該換成 maxSurge:1/maxUnavailable:0（surge-first，比照 backend）：
   # 當下 twcc-prod 單節點量測 chepb-quota 為 requests.cpu 3605m/16000m、
-  # requests.memory ≈27.4Gi/38Gi（`kubectl -n chepb get resourcequota`），此 pod 本身
-  # request=limit=3Gi memory／100m cpu（Guaranteed QoS），單看這一刻的 quota 快照，加開
+  # requests.memory ≈27.4Gi/38Gi（`kubectl -n chepb get resourcequota`），此 pod 當時
+  # request 3Gi memory／100m cpu，單看這一刻的 quota 快照，加開
   # 第三個 pod 看似還有 ~10.6Gi 餘裕。但沒有換：上面 15 行前的註解記載的 2026-06-04 事故，
   # 根因正是「rollout 期間多一個重記憶體 litellm pod，疊加當時其他並行 rollout」，是已經
   # 論證過、故意用 maxSurge:0 換掉的風險，不是沒人想到的資源疏忽——quota 的即時快照量不到
@@ -324,13 +324,11 @@ spec:
               # 留約 43% 緩衝。CPU limit（1000m）維持不動，request≠limit 的避免 CFS 節流設計
               # 不受影響。
               cpu: 100m
-              # Guaranteed QoS（request=limit=3Gi，2026-07-25）：workers=1 後預算對齊 3Gi。
-              # 舊 3Gi/4Gi Burstable 在節點壓力時 oom_score_adj 偏高，閘道反而比 Burstable
-              # 重負載（如 parse-worker）更容易被優先 OOM。CPU 維持 request≠limit（避免 CFS 硬節流）。
-              # 2026-08-08 複查：雖然 6 天實測記憶體峰值僅約 1090Mi，遠低於 3Gi，但這個 3Gi
-              # 數字是刻意讓 request=limit 換取 Guaranteed QoS 的優先權，不是沒依據的猜測值
-              # ——下修 request 會破壞這個配對、讓它退回 Burstable，故意不動，只修 CPU。
-              memory: 3Gi
+              # 記憶體按實測給：兩區 15 天峰值 1112Mi（2026-12-30），取 1536Mi 留約四成餘裕。
+              # 這個 pod 是 Burstable：Guaranteed 要每個容器的 CPU 與記憶體都 request=limit，而 CPU 刻意
+              # 不相等（避免 CFS 節流）。所以把記憶體 request 拉到與 limit 相同換不到 QoS，只會多佔配額。
+              # 節點壓力下的驅逐先看用量是否超過 request、再看 PriorityClass；用量低於 request 就不會先被選到。
+              memory: 1536Mi
             limits:
               cpu: 1000m
               memory: 3Gi

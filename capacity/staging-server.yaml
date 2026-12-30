@@ -44,7 +44,7 @@ spec:
     # 最低 class、從不搶佔，不佔節點帳本）兩份，`--write` 連同 ResourceQuota manifest 一起改。
     # 節點預算＝allocatable − systemSlack − siblingSteady。
     resourceQuota:
-      requestsMemory: 40Gi
+      requestsMemory: 37Gi
       requestsCpu: "7"
       batchRequestsMemory: 3Gi
       batchRequestsCpu: "1"

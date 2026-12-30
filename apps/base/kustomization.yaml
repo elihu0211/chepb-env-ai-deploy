@@ -17,11 +17,9 @@ resources:
   - image-prefetch/
   - rollout-verify/
   - stale-job-reaper/
-# kc 的 newName 在這裡把短名換成完整路徑；digest 由各 overlay 以完整路徑覆寫：staging 由 Argo CD
+# kc 在這裡只把短名換成完整路徑，不寫版本；tag 與 digest 由各 overlay 以完整路徑提供：staging 由 Argo CD
 # Image Updater 寫回（clusters/staging/image-updater.yaml），prod 由晉升從 staging 釘 digest 寫入
 # （docs/promote-prod.md）。
 images:
   - name: kc
     newName: ghcr.io/kmenv/chepb-env-ai/kc
-    newTag: 26.7.5-events-0.57
-    digest: sha256:cf41730bb9cb87add0a0a9afdff3d0918ae3712997d2f076d880e2aacc409410

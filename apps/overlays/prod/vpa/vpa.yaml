@@ -22,6 +22,8 @@
 # 不納入：
 # - chepb-postgres（CNPG Cluster 的 pod，由 operator 擁有並以 Cluster.spec.resources 設定資源，
 #   VPA 無法對 Cluster 的 pod 做有意義的回寫；建議值請另用 kubectl top／Prometheus 判讀）。
+# - 兩個 pgbouncer pooler：Deployment 由 CNPG 的 Pooler 擁有，VPA 只接受最上層的 controller，狀態是
+#   ConfigUnsupported，從來沒有建議值（D45）。資源在 Pooler.spec.template 設定。
 # - chepb-valkey／chepb-valkey-cache：pod 內 valkey 與 redis-exporter 的記憶體建議值會貼近 recommender
 #   的 pod 下限（pod-recommendation-min-memory-mb），不是實測值（見 2026-09-22 datastore 事故註解）。
 # - chepb-basemap、llm-upstream-probe：requests 僅 10m／32Mi 量級，調降無實益。
@@ -248,50 +250,6 @@ spec:
         maxAllowed:
           cpu: 500m
           memory: 768Mi
----
-apiVersion: autoscaling.k8s.io/v1
-kind: VerticalPodAutoscaler
-metadata:
-  name: vpa-pooler-rw
-spec:
-  targetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: chepb-postgres-pooler-rw
-  updatePolicy:
-    updateMode: "Off"
-  resourcePolicy:
-    containerPolicies:
-      - containerName: "*"
-        controlledValues: RequestsOnly
-        minAllowed:
-          cpu: 10m
-          memory: 32Mi
-        maxAllowed:
-          cpu: 200m
-          memory: 128Mi
----
-apiVersion: autoscaling.k8s.io/v1
-kind: VerticalPodAutoscaler
-metadata:
-  name: vpa-pooler-session
-spec:
-  targetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: chepb-postgres-pooler-session
-  updatePolicy:
-    updateMode: "Off"
-  resourcePolicy:
-    containerPolicies:
-      - containerName: "*"
-        controlledValues: RequestsOnly
-        minAllowed:
-          cpu: 10m
-          memory: 32Mi
-        maxAllowed:
-          cpu: 200m
-          memory: 128Mi
 ---
 apiVersion: autoscaling.k8s.io/v1
 kind: VerticalPodAutoscaler

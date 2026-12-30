@@ -3,13 +3,13 @@ kind: CronJob
 metadata:
   name: chepb-sync-moenv-rules
 spec:
-  # 獨立排程，不再用 && 串在 chepb-sync-moj-laws 裡執行（原本任一筆 sync_moj_laws 錯誤
-  # 就會讓 sync_moenv_rules 整週被短路跳過，且監控無法區分是哪一支失敗）。
+  # 獨立排程，不併入 chepb-legal-ontology-pipeline：那條流水線失敗即停，任一筆法規同步錯誤
+  # 就會讓行政規則整週被跳過，監控也分不出是哪一支失敗。
   # 2026-08-31 錯峰調優：移離清晨 05:00~07:00，避免與晨間尖峰重疊引發 NodeCPUPressure。
   #
   # 每日：官網目錄變動比週排程密。正文寫進 PostgreSQL，不再做文件庫存在性對帳。
   # 15:00 UTC 而非 14:00：與週五 14:00 的全國法規同步錯開一小時。
-  schedule: "0 15 * * *"           # 每日 15:00 UTC（台北 23:00），錯開 sync-moj-laws（週五 14:00）
+  schedule: "0 15 * * *"           # 每日 15:00 UTC（台北 23:00），錯開 legal-ontology-pipeline（週五 14:00）
   timeZone: "Etc/UTC"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2
@@ -76,10 +76,8 @@ spec:
               # 無本地模型載入：官網爬蟲，正文寫進 PostgreSQL。
               # 2026-08-28 staging 實測：全量重抓 875 部（_EXTRACTOR_VERSION 7→10 觸發）在
               # 512Mi 上限下連續 OOMKilled 兩次（07:53:15、07:55:04，節點 kernel memcg 記錄
-              # anon-rss 505MiB + file-rss 239MiB），耗盡 backoffLimit 導致整個 Job 失敗——與
-              # sync-moenv-interpretations 2026-08-06 的事故同一款（見該檔案 resources 註解）。
-              # 當時只調了那一支，這支的註解寫著「同 sync-moenv-interpretations」卻沒跟著調值。
-              # 數值對齊該姊妹 job，不另立一套。
+              # anon-rss 505MiB + file-rss 239MiB），耗盡 backoffLimit 導致整個 Job 失敗。
+              # 函釋同步 2026-08-06 也因 512Mi 上限發生過同樣的事，兩者都調成 1536Mi。
               requests:
                 cpu: "100m"
                 memory: "512Mi"

@@ -10,7 +10,7 @@ metadata:
     ignore-check.kube-linter.io/no-read-only-root-fs: "keycloak-config-cli imports realm config via HTTP and may write to /tmp; readOnlyRootFilesystem is not set on this third-party image"
     # BeforeHookCreation：下次 sync 前刪舊 Job，失敗可重試不留 ghost。
     # HookSucceeded：成功後立刻刪除，避免 PostSync Job 成為 Argo orphan
-    # （OrphanedResourceWarning / requiresPruning）。同 staging-data-init。
+    # （OrphanedResourceWarning / requiresPruning）。
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 spec:
   activeDeadlineSeconds: 1200

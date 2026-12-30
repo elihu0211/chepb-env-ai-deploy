@@ -1,12 +1,10 @@
 # Cluster-scoped PriorityClasses modeling in-cluster scheduling and eviction tiers.
-# 各環境（prod、staging、未來 dev）均為完全獨立實體／單節點主機，非同機混部。
-# PriorityClass 的職責為單節點內部的資源分級與 QoS 隔離：
-# 1. Online Interactive (chepb-*): 保障在線核心 API、Web、DB、LiteLLM，節點壓力下最後驅逐。
-# 2. Bulk/Parse (chepb-*-bulk): 非同步重型運算，記憶體吃緊時優先降級驅逐保護在線服務。
-# 3. Batch (chepb-*-batch): 排程與背景批次 Job，由 ResourceQuota scopeSelector 獨立預算
+# 各環境（prod、staging）是各自獨立的單節點主機，不同機混部。PriorityClass 只負責單節點內部的分級：
+# 1. 服務 (chepb-prod、chepb-staging)：核心 API、Web、DB、LiteLLM 與解析 worker，節點壓力下最後驅逐。
+# 2. 批次 (chepb-*-batch)：排程與背景批次 Job，由 ResourceQuota scopeSelector 獨立預算
 #    （絕不排擠 RollingUpdate surge 空間），並在節點記憶體壓力下最先被 kubelet 驅逐。
 #
-# Applied by prod and staging (and future dev) apps overlays (cluster-scoped).
+# prod 與 staging 的 apps overlay 各引入一次（cluster-scoped）。
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
 metadata:
@@ -27,30 +25,6 @@ value: 10
 globalDefault: false
 preemptionPolicy: Never
 description: "chepb staging online workloads — preferred for scheduling and eviction survival on the staging cluster."
----
-# Bulk / best-effort parse workloads (parse worker). Lower than chepb-prod /
-# chepb-staging so kubelet evicts these first under memory pressure, protecting
-# online paths (LiteLLM, backend, web).
-apiVersion: scheduling.k8s.io/v1
-kind: PriorityClass
-metadata:
-  name: chepb-prod-bulk
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-value: 50
-globalDefault: false
-description: "chepb production bulk/parse workloads — yield to interactive prod (chepb-prod=100) under eviction pressure."
----
-apiVersion: scheduling.k8s.io/v1
-kind: PriorityClass
-metadata:
-  name: chepb-staging-bulk
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-value: 1
-globalDefault: false
-preemptionPolicy: Never
-description: "chepb staging bulk/parse workloads — first to evict under memory pressure (below chepb-staging=10)."
 ---
 # Batch（CronJob 與由它 `--from=cronjob` 建出的手動 Job）。清單宣告的 sync hook Job 不在此列。ResourceQuota 以這兩個 class 把 namespace 切成
 # 服務與批次兩份預算：批次再多也吃不到服務滾動更新要用的 surge 空間（被配額擋下的 surge
@@ -78,36 +52,3 @@ value: -10
 globalDefault: false
 preemptionPolicy: Never
 description: "chepb staging batch (CronJob / Job) — its own ResourceQuota budget; never preempts."
----
-apiVersion: scheduling.k8s.io/v1
-kind: PriorityClass
-metadata:
-  name: chepb-dev
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-value: 10
-globalDefault: false
-preemptionPolicy: Never
-description: "chepb development online workloads — preferred for scheduling and eviction survival on the dev cluster."
----
-apiVersion: scheduling.k8s.io/v1
-kind: PriorityClass
-metadata:
-  name: chepb-dev-bulk
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-value: 1
-globalDefault: false
-preemptionPolicy: Never
-description: "chepb development bulk/parse workloads — yields to interactive dev under eviction pressure."
----
-apiVersion: scheduling.k8s.io/v1
-kind: PriorityClass
-metadata:
-  name: chepb-dev-batch
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-value: -10
-globalDefault: false
-preemptionPolicy: Never
-description: "chepb development batch (CronJob / Job) — its own ResourceQuota budget; never preempts, yields first under eviction pressure."

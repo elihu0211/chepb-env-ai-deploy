@@ -5,14 +5,12 @@ kind: Kustomization
 resources:
   - allow-backend-ingress.yaml
   - allow-backend-egress.yaml
-  - allow-loadtest.yaml
   - allow-stale-job-reaper-apiserver-cilium.yaml
   - allow-rollout-verify-apiserver-cilium.yaml
   - allow-keycloak-ingress.yaml
   - allow-keycloak-egress.yaml
   - allow-keycloak-config-cli-egress.yaml
   - allow-postgres-ingress.yaml
-  - allow-report-citation-alce-egress.yaml
   - allow-valkey-access-egress.yaml
   - allow-valkey-cache-ingress.yaml
   - allow-valkey-cache-access-egress.yaml

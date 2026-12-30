@@ -52,8 +52,9 @@ expect_refusal run-manual-kg-extraction.sh
 expect_context envcite-staging run-manual-interpretation-skos-reprocess.sh
 expect_context twcc-prod       run-manual-interpretation-skos-reprocess.sh prod --reprocess
 
-expect_context envcite-staging run-force-sync-moj.sh staging bk-test
-expect_context twcc-prod       run-force-sync-moj.sh prod bk-test
+expect_context envcite-staging run-force-sync-moj.sh staging
+expect_context twcc-prod       run-force-sync-moj.sh prod
+expect_refusal run-force-sync-moj.sh
 
 # 本機 context 名稱不同時以 KUBE_CONTEXT 覆寫
 KUBE_CONTEXT=other expect_context other run-manual-kg-extraction.sh staging

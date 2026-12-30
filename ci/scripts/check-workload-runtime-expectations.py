@@ -2,33 +2,27 @@
 """
 check-workload-runtime-expectations.py
 
-八條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
+七條「清單必須這樣寫，否則執行期默默壞掉」的部署側期望（原本是程式碼庫的 pytest，守的卻是清單，
 屬部署側責任）。驗的都是渲染結果，不讀應用原始碼。
 
-1. **探針 CronJob 的 deadline**（staging `chepb-probe-structured-output-window`）：最後一發可能在 duration
-   結束前一刻才開打並吃滿單發逾時，所以 activeDeadlineSeconds 要容得下
-   `--duration` ＋ `--per-sample-timeout` ＋ 30 秒啟動與收尾；且嚴格小於排程間隔
-   （concurrencyPolicy: Forbid 之下，deadline 不小於間隔就會跳過下一輪）。
-   duration 與單發逾時必須在 args 明寫——部署側不靠 CLI 預設值，預設值改了清單不會跟著動。
-   間隔從 schedule 的 `*/N` 推導，不另寫一份常數。
-2. **兩區 data-init CronJob 判空只用 `chepb.cli.legal_corpus_count`**：法規正文在 PostgreSQL，
+1. **兩區 `chepb-data-init` 判空只用 `chepb.cli.legal_corpus_count`**：法規正文在 PostgreSQL，
    判空呼叫別的東西（或沒呼叫）會讓「法規為空才重灌」的判斷失效：誤判為空會全量重灌，誤判非空則空庫永遠不重建。
-3. **每個 parse-worker Deployment 必須帶 `valkey-cache-access: "true"`**：視覺轉寫與向量快取打 chepb-valkey-cache，
+2. **每個 parse-worker Deployment 必須帶 `valkey-cache-access: "true"`**：視覺轉寫與向量快取打 chepb-valkey-cache，
    default-deny NetworkPolicy 認這個標籤；少了它，每次快取查詢都要等到連線逾時。
-4. **parse-worker 三個通道各一個 Deployment，各自明寫 `KB_PARSE_WORKER_LANE`**：一個行程只服務一條通道，鍵在程式裡
+3. **parse-worker 三個通道各一個 Deployment，各自明寫 `KB_PARSE_WORKER_LANE`**：一個行程只服務一條通道，鍵在程式裡
    沒有預設值；少一個通道就沒人領那個佇列，兩個 Deployment 指到同一條通道就重複領、記憶體疊加（2026-11-04 OOMKilled）。
-5. **兩區 SeaweedFS 的 startup／readiness 探針必須打 S3 gateway**：同一個行程是 master、volume、filer 與 S3，
+4. **兩區 SeaweedFS 的 startup／readiness 探針必須打 S3 gateway**：同一個行程是 master、volume、filer 與 S3，
    客戶端（backend、Langfuse、etcd 快照備份）只打 S3；探針若只看 master（9333），S3 listener 起不來或掛了
    pod 照樣 Ready。S3 port 從同一份渲染結果的 entrypoint.sh（`-s3.port=`）推導，不另寫一份常數；路徑限
    S3 gateway 的免簽章健康路由（根路徑 `/` 要簽章，會回 403）。
-6. **兩區 `chepb-housekeeping-daily` 必須接得到 Langfuse**：它清除到期的 👎 候選案例（存在 Langfuse 的個資），
+5. **兩區 `chepb-housekeeping-daily` 必須接得到 Langfuse**：它清除到期的 👎 候選案例（存在 Langfuse 的個資），
    缺連線設定時該步驟記 `skipped`、結束碼 0，排程照樣成功，只是永遠不清。連線 env 與 chepb-backend
    逐項相同；放行 chepb-backend 到 Langfuse 的 egress 與 Langfuse 側 ingress 也要放行它（port 與目標從
    放行 backend 的那幾條規則推導，不另寫常數）。
-7. **兩區 `chepb-sync-admin-nightly` 的記憶體上限必須大於同一批資料的補空窗排程**：它以子行程跑同樣的解析，
+6. **兩區 `chepb-sync-admin-nightly` 的記憶體上限必須大於 `chepb-data-init`**：兩者跑同樣的解析，這支以子行程跑，
    外面還常駐一個 cron_runner 行程，兩者算在同一個容器。來源沒有新版時不會解析，上限寫小了平常照樣成功，
    直到來源發布新版那天才 OOMKilled，之後每天失敗（2026-12-24 兩區門牌同步）。
-8. **兩區應用層的每個 pod 範本 `ndots` 不大於 2**：預設 5 會讓 `<服務>.<ns>.svc.cluster.local`（四個點）與外部主機名稱
+7. **兩區應用層的每個 pod 範本 `ndots` 不大於 2**：預設 5 會讓 `<服務>.<ns>.svc.cluster.local`（四個點）與外部主機名稱
    先逐一補上 search 網域去查，而 search 清單會繼承節點主機的網域，那幾次查詢要出叢集、有時超過兩秒。名稱最後仍解得出來，
    所以清單檢查與健康探針都看不到，只有逾時較短的呼叫會失敗（正式區的 Langfuse 評分漏記，docs/decisions.md D42）。
 
@@ -51,9 +45,8 @@ from _np_manifest_lib import kustomize_build, labels_match_selector, pod_templat
 SCRIPT_NAME = "check-workload-runtime-expectations"
 STAGING = "apps/overlays/staging"
 PROD = "apps/overlays/prod"
-PROBE = "chepb-probe-structured-output-window"
-PROBE_OVERHEAD_S = 30
-DATA_INIT = {STAGING: "staging-data-init", PROD: "prod-data-init"}
+# 補空資料的排程（apps/base/backend/cronjob-data-init.yaml）：法規、行政區界與門牌都由它初次載入。
+DATA_INIT = "chepb-data-init"
 LEGAL_COUNT_CLI = "chepb.cli.legal_corpus_count"
 # Deployment 名稱 → 它必須服務的通道（apps/base/parse-worker/{general,oversize,vision}）。
 PARSE_WORKERS = {
@@ -74,8 +67,6 @@ LANGFUSE = {STAGING: "apps/overlays/staging/langfuse", PROD: "apps/overlays/prod
 HOUSEKEEPING = "chepb-housekeeping-daily"
 LANGFUSE_ENV = ("OTEL_EXPORTER_OTLP_ENDPOINT", "LANGFUSE_OTLP_AUTH_HEADER")
 ADMIN_NIGHTLY = "chepb-sync-admin-nightly"
-# 只在從未載入過時跑同一套解析的補空窗排程。
-ADMIN_BOOTSTRAPS = ("chepb-bootstrap-admin-reference", "chepb-bootstrap-door-plates")
 # 2 讓 `<服務>.<ns>`（一個點）仍走 search 清單，兩個點以上的名稱先照原樣查。
 MAX_NDOTS = 2
 
@@ -84,56 +75,14 @@ def _find(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any] | 
     return next((d for d in docs if d.get("kind") == kind and (d.get("metadata") or {}).get("name") == name), None)
 
 
-def _flag(args: list[str], name: str) -> float | None:
-    """`--name value` 或 `--name=value` 的數值；沒寫回傳 None。"""
-    for i, a in enumerate(args):
-        if a == name and i + 1 < len(args):
-            return float(args[i + 1])
-        if a.startswith(name + "="):
-            return float(a.split("=", 1)[1])
-    return None
-
-
-def probe_violations(docs: list[dict[str, Any]]) -> list[str]:
-    cj = _find(docs, "CronJob", PROBE)
+def data_init_violations(docs: list[dict[str, Any]]) -> list[str]:
+    cj = _find(docs, "CronJob", DATA_INIT)
     if cj is None:
-        return [f"渲染結果沒有 CronJob {PROBE}"]
-    job = cj["spec"]["jobTemplate"]["spec"]
-    containers = job["template"]["spec"].get("containers") or []
-    args = [str(a) for c in containers for a in (c.get("args") or [])]
-    errs: list[str] = []
-    duration, sample = _flag(args, "--duration"), _flag(args, "--per-sample-timeout")
-    for flag, value in (("--duration", duration), ("--per-sample-timeout", sample)):
-        if value is None:
-            errs.append(f"{PROBE} 的 args 沒有明寫 {flag}（部署側不靠 CLI 預設值推算 deadline）")
-    deadline = job.get("activeDeadlineSeconds")
-    if deadline is None:
-        errs.append(f"{PROBE} 沒有 activeDeadlineSeconds")
-    m = re.fullmatch(r"\*/(\d+) \* \* \* \*", str(cj["spec"].get("schedule", "")))
-    if m is None:
-        errs.append(f"{PROBE} 的 schedule {cj['spec'].get('schedule')!r} 不是 `*/N * * * *`，無法推導排程間隔")
-    if errs:
-        return errs
-    interval = int(m.group(1)) * 60
-    need = duration + sample + PROBE_OVERHEAD_S
-    if need > deadline:
-        errs.append(
-            f"{PROBE} 的 activeDeadlineSeconds={deadline} 容不下 duration {duration:g} + 單發逾時 {sample:g} + "
-            f"啟動收尾 {PROBE_OVERHEAD_S} = {need:g}（最壞的最後一發會被 deadline 砍掉）"
-        )
-    if deadline >= interval:
-        errs.append(f"{PROBE} 的 activeDeadlineSeconds={deadline} 必須小於排程間隔 {interval}s（Forbid 之下才不會疊輪／跳輪）")
-    return errs
-
-
-def data_init_violations(docs: list[dict[str, Any]], name: str) -> list[str]:
-    cj = _find(docs, "CronJob", name)
-    if cj is None:
-        return [f"渲染結果沒有 CronJob {name}"]
+        return [f"渲染結果沒有 CronJob {DATA_INIT}"]
     containers = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"].get("containers") or []
     text = "\n".join(str(x) for c in containers for x in [*(c.get("command") or []), *(c.get("args") or [])])
     if f"python -m {LEGAL_COUNT_CLI}" not in text:
-        return [f"{name} 沒有呼叫 `python -m {LEGAL_COUNT_CLI}`（法規為空的判斷失效）"]
+        return [f"{DATA_INIT} 沒有呼叫 `python -m {LEGAL_COUNT_CLI}`（法規為空的判斷失效）"]
     return []
 
 
@@ -256,17 +205,15 @@ def admin_nightly_memory_violations(docs: list[dict[str, Any]]) -> list[str]:
     raw, nightly = _memory_limit(docs, ADMIN_NIGHTLY)
     if raw is None:
         return [f"渲染結果沒有 CronJob {ADMIN_NIGHTLY}，或它沒有 limits.memory"]
-    errs: list[str] = []
-    for name in ADMIN_BOOTSTRAPS:
-        want, limit = _memory_limit(docs, name)
-        if want is None:
-            errs.append(f"渲染結果沒有 CronJob {name}，或它沒有 limits.memory（推導不出 {ADMIN_NIGHTLY} 的下限）")
-        elif nightly <= limit:
-            errs.append(
-                f"{ADMIN_NIGHTLY} 的 limits.memory={raw} 必須大於 {name} 的 {want}"
-                "（同樣的解析再加常駐的 cron_runner；來源發布新版那天會 OOMKilled）"
-            )
-    return errs
+    want, limit = _memory_limit(docs, DATA_INIT)
+    if want is None:
+        return [f"渲染結果沒有 CronJob {DATA_INIT}，或它沒有 limits.memory（推導不出 {ADMIN_NIGHTLY} 的下限）"]
+    if nightly <= limit:
+        return [
+            f"{ADMIN_NIGHTLY} 的 limits.memory={raw} 必須大於 {DATA_INIT} 的 {want}"
+            "（同樣的解析再加常駐的 cron_runner；來源發布新版那天會 OOMKilled）"
+        ]
+    return []
 
 
 def ndots_violations(docs: list[dict[str, Any]]) -> list[str]:
@@ -289,9 +236,8 @@ def main() -> int:
     errs: list[tuple[str, str]] = []
     staging = kustomize_build(STAGING)
     prod = kustomize_build(PROD)
-    errs += [(STAGING, e) for e in probe_violations(staging)]
     for overlay, docs in ((STAGING, staging), (PROD, prod)):
-        errs += [(overlay, e) for e in data_init_violations(docs, DATA_INIT[overlay])]
+        errs += [(overlay, e) for e in data_init_violations(docs)]
         errs += [(overlay, e) for e in parse_worker_violations(docs)]
         errs += [(overlay, e) for e in housekeeping_langfuse_violations(docs, kustomize_build(LANGFUSE[overlay]))]
         errs += [(overlay, e) for e in admin_nightly_memory_violations(docs)]
@@ -301,59 +247,25 @@ def main() -> int:
     for overlay, e in errs:
         print(f"[{SCRIPT_NAME}] ERROR: {overlay}: {e}", file=sys.stderr)
     if not errs:
-        print(f"[{SCRIPT_NAME}] ✓ 探針 deadline、兩區 data-init、parse-worker 快取標籤與通道、SeaweedFS 探針、清除排程接得到 Langfuse、行政區同步記憶體上限、pod 的 ndots")
+        print(f"[{SCRIPT_NAME}] ✓ data-init 判空、parse-worker 快取標籤與通道、SeaweedFS 探針、清除排程接得到 Langfuse、行政區同步記憶體上限、pod 的 ndots")
     return 1 if errs else 0
 
 
 def _selftest() -> int:
-    def probe(deadline: int = 870, args: list[str] | None = None, schedule: str = "*/15 * * * *") -> list[dict[str, Any]]:
-        return [
-            {
-                "kind": "CronJob",
-                "metadata": {"name": PROBE},
-                "spec": {
-                    "schedule": schedule,
-                    "jobTemplate": {
-                        "spec": {
-                            "activeDeadlineSeconds": deadline,
-                            "template": {
-                                "spec": {
-                                    "containers": [
-                                        {"args": ["--duration", "720", "--per-sample-timeout", "90"] if args is None else args}
-                                    ]
-                                }
-                            },
-                        }
-                    },
-                },
-            }
-        ]
-
-    assert probe_violations(probe()) == []
-    assert probe_violations(probe(args=["--duration=720", "--per-sample-timeout=90"])) == [], "--flag=value 也要認得"
-    assert probe_violations(probe(deadline=839)), "deadline 容不下 duration＋單發逾時＋30 秒必須擋"
-    assert probe_violations(probe(deadline=840)) == [], "剛好等於需求量算容得下"
-    assert probe_violations(probe(deadline=900)), "deadline 不小於 15 分鐘間隔必須擋"
-    assert probe_violations(probe(args=[])), "args 沒明寫 duration／單發逾時必須擋"
-    assert probe_violations(probe(args=["--duration", "720"])), "只寫一個也要擋"
-    assert probe_violations(probe(schedule="0 * * * *")), "推導不出間隔必須擋，不能默默略過"
-    assert probe_violations(probe(deadline=1200, schedule="*/30 * * * *")) == [], "間隔從 schedule 推導，不是寫死 15 分鐘"
-    assert probe_violations([]), "CronJob 不見必須擋"
-
     def data_init(script: str) -> list[dict[str, Any]]:
         return [
             {
                 "kind": "CronJob",
-                "metadata": {"name": "staging-data-init"},
+                "metadata": {"name": DATA_INIT},
                 "spec": {"jobTemplate": {"spec": {"template": {"spec": {"containers": [{"command": ["sh", "-c"], "args": [script]}]}}}}},
             }
         ]
 
     ok_script = "N=$(python -m chepb.cli.legal_corpus_count)\necho $N"
-    assert data_init_violations(data_init(ok_script), "staging-data-init") == []
-    assert data_init_violations(data_init("N=$(python -m chepb.cli.other_count)"), "staging-data-init")
-    assert data_init_violations(data_init("echo legal_corpus_count"), "staging-data-init"), "只出現字樣、沒有真的呼叫不算"
-    assert data_init_violations([], "staging-data-init")
+    assert data_init_violations(data_init(ok_script)) == []
+    assert data_init_violations(data_init("N=$(python -m chepb.cli.other_count)"))
+    assert data_init_violations(data_init("echo legal_corpus_count")), "只出現字樣、沒有真的呼叫不算"
+    assert data_init_violations([]), "CronJob 不見必須擋"
 
     def workers(labels: dict[str, str], lanes: dict[str, str] | None = None) -> list[dict[str, Any]]:
         lanes = lanes if lanes is not None else PARSE_WORKERS
@@ -453,20 +365,20 @@ def _selftest() -> int:
     assert housekeeping(ingress=only_backend), "ingress 沒放行排程必須擋"
     assert housekeeping_langfuse_violations([], []), "資源不見必須擋"
 
-    def admin_jobs(nightly: str | None, bootstrap: str | None = "1Gi") -> list[dict[str, Any]]:
+    def admin_jobs(nightly: str | None, data_init: str | None = "1Gi") -> list[dict[str, Any]]:
         def job(name: str, memory: str | None) -> dict[str, Any]:
             resources = {"limits": {"memory": memory}} if memory else {}
             pod = {"spec": {"containers": [{"resources": resources}]}}
             return {"kind": "CronJob", "metadata": {"name": name}, "spec": {"jobTemplate": {"spec": {"template": pod}}}}
 
-        return [job(ADMIN_NIGHTLY, nightly), *(job(n, bootstrap) for n in ADMIN_BOOTSTRAPS)]
+        return [job(ADMIN_NIGHTLY, nightly), job(DATA_INIT, data_init)]
 
     assert admin_nightly_memory_violations(admin_jobs("1536Mi")) == []
-    assert len(admin_nightly_memory_violations(admin_jobs("512Mi"))) == 2, "兩支補空窗排程都要比"
+    assert admin_nightly_memory_violations(admin_jobs("512Mi")), "比 data-init 小必須擋"
     assert admin_nightly_memory_violations(admin_jobs("1Gi")), "相等時容不下常駐的 cron_runner，必須擋"
     assert admin_nightly_memory_violations(admin_jobs(None)), "沒寫上限會吃到 LimitRange 的 512Mi，必須擋"
     assert admin_nightly_memory_violations(admin_jobs("1536Mi", None)), "推導不出下限必須擋，不能默默略過"
-    assert admin_nightly_memory_violations(admin_jobs("1536Mi")[:2]), "少一支補空窗排程必須擋"
+    assert admin_nightly_memory_violations(admin_jobs("1536Mi")[:1]), "data-init 不見必須擋"
     assert admin_nightly_memory_violations([]), "CronJob 不見必須擋"
 
     def workloads(ndots: str | None) -> list[dict[str, Any]]:

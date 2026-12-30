@@ -1,0 +1,114 @@
+# 新環境（或重建後的空資料庫）自動灌入初始資料：每小時看一次，載入過就結束，平常只讀資料庫、不連外部來源。
+# 來源有沒有新版不歸這支管，那是 chepb-sync-admin-nightly 與 chepb-legal-ontology-pipeline 的事。
+#
+# 三步彼此獨立，任一步失敗不擋後面的，最後以非零結束，下一個整點再試：
+#   1. 行政區界與全國路名。道路中心線（約 260MB）不在內：解析若一直失敗會每小時重下載一次，只交給每日那支。
+#   2. 門牌點位。要用第 1 步的鄉鎮界，還沒載入時 CLI 回報 waiting_for_boundaries 就結束。
+#   3. 法規、函釋、行政規則。reg.articles 為 0 才從來源重建；連不上資料庫時 CLI 印 SKIP，不觸發重灌。
+#
+# 用 CronJob 而不是 Argo CD 的 PostSync hook：第 3 步可跑數小時，會卡住整個 Application 的 sync。
+# 部署新環境時不想等到整點，或要立刻再試：
+#   kubectl --context <context> -n <ns> create job data-init-manual --from=cronjob/chepb-data-init
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chepb-data-init
+spec:
+  # 第 5 分：排在每小時的 chepb-backfill-penalty-case-locations（第 17 分，要用第 1 步的資料）之前。
+  schedule: "5 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  # 容許控制面 downtime ≤1h 仍補跑（避免 missed schedule 累積 >100 後永久卡死）。
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 1  # 下一個整點本來就會再檢查一次，不需要激進重試
+      # 三步的逾時相加（1800 + 1800 + 14400）再加 600 秒啟動與收尾。
+      activeDeadlineSeconds: 18600
+      template:
+        metadata:
+          labels:
+            app: chepb-data-init
+            postgres-access: "true"
+            litellm-access: "true"
+            # sync_moj_laws 啟動時 init_cache()（cache Valkey）。
+            valkey-cache-access: "true"
+            internet-egress: "true"
+        spec:
+          serviceAccountName: chepb-backend
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          imagePullSecrets:
+          - name: chepb-registry-secret
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: data-init
+            image: backend
+            imagePullPolicy: IfNotPresent
+            command:
+            - sh
+            - -c
+            - |
+              FAILED=0
+              # 30 分鐘只為擋住卡死的下載：兩步正常都在數分鐘內結束。
+              timeout 1800 python -m chepb.cli.sync_admin_reference --only-missing || FAILED=1
+              timeout 1800 python -m chepb.cli.sync_door_plates --only-missing || FAILED=1
+
+              ARTICLE_COUNT=$(python -m chepb.cli.legal_corpus_count) || FAILED=1
+              echo "[data-init] reg.articles=$ARTICLE_COUNT"
+              if [ "$ARTICLE_COUNT" = "0" ]; then
+                # 約 90 + 30 + 30 分鐘。各自的水位讓下次執行不重做已完成的部分。
+                for STEP in sync_moj_laws sync_moenv_interpretations sync_moenv_rules; do
+                  echo "[data-init] 法規條文為空，從來源重建：$STEP"
+                  python -m "chepb.cli.$STEP" || FAILED=1
+                done
+              fi
+              exit $FAILED
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            env:
+            - name: _PG_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: chepb-postgres-app
+                  key: password
+            - name: DATABASE_URL
+              value: "postgresql://app:$(_PG_PASS)@chepb-postgres-session:5432/app"
+            - name: TZ
+              value: Asia/Taipei
+            - name: JSON_LOGS
+              value: 'true'
+            envFrom:
+            - configMapRef:
+                name: chepb-llm-config
+            - configMapRef:
+                name: chepb-regulations-flags
+            - secretRef:
+                name: chepb-app-secret
+            - secretRef:
+                name: litellm-api-key-secret
+            resources:
+              requests:
+                cpu: "500m"
+                memory: "512Mi"
+              limits:
+                # 村里界 GeoJSON 或四十七萬列門牌載入記憶體約數百 MB。chepb-sync-admin-nightly 在 cron_runner
+                # 底下跑同一套解析，上限要比這裡大（check-workload-runtime-expectations 比對）。
+                memory: "1Gi"
+            volumeMounts:
+            - mountPath: /tmp
+              name: tmp
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 256Mi  # 界線 zip 約 22MB＋解壓約 33MB；門牌 CSV 約 33MB

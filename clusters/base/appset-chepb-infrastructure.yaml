@@ -48,15 +48,18 @@ spec:
       syncPolicy:
         # managedNamespaceMetadata：由 ArgoCD（而非 kustomize Namespace resource）管理
         # namespace metadata，避免與 chepb-apps-* 的 CreateNamespace=true 產生
-        # SharedResourceWarning。PSA labels 透過此機制注入，無需獨立 Namespace yaml。
+        # SharedResourceWarning。
+        # PSA 標籤在這裡、測試區 apps/overlays/staging/namespace.yaml 與正式區
+        # infrastructure/base/namespace/namespace.yaml 都要宣告同一組值：同一個 Namespace 有兩個寫入端，
+        # 值不同會互相蓋回（docs/decisions.md D46）。
         managedNamespaceMetadata:
           labels:
-            pod-security.kubernetes.io/enforce: baseline
-            pod-security.kubernetes.io/enforce-version: v1.34
+            pod-security.kubernetes.io/enforce: restricted
+            pod-security.kubernetes.io/enforce-version: v1.36
             pod-security.kubernetes.io/warn: restricted
-            pod-security.kubernetes.io/warn-version: v1.34
+            pod-security.kubernetes.io/warn-version: v1.36
             pod-security.kubernetes.io/audit: restricted
-            pod-security.kubernetes.io/audit-version: v1.34
+            pod-security.kubernetes.io/audit-version: v1.36
         automated:
           selfHeal: true
           prune: true

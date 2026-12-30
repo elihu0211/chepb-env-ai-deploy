@@ -725,3 +725,18 @@ applies-to: staging, prod
 - 取捨：初始化三步共用一個 Job，法規首次載入的幾小時內，行政區界若載入失敗要等這一輪結束才會重試。
 - 保留：`purge-delisted-statutes*` 與 `enqueue-*-reparse*` 還有待辦的資料；`stale-job-reaper` 等 D15 的條件。
 - 被否決：把初始化併進每日或每週的同步排程（新環境要等到隔天或隔週才有資料）；改回 Argo CD PostSync hook（法規首次載入要數小時，會卡住整個 Application 的 sync）；留著暫停的 CronJob 當範本（與流水線各寫一份資源與環境變數，已經走樣過一次）。
+
+## D46 兩區的應用 namespace 由 Pod Security `baseline` 升到 `restricted`
+
+- 狀態：已採用（2026-12-30）；正式區在下一次晉升生效
+- 背景：`chepb` 與 `chepb-staging` 只擋 `baseline`，`restricted` 停在警告與稽核。先前沒升的理由是 `restricted` 要求 `readOnlyRootFilesystem` 以及有不相容的工作負載；前者不正確（官方的 Pod Security Standards 沒有這一項），後者已經不存在。標籤的版本停在 v1.34，叢集是 v1.36。
+- 查證（2026-12-30，兩區都做）：
+  - 對 namespace 以伺服器端 dry-run 貼 `enforce=restricted`（v1.36），現有的 pod（含 CNPG 與 pooler）沒有任何違規警告。同一個指令對 `langfuse`、`monitoring` 會列出違規。
+  - 清單裡的每個 pod 範本（含暫停的 CronJob 與 initContainer）逐一送伺服器端 dry-run，只有故意放進去的違規對照被警告。
+- 決定：
+  1. `enforce`、`warn`、`audit` 都是 `restricted`，版本釘 v1.36。
+  2. 同一組值寫在三個地方，要一起改：`clusters/base/appset-chepb-infrastructure.yaml` 的 `managedNamespaceMetadata`、`apps/overlays/staging/namespace.yaml`、`infrastructure/base/namespace/namespace.yaml`。測試區的 Namespace 由兩個 Application 寫入，只改一處會互相蓋回；少宣告 `enforce` 的那一邊同步後，標籤可能整個消失。
+  3. 移除 `patch-psa-enforce.yaml`，`enforce` 直接寫在 Namespace 裡。
+- 影響：標籤只在建立 pod 時檢查，不會重啟現有的 pod。臨時除錯的 pod 也要符合：`kubectl debug` 加 `--profile=restricted`，`kubectl run` 要自帶 `securityContext`。
+- 退回：三處一起改回 `baseline`。
+- 不在範圍：Langfuse、監控等第三方元件的 namespace，它們的 chart 還不符合 `restricted`。

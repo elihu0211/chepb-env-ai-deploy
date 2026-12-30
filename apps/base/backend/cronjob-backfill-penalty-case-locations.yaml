@@ -7,7 +7,7 @@ spec:
   # 自癒式：只處理「從未解析、解析版本與現在不同、地址與解析當時不同」的列，沒有待辦就只讀資料庫、立刻結束，
   # 所以首次回填、上游改地址、行政區參考資料換新版都由同一支排程追上，不需要手動起 Job。
   # 不連外網（只讀寫資料庫，解析用的行政區名單來自 ref.admin_*），所以沒有 internet-egress 標籤。
-  # 行政區參考資料還沒載入時它什麼都不寫就結束，等 chepb-bootstrap-admin-reference 載入完下一輪再做。
+  # 行政區參考資料還沒載入時它什麼都不寫就結束，等 chepb-data-init 載入完下一輪再做。
   schedule: "17 * * * *"
   timeZone: "Etc/UTC"
   concurrencyPolicy: Forbid

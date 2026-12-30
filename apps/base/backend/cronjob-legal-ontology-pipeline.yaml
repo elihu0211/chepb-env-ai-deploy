@@ -4,9 +4,9 @@ metadata:
   name: chepb-legal-ontology-pipeline
 spec:
   # 週五 14:00 UTC 起依序跑完七階段（見 chepb.cli.cron_runner legal-ontology-pipeline）。
-  # 舊的五支週 CronJob 已 suspend，避免同一週雙寫。sync-moenv-rules 仍是每日獨立 Job。
+  # 只重跑其中一階段時，用這支建 Job 再換掉指令，見 docs/one-off-jobs.md。sync-moenv-rules 仍是每日獨立 Job。
   # 階段失敗即停：cron_runner 回非零，本 Job 失敗，後面的階段不會在這次排程裡補跑。
-  schedule: "0 14 * * 5"           # 週五 14:00 UTC（台北週五 22:00），對齊原 sync-moj-laws
+  schedule: "0 14 * * 5"           # 週五 14:00 UTC（台北週五 22:00）
   timeZone: "Etc/UTC"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2

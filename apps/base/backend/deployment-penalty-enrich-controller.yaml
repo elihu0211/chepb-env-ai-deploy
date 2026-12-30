@@ -54,9 +54,10 @@ spec:
               value: "10"
             - name: PENALTY_ENRICH_CONTROLLER_BATCH_LIMIT
               value: "100"
-            # 見 run_penalty_enrich_controller.py 模組 docstring「re-enrich 模式」段落——
-            # SHALL NOT 改成 "true" 提交進 GitOps 樹；只在需要一次性重抽全表（extraction
-            # 版本推進後）時，用 kubectl set env / patch 臨時覆寫，backlog 清空後改回。
+            # 平常必須是 "false"，否則每次 extraction 版本推進都會自動重抽全表（LLM 成本）。
+            # 要重抽落後的案例，先用一次性 Job（docs/one-off-jobs.md），中斷了再建一次就接續。
+            # 量大到要交給這支常駐程式時，開 PR 改成 "true"，backlog 清空後再改回；
+            # 不要用 kubectl set env，Argo CD 的 selfHeal 會立刻改回清單的值。
             - name: PENALTY_ENRICH_CONTROLLER_RE_ENRICH
               value: "false"
             - name: CONTROLLER_DRAIN_TIMEOUT_S

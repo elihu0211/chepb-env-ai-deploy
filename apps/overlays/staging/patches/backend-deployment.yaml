@@ -15,10 +15,6 @@ spec:
             # 否則 client_credentials 取 admin token 會 invalid_client、帳號管理 Keycloak 寫操作全失效。
             - name: KEYCLOAK_ADMIN_CLIENT_ID
               value: "chepb-staging-admin"
-            # 壓測（scripts/loadtest）用 DAST 的 service account 打問答端點，單一身分只有一個限速額度，
-            # 沒豁免就模擬不了多人。豁免的只是每帳號限速，授權照常；prod 不設這個值（預設空）。
-            - name: LLM_RATE_LIMIT_EXEMPT_AZPS
-              value: "chepb-staging-dast-scanner"
             # 未全面上線的功能預設關閉，只在這裡列到的開啟（逗號分隔）；prod 不設這個值。
             - name: ENABLED_FEATURES
               value: "waste_review"

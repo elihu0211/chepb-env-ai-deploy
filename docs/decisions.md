@@ -130,7 +130,7 @@ applies-to: staging, prod
 
 ## D15 手動一次性 Job 自帶 TTL、ConfigMap 掛 owner，定時回收的 stale-job-reaper 待准入強制就位後退役
 
-- 狀態：已採用（2026-11-10）；`stale-job-reaper` 的移除待下列「退役條件」成立
+- 狀態：已採用（2026-11-10）；`stale-job-reaper` 的移除待下列「退役條件」成立；條件 2 提到的 `job-force-sync-moj.yaml` 由 D45 移除，改由 CronJob 建立、有 owner
 - 背景：`stale-job-reaper`（每小時的 CronJob，另有 ServiceAccount、Role、兩份 CiliumNetworkPolicy）存在，只因手動建立、沒有 owner 的一次性 Job 不帶 `ttlSecondsAfterFinished`，完成後 pod 物件釘住映像（2026-08-28 正式區磁碟滿載）。它守三件事：(a) 結束超過 48h 的無 owner Job；(b) active 超過 72h 且沒有 Ready pod 的無 owner Job（2026-09-23，兩支 Job 卡在 Init 8 天）；(c) 無 owner、無 Argo CD 追蹤、無 `managed-by`、沒有存活 workload 引用的 ConfigMap（Argo CD 孤兒警告）。CronJob 產生（含 `--from=cronjob`）的 Job 由 history limit 治理，不在範圍內，CronJob 不得同時帶 TTL 的規則（`check-cronjob-lifecycle-safety.py`）不變。
 - 實況（2026-11-10）：staging 59 個、prod 50 個 Job 全部有 CronJob owner，無 owner 的 Job 與孤兒 ConfigMap 兩區皆為 0。Loki 可見窗口（2026-10-25 起）內，prod 的 reaper 零次刪除；staging 只有 2026-10-26 刪過 4 個手工 ConfigMap（`q05-revert`、`wec-*`），Job 零次。
 - 決定：用官方機制，不靠輪詢補丁：
@@ -707,3 +707,21 @@ applies-to: staging, prod
   5. 移除 golden eval 的 Grafana 儀表板 ConfigMap：兩區都沒有 Grafana。指標照常進 Prometheus。
 - 取捨：`chepb-app-secret` 若漏了 `ENVIRONMENT`，CronJob 會跟後端一起取到程式預設值；兩者同源，後端的異常會先被看到。
 - 被否決：把正則改成選全部 CronJob（仍是同一個值的第二個來源）。
+
+## D45 移除不再使用的工作負載：初始化收成一支、暫停的單階段排程改由流水線建 Job、一次性量測結案
+
+- 狀態：已採用（2026-12-30）；`stale-job-reaper` 的退役條件不變（D15）
+- 背景：兩區清單留有做完的一次性作業、已併入流水線的暫停排程，以及每 10 分鐘空轉一次的初始化檢查。以下每一項都無狀態，刪除前以全倉搜尋、渲染結果與兩區 live 確認沒有人使用。
+- 決定：
+  1. 初始化收成一支 `chepb-data-init`，兩區共用、每小時一次。原本三支（行政區界、門牌、法規）各自每 10 分鐘一次，每區每天 432 個 pod，幾乎每次都是「已載入，結束」。判空、各步逾時、一步失敗不擋下一步都照舊。新環境最多多等一小時，不想等就手動建 Job。
+  2. 移除暫停中的 `sync-moj-laws`、`sync-moenv-interpretations`、`sync-penalty-amount-tables`、`reconcile-penalty-amounts`：四段都在 `chepb-legal-ontology-pipeline` 裡。單獨重跑一段改由流水線的 CronJob 建 Job 再換掉指令（[one-off-jobs.md](one-off-jobs.md)）。`run-force-sync-moj.sh` 也改用這個做法，移除手抄的 `job-force-sync-moj.yaml`：它在測試區也寫 `ENVIRONMENT=production`，又繞過 pooler 直連資料庫。
+  3. 移除 `sync-moenv-penalty-reenrich-backfill`：同一指令由 `chepb-sync-moenv-penalty-cases` 建 Job 即可，量大時用 `PENALTY_ENRICH_CONTROLLER_RE_ENRICH`。這個開關要走 PR；先前註解寫的 `kubectl set env` 會被 selfHeal 改回。
+  4. 移除 `backfill-kb-content-type`：它自訂的退役條件是兩區 `kb.documents.content_type` 沒有空值，2026-12-30 查得測試區 0/878、正式區 0/968。
+  5. 結束 `probe-structured-output-window`（2026-09 起量「上游結構化輸出失效會持續多久」），門禁裡對應的 deadline 規則一併移除。最近 28 天 2,685 輪、16,244 次取樣，空輸出 0 次、錯誤 249 次；其中 206 次落在 2026-12-07 約四小時四十五分的上游中斷，其餘是三十分鐘內的短中斷與零星單發。中斷長度遠超過請求內重試的跨度（27 秒），拉長重試間隔救不了；中斷本身由 `llm-upstream-probe` 與後端斷路器發現。
+  6. 移除 `report-citation-alce` 與專屬 NetworkPolicy：標籤寫在固定樣本裡，每週算出同一個結果。
+  7. 移除壓測用的三條 NetworkPolicy 與 `LLM_RATE_LIMIT_EXEMPT_AZPS`：壓測腳本已不在任何一個庫。DAST 的帳號從此與一般帳號受同樣的限速。
+  8. 移除 PriorityClass `chepb-dev`、`chepb-dev-bulk`、`chepb-dev-batch`、`chepb-prod-bulk`、`chepb-staging-bulk`：沒有 dev 叢集，解析 worker 早已改用服務等級。
+  9. 移除正式區兩個 pooler 的 VPA：Deployment 由 CNPG 的 Pooler 擁有，VPA 回報 `ConfigUnsupported`，57 天沒有任何建議值。
+- 取捨：初始化三步共用一個 Job，法規首次載入的幾小時內，行政區界若載入失敗要等這一輪結束才會重試。
+- 保留：`purge-delisted-statutes*` 與 `enqueue-*-reparse*` 還有待辦的資料；`stale-job-reaper` 等 D15 的條件。
+- 被否決：把初始化併進每日或每週的同步排程（新環境要等到隔天或隔週才有資料）；改回 Argo CD PostSync hook（法規首次載入要數小時，會卡住整個 Application 的 sync）；留著暫停的 CronJob 當範本（與流水線各寫一份資源與環境變數，已經走樣過一次）。

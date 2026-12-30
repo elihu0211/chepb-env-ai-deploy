@@ -44,7 +44,7 @@ tests:
         values: '600x240'
       - series: 'kube_cronjob_spec_suspend{namespace="chepb",cronjob="chepb-sync-suspended"}'
         values: '1x240'
-      # 上一輪仍在跑（data-init 首次載入法規可跑到 activeDeadlineSeconds 4 小時）
+      # 上一輪仍在跑（data-init 首次載入法規可跑好幾個小時）
       - series: 'kube_cronjob_status_last_successful_time{namespace="chepb-staging",cronjob="chepb-sync-running"}'
         values: '1x240'
       - series: 'kube_cronjob_status_last_schedule_time{namespace="chepb-staging",cronjob="chepb-sync-running"}'

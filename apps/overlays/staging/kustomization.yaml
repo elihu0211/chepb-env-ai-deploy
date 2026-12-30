@@ -18,10 +18,8 @@ resources:
   - ../../base/parse-worker/general
   - ../../base/parse-worker/oversize
   - ../../base/parse-worker/vision
-  # Cluster-scoped PriorityClasses：歷史上由 prod overlay 單一擁有（避免雙 App 同叢集
-  # SharedResourceWarning）。staging-server 已無 chepb-apps-prod，staging 必須自己套用，否則
-  # 新增的 chepb-staging-bulk 不會出現 → worker FailedCreate（2026-07-25 Degraded）。
-  # TWCC prod 與 staging 分叢集時兩邊各自 apply 同內容即可；勿再假設「只有 prod 會建」。
+  # Cluster-scoped PriorityClasses（下方 ../../base/priorityclasses）：兩區是各自的叢集，prod 與 staging
+  # overlay 各引入一次；少了它，指定 class 的 pod 會 FailedCreate。
   # 應用告警（chepb-alerts／llm-upstream-alerts／golden-eval-alerts／pgbouncer-pool-alerts）：隨應用版本發布。
   - ../../base/alerts
   # chepb 的 Loki 規則（loki_rule ConfigMap，由平台 Loki 的 sidecar 載入）。
@@ -30,21 +28,11 @@ resources:
   - default-sa-no-automount.yaml
   # VPA 實測（InPlaceOrRecreate，僅 gotenberg）：見 vpa/vpa.yaml 檔頭與 docs/vpa-inplace-staging.md
   - vpa
-  # CronJob（每 10 分鐘）：空 DB 時自動跑 moj-laws + interpretations 全量同步。
-  # 原為 ArgoCD PostSync hook，2026-08-07 遷移為 Kubernetes-native CronJob，見該檔頭註解。
-  - cronjob-staging-data-init.yaml
   # CronJob（每週一 03:00 台北，真的排程）：跑 chepb.cli.run_intent_classifier_eval。
-  # 與上面那支刻意不排程的差別見該檔頭註解——題庫隨映像出貨、單輪數分鐘，不需要
+  # 與 golden eval 範本（suspend、手動觸發）不同：題庫隨映像出貨、單輪數分鐘，不需要
   # kubectl cp 也撐得過部署節奏。它守的是上游模型／prompt 漂移，那種變化不會出現在
   # 任何 PR 的 diff 裡，沒有定期執行就沒有人會發現。
   - cronjob-run-intent-classifier-eval.yaml
-  # CronJob（每週一 03:30 台北）：離線 ALCE Critic 分欄報表（fixture 隨映像）。
-  - cronjob-report-citation-alce.yaml
-  # CronJob（每 15 分鐘）：跑 chepb.cli.probe_structured_output_window。
-  # 量的是「上游結構化輸出失效持續多久」，不是「會不會失效」——2026-09-10 的 trace 顯示
-  # 失效是一段有起訖的窗，而生成節點的重試階梯三次全部落在 27 秒內，整段還在同一個窗裡。
-  # 窗長決定該把重試間隔拉長、還是把恢復移到請求之外。只掛 staging：上游端點兩區共用。
-  - cronjob-probe-structured-output-window.yaml
   # Staging-only datastores and infrastructure
   - namespace.yaml
   - resourcequota.yaml

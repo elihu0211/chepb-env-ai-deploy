@@ -8,6 +8,6 @@ resources:
   # refactor），staging overlay 現在引用同一份 base 再 patch 差異欄位，不再各自維護
   # 獨立副本手動同步。
   - ../cnpg-core
+  - ../valkey-cache
   - statefulset-valkey.yaml
-  - deployment-valkey-cache.yaml
   - statefulset-seaweedfs.yaml

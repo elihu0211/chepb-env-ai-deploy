@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 兩區完全相同的 NetworkPolicy：default-deny 加上不隨環境改變的白名單。namespace 由 overlay 的 namespace 轉換器注入。
+# 選到的 pod 標籤、port 或對象在兩區不同的（Keycloak 對外、資料層 pod 名稱、API server 位址等）留在 overlays/<env>/network/。
+resources:
+  - default-deny-all.yaml
+  - allow-dns.yaml
+  - allow-embedding-access-egress.yaml
+  - allow-embedding-ingress.yaml
+  - allow-frontend-egress.yaml
+  - allow-gateway-ingress.yaml
+  - allow-gotenberg-access-egress.yaml
+  - allow-gotenberg-egress.yaml
+  - allow-gotenberg-ingress.yaml
+  - allow-jobs-egress.yaml
+  - allow-litellm-access-egress.yaml
+  - allow-litellm-egress.yaml
+  - allow-litellm-ingress.yaml
+  - allow-llm-upstream-probe-egress.yaml
+  - allow-ocr-gateway-access-egress.yaml
+  - allow-ocr-vpn-ingress.yaml
+  - allow-pooler-egress.yaml
+  - allow-postgres-access-egress.yaml
+  - allow-postgres-pooler-ingress.yaml
+  - allow-prefetch-apiserver-cilium.yaml
+  - allow-prometheus-scrape.yaml

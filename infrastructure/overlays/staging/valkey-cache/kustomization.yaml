@@ -1,5 +1,40 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# base 加上 staging 真正不同的欄位：名稱與標籤用 staging-*、密碼 Secret、依配額縮小的記憶體。
 resources:
-  - deployment.yaml
-  - service.yaml
+  - ../../../base/valkey-cache
+patches:
+  - target:
+      kind: Deployment
+      name: chepb-valkey-cache
+    options:
+      allowNameChange: true
+    patch: |-
+      - {op: replace, path: /metadata/name, value: staging-valkey-cache}
+      - {op: replace, path: /spec/selector/matchLabels/app, value: staging-valkey-cache}
+      - {op: replace, path: /spec/template/metadata/labels/app, value: staging-valkey-cache}
+      - {op: add, path: /spec/template/metadata/labels/environment, value: staging}
+      # test 讓容器或參數的順序變動時建置失敗，不會改到別的項目。
+      - {op: test, path: /spec/template/spec/containers/0/name, value: valkey}
+      - {op: test, path: /spec/template/spec/containers/0/command/7, value: --maxmemory}
+      - {op: replace, path: /spec/template/spec/containers/0/command/8, value: 96mb}
+      - {op: replace, path: /spec/template/spec/containers/0/env/0/valueFrom/secretKeyRef/name, value: staging-valkey-secret}
+      - {op: replace, path: /spec/template/spec/containers/0/env/1/valueFrom/secretKeyRef/name, value: staging-valkey-secret}
+      # requests.memory 64Mi（2026-09-22）：7 天工作集最高 52.5MiB；用量超過 requests 的 pod 在節點記憶體壓力時最先被驅逐。
+      - {op: replace, path: /spec/template/spec/containers/0/resources/limits/memory, value: 192Mi}
+      - {op: replace, path: /spec/template/spec/containers/0/resources/requests, value: {cpu: 25m, memory: 64Mi}}
+      - {op: test, path: /spec/template/spec/containers/1/name, value: redis-exporter}
+      - {op: replace, path: /spec/template/spec/containers/1/env/1/valueFrom/secretKeyRef/name, value: staging-valkey-secret}
+      - {op: replace, path: /spec/template/spec/containers/1/resources/requests/memory, value: 8Mi}
+      - {op: replace, path: /spec/template/spec/volumes/0/emptyDir/sizeLimit, value: 1Gi}
+  # Service 名稱跨環境一致，chepb-app-secret 的 VALKEY_CACHE_URL 主機字串才會相同；標籤跟著 staging 的 pod。
+  # 它在 staging 一直是有 clusterIP 的 Service，clusterIP 建立後不能改，所以拿掉 base 的 None、不重建。
+  - target:
+      kind: Service
+      name: chepb-valkey-cache
+    patch: |-
+      - {op: replace, path: /metadata/labels/app, value: staging-valkey-cache}
+      - {op: replace, path: /spec/selector/app, value: staging-valkey-cache}
+      - {op: remove, path: /spec/clusterIP}
+      - {op: add, path: /spec/ports/0/protocol, value: TCP}
+      - {op: add, path: /spec/ports/1/protocol, value: TCP}

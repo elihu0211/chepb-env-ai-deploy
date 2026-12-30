@@ -263,7 +263,7 @@ spec:
           name: valkey-data
         - mountPath: /run/valkey
           name: valkey-run
-      # redis_exporter：見 datastores/deployment-valkey-cache.yaml 同一段註解——兩邊共用
+      # redis_exporter：見 base/valkey-cache/deployment.yaml 同一段註解——兩邊共用
       # 同一份 image 與 REDIS_ADDR/REDIS_PASSWORD 接線方式。
       - name: redis-exporter
         image: oliver006/redis_exporter:v1.99.0@sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad

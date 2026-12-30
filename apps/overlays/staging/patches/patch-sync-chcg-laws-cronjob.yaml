@@ -1,7 +1,0 @@
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: chepb-sync-chcg-laws
-spec:
-  # staging 亦自動排程；schedule 不 override，直接繼承 base（單一真相來源，永不與 prod 分歧）。
-  suspend: false

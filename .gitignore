@@ -60,9 +60,7 @@ rendered/
 
 # run-golden-eval.sh 的報告可能含評測內容，不公開。
 # 預設寫在 git 目錄內；這裡擋的是以 GOLDEN_EVAL_OUT_DIR 指到工作樹，或手動取回的報告。
-# golden-eval-trend.json 是 Grafana 儀表板，要追蹤
 golden-eval-*.json
-!golden-eval-trend.json
 /report.json
 
 # 指令輸出與叢集 log

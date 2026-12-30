@@ -113,8 +113,8 @@ spec:
             - name: JSON_LOGS
               value: 'true'
             # 稽核讀寫 reg.* 與 reg.kg_audit_runs。
-            # chepb-app-secret 帶 IDP_ISSUER_URL。上面寫死 ENVIRONMENT=production 時，
-            # 少了這份 secret，正式區一載入設定就拋 ValidationError。
+            # chepb-app-secret 帶 ENVIRONMENT 與 IDP_ISSUER_URL；正式區的 ENVIRONMENT=production
+            # 要求後者存在，缺了它一載入設定就拋 ValidationError。
             #
             # 2026-09-09 查證：正式區 chepb-kg-audit 已連續三週 Failed（29792520／29802600／
             # 29812680），(:KgAuditRun) 最新一筆停在 09-01 且不含 !1509 的 qSKOS 四欄——

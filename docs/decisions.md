@@ -243,7 +243,7 @@ applies-to: staging, prod
 
 ## D21 本庫由 GitHub 託管，CI 與晉升改用 GitHub Actions
 
-- 狀態：已採用（2026-12-02）；取代 D2、D6 中與託管平台綁定的機制（權限、手動 job、受保護的 tag 與 environment、Release），其餘決定不變。第 3 點「建 `prod/*` tag 只有 CI App 做得到」、第 4 點（晉升 PR）、第 5 點（權杖）由 D22 取代
+- 狀態：已採用（2026-12-02）；取代 D2、D6 中與託管平台綁定的機制（權限、手動 job、受保護的 tag 與 environment、Release），其餘決定不變。第 3 點「建 `prod/*` tag 只有 CI App 做得到」、第 4 點（晉升 PR）、第 5 點（權杖）由 D22 取代；第 7 點的守門由 D44 移除
 - 背景：本庫與程式碼庫改由 GitHub 託管，映像改放 ghcr.io。原本的 CI 用的是原託管平台的 pipeline、job token、push option 與 protected 設定，全部要換成 GitHub 的對應物；且倉庫公開，workflow 的權限要比私有倉庫收得更緊。
 - 決定：
   1. **CI**：`.github/workflows/`。`ci` 在 PR 與 `main` 驗證清單，工具以釘 digest 的映像執行（`ci/tool-images.env`）；`ci-ok` 是匯總，ruleset 的必要檢查只設它。`audit` 每週重掃已部署的映像。
@@ -690,3 +690,20 @@ applies-to: staging, prod
 - 取捨：
   - 連線與啟用不再經 git，變更紀錄看系統設定的稽核，重建叢集後要靠資料庫備份或重填。
   - 網路政策無法限制影像實際送往哪個網址，由有系統設定權限的人決定。
+
+## D44 清單只留有作用的設定：環境名只來自 Secret，兩區相同的政策放 base，退役完成任務的守門
+
+- 狀態：已採用（2026-12-30）
+- 背景：清單累積了不影響執行結果的設定，讀的人要逐一確認它們沒有作用。逐項比對渲染結果與兩區 live 後：
+  - staging 有 14 支 CronJob patch 只重寫 `suspend`，11 支寫的是預設值、3 支重複 base。
+  - 兩個 overlay 用一條列舉 26 支 CronJob 的正則注入 `ENVIRONMENT`，新增 CronJob 漏列也不會報錯。被列舉的容器都已 `envFrom` `chepb-app-secret`，其中的 `ENVIRONMENT` 就是該區的值，後端與未列舉的 CronJob 本來就靠它。
+  - `allow-kg-extraction-egress` 放行的兩個對象，`allow-litellm-access-egress` 與 `allow-dns` 都已放行；NetworkPolicy 是聯集，移除它不減少任何連線。
+  - 21 支 NetworkPolicy 在兩區除了 namespace 逐字相同，改一邊漏另一邊不會有檢查失敗。
+- 決定：
+  1. `ENVIRONMENT` 只由 `chepb-app-secret` 提供，清單不另寫。新的 CronJob 要讀設定就 `envFrom` 這份 Secret。
+  2. 兩區相同的 NetworkPolicy 放 `apps/base/network`，overlay 的 `network/` 只放該區不同的。`infrastructure/base/valkey-cache` 由兩區共用，staging 只 patch 不同的欄位。這兩項搬動前後渲染結果逐位元組相同。
+  3. 移除 `check-staging-environment-override.py`：它找 base 裡寫死的 `ENVIRONMENT=production`，現在一處都沒有。
+  4. 移除 `check-no-legacy-platform.py`：遷移已完成。git 來源由 `check-argocd-source-repos.py` 驗、映像由 `check-pinned-image-digests-exist.py` 驗，比對字樣沒有多擋到什麼，卻要求每次重建 Argo CD 的 schema 都手動刪掉上游的一段定義。
+  5. 移除 golden eval 的 Grafana 儀表板 ConfigMap：兩區都沒有 Grafana。指標照常進 Prometheus。
+- 取捨：`chepb-app-secret` 若漏了 `ENVIRONMENT`，CronJob 會跟後端一起取到程式預設值；兩者同源，後端的異常會先被看到。
+- 被否決：把正則改成選全部 CronJob（仍是同一個值的第二個來源）。

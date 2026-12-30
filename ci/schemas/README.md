@@ -69,19 +69,3 @@ v = next(v for v in crd["spec"]["versions"] if v["name"] == "v1alpha1")
 json.dump(strict(v["schema"]["openAPIV3Schema"]), sys.stdout, indent=2, ensure_ascii=False); print()
 ' > ci/schemas/crds/argocd-image-updater.argoproj.io/imageupdater_v1alpha1.json
 ```
-
-`applicationset` 重建後，要移除本庫不用的舊託管平台子結構（`check-no-legacy-platform.py` 禁止該字樣）；之後若用到該 generator，kubeconform 會報未知欄位：
-
-```bash
-python3 - ci/schemas/crds/argoproj.io/applicationset_v1alpha1.json <<'PY'
-import json, sys
-def strip(o):
-    if isinstance(o, dict):
-        o.pop("git" + "lab", None)
-        for v in o.values(): strip(v)
-    elif isinstance(o, list):
-        for v in o: strip(v)
-d = json.load(open(sys.argv[1])); strip(d)
-open(sys.argv[1], "w").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
-PY
-```

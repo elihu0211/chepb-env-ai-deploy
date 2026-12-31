@@ -42,8 +42,7 @@ data:
   # 與 base 同構：互動優先於 batch，禁止再把單一 wait 拉到 60s。
   EMBEDDING_GATE_WAIT_INTERACTIVE_MAX_S: "4.0"
   EMBEDDING_GATE_WAIT_BATCH_MAX_S: "2.0"
-  # ⚠ EMBEDDING_GATE_CAPACITY 曾在 2026-08-05 開到 2（同時撐 limits.memory 12Gi +
-  # vpa maxAllowed 12Gi），90 秒內把這台 node CPU 從基準 ~39% 衝到 ~80%、node_load1
+  # ⚠ EMBEDDING_GATE_CAPACITY 曾在 2026-08-05 開到 2（同時撐 limits.memory 12Gi），90 秒內把這台 node CPU 從基準 ~39% 衝到 ~80%、node_load1
   # 從 ~11 持續爬升到 22+ 不收斂（其他服務因 embedding 變慢開始重試，級聯放大負載），
   # 最終整台機器對 SSH/ping 完全沒反應，需強制重開機。根因：容量從 1 打開時沒有同步
   # 幫 embedding container 加 resources.limits.cpu。之後的做法是 container 一律帶

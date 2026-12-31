@@ -762,3 +762,16 @@ applies-to: staging, prod
 - 查證（2026-12-30）：指令只收 `extractor_version` 是空值的規範，兩區 `reg.statutes` 都已是 0 筆。兩支在兩區都是暫停，從沒有自動排程過。
 - 決定：兩個檔案從 base 移除。應用端的 `chepb.cli.purge_delisted_statutes` 在這之後才移除，避免清單指向不存在的模組。
 - 之後若再出現下架的殘留規範：依 [one-off-jobs.md](one-off-jobs.md) 處理，不恢復常駐的暫停排程。
+
+## D49 移除全部 VPA，資源值只由清單決定
+
+- 狀態：已採用（2026-12-31）；正式區在下一次晉升生效
+- 背景：叢集元件朝無人值守收斂。正式區的 VPA 全是 `Off`，建議值要人讀了才有用；測試區只有 gotenberg 是 `InPlaceOrRecreate`，套用的 25m／128Mi 是清單設的 `minAllowed` 下限。
+- 查證（2026-12-31，Prometheus 15 天）：gotenberg 記憶體 working set 峰值，正式區 215Mi、測試區 47Mi。
+- 決定：
+  1. 兩區的 `VerticalPodAutoscaler`、VPA 的本地 schema 與量測文件移除。
+  2. gotenberg 兩區用 base 的值：request 50m／256Mi、limit 1 核／1Gi。清單不改，配額不變。
+  3. 之後調整資源值：查 Prometheus 實測，以 PR 改清單並過容量門禁。
+- 被否決：把測試區固定在 VPA 套用的 25m／128Mi（低於正式區峰值，兩區多一份差異，只省 128Mi）。
+- 順序：平台庫 `cluster-deploy` 要等兩區都同步掉 VPA 物件（正式區要晉升）後，才能移除 VPA controller 與 CRD，否則同步會因找不到 CRD 而失敗。
+- 重新引入前先看：自動套用曾使 LiteLLM 冷啟動 OOM、embedding 的 request 被調高到排不進配額、資料層 limit 被等比例縮放。

@@ -101,7 +101,7 @@ spec:
         resources:
           limits:
             # limits ≥ 2× maxmemory：chepb-valkey 實測碎片率 1.94，limit 貼著 maxmemory
-            # 設會在淘汰前就先被 OOMKill（見該檔案 VPA 註解記錄的既有事故風險）。
+            # 設會在淘汰前就先被 OOMKill。
             memory: 768Mi
           requests:
             cpu: 50m

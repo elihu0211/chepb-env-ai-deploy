@@ -26,8 +26,6 @@ resources:
   - ../../base/loki-rules
   - ../../base/priorityclasses
   - default-sa-no-automount.yaml
-  # VPA 實測（InPlaceOrRecreate，僅 gotenberg）：見 vpa/vpa.yaml 檔頭與 docs/vpa-inplace-staging.md
-  - vpa
   # CronJob（每週一 03:00 台北，真的排程）：跑 chepb.cli.run_intent_classifier_eval。
   # 與 golden eval 範本（suspend、手動觸發）不同：題庫隨映像出貨、單輪數分鐘，不需要
   # kubectl cp 也撐得過部署節奏。它守的是上游模型／prompt 漂移，那種變化不會出現在

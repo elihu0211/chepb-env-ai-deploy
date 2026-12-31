@@ -24,9 +24,7 @@ spec:
   # （非 2026-08-07 memory 記載的 8 核，2026-08-11 已垂直擴展，見
   # capacity/twcc-prod.yaml）、CPU 用量 23%（free ~12.5 核）；`chepb-quota`
   # requests.cpu 16 核用 3.7 核、requests.memory 38Gi 用 ~27.5Gi（餘裕 ~10.5Gi），
-  # surge pod 只需 request cpu 500m／memory 5Gi，遠有餘裕。`vpa-embedding` 已確認
-  # updateMode: Off（2026-08-07 事故修復仍在，pod 重建不會被 VPA 灌爆 request 撞
-  # quota）；volume 只掛 200Mi emptyDir，無 RWO 磁碟這類雙 pod 不能並存的硬限制。
+  # surge pod 只需 request cpu 500m／memory 5Gi，遠有餘裕。volume 只掛 200Mi emptyDir，無 RWO 磁碟這類雙 pod 不能並存的硬限制。
   strategy:
     type: RollingUpdate
     rollingUpdate:

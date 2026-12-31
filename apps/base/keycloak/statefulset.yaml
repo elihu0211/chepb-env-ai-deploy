@@ -140,7 +140,7 @@ spec:
             memory: 2Gi
           requests:
             cpu: 200m
-            # prod 7 天 working set max 682Mi／p95 677Mi，vpa target 826Mi、upperBound 923Mi（2026-11-03）。
+            # prod 7 天 working set max 682Mi／p95 677Mi（2026-11-03）。
             memory: 896Mi
         volumeMounts:
         - mountPath: /opt/keycloak/data

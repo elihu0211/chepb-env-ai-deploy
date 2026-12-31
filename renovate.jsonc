@@ -12,7 +12,9 @@
   "extends": [
     "config:best-practices"
   ],
-  "dependencyDashboard": false,
+  "dependencyDashboard": {
+    "enabled": false
+  },
   "timezone": "Asia/Taipei",
   // Renovate App 平時待命，這個窗口限制它只在週一清晨開 PR（已開的 PR 照常 rebase、合併）。
   "schedule": ["before 6am on Monday"],

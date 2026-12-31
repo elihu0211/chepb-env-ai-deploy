@@ -775,3 +775,10 @@ applies-to: staging, prod
 - 被否決：把測試區固定在 VPA 套用的 25m／128Mi（低於正式區峰值，兩區多一份差異，只省 128Mi）。
 - 順序：平台庫 `cluster-deploy` 要等兩區都同步掉 VPA 物件（正式區要晉升）後，才能移除 VPA controller 與 CRD，否則同步會因找不到 CRD 而失敗。
 - 重新引入前先看：自動套用曾使 LiteLLM 冷啟動 OOM、embedding 的 request 被調高到排不進配額、資料層 limit 被等比例縮放。
+
+## D50 smoke test 把網域解析不到算「未驗證」，不算退步
+
+- 狀態：已採用（2026-12-31）
+- 背景：`chepb.gov.tw` 次要 DNS 的 DNSSEC 簽章過期，會驗簽章的解析器時好時壞。smoke test 從公網網址打 prod，解析失敗會被判成退步並自動回退好的版本。
+- 決定：只有名稱解析失敗（`socket.gaierror`）算未驗證，exit 5、不回退。連線被拒、逾時與 HTTP 錯誤仍算退步。同一輪另一項有真的退步時照常回退。
+- 被否決：用 `--resolve` 或寫死 IP 繞過 DNS（使用者看到的正是經 DNS 的路徑，IP 換了也不會發現）。

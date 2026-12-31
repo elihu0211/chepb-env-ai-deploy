@@ -14,6 +14,8 @@
   ],
   "dependencyDashboard": false,
   "timezone": "Asia/Taipei",
+  // Mend 代管版帳號層預設 Silent（只掃描，不開 PR 與 Dashboard）；在庫內覆寫。
+  "mode": "full",
   // Renovate App 平時待命，這個窗口限制它只在週一清晨開 PR（已開的 PR 照常 rebase、合併）。
   "schedule": ["before 6am on Monday"],
   "labels": ["renovate", "dependencies"],

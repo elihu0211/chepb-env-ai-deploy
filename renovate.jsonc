@@ -12,7 +12,9 @@
   "extends": [
     "config:best-practices"
   ],
-  "dependencyDashboard": false,
+  "dependencyDashboard": {
+    "enabled": false
+  },
   "timezone": "Asia/Taipei",
   // Mend 代管版帳號層預設 Silent（只掃描，不開 PR 與 Dashboard）；在庫內覆寫。
   "mode": "full",

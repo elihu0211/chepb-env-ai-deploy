@@ -52,7 +52,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: valkey
-        image: valkey/valkey:8.0.13@sha256:3a1994e6054d97ec975adfaf05eea3c9be77aef47e61696030491a515b44f9fc
+        image: valkey/valkey:8.0.14@sha256:26ee2f6b081262599637dc529105c70e068d35419dcb825de969874db6b153ac
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false

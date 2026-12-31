@@ -30,11 +30,12 @@ spec:
         - name: gotenberg
           # libreoffice 變體不含 Chromium：本服務只做 Office→PDF，Chromium 路由與其漏洞都不需要帶著。
           # Gotenberg 9 移除了 8 的後處理表單欄位（如 pdfa，改用 stages），呼叫端送舊欄位會收到 400。
-          image: gotenberg/gotenberg:9.13.0-libreoffice@sha256:a38a3414a8b22b78eb8f912a6160907907a6c9fd66db0bd2c0295089b469d33a
+          image: gotenberg/gotenberg:9.19.1-libreoffice@sha256:5aeb4cce7728d8770fb6f46d64e585eb63beeeb31f8dd66889db42ba7187039d
           args:
             - gotenberg
-            # ponytail: restart LibreOffice every 5 converts to prevent memory leak
-            - --libreoffice-restart-after=5
+            # 輸入是使用者上傳、不可信任的 Office 檔：每轉一份就換一個 LibreOffice 行程，
+            # 惡意檔案打穿解析器後不會留在行程裡碰到下一份文件（順帶避免記憶體累積）。
+            - --libreoffice-restart-after=1
             - --api-timeout=30s
             # 不設併發旗標：LibreOffice 因 lock 機制本就單實例序列化（併發恆=1，
             # 沒有 libreoffice-max-concurrency 旗標。不存在的旗標（例如 --api-max-concurrency）

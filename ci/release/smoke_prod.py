@@ -11,14 +11,14 @@ CI 在 pull 模式下沒有叢集存取，所以只從公網打 prod 的對外�
 回 200 的首頁。它只回答「這個發布版本換好了沒」，不說後端的 commit 或依賴狀態。
 
 回退只在「退步」時觸發：同一項檢查在晉升前（baseline）通過、晉升後失敗。晉升前就失敗的（LLM 上游被封鎖……）
-回退也修不好，不回退，只回報。
+回退也修不好，不回退，只回報。網域解析不到代表請求沒送到 prod，算未驗證，不算退步。
 
 用法（設定一律走環境變數）：
   smoke_prod.py wait-release --release vX.Y.Z [--timeout S] [--interval S] [--base-url URL]
                                                          等到那一版換好 exit 0；逾時 12
   smoke_prod.py run --out FILE [--attempts N] [--interval S] [--base-url URL]
                                                          全過 exit 0，否則 1；結果都寫進 FILE
-  smoke_prod.py verdict --baseline FILE --after FILE     全過 0；有退步 10；只有晉升前就有的失敗 11
+  smoke_prod.py verdict --baseline FILE --after FILE     全過 0；有退步 10；只有晉升前就有的失敗 11；網域解析不到 13
   smoke_prod.py --selftest
 環境變數：SMOKE_QA_QUESTION、SMOKE_QA_TIMEOUT（秒）、SMOKE_BASE_URL（覆寫網址）。
 """
@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sys
 import tempfile
 import time
@@ -49,11 +50,21 @@ RELEASE_PATH = "/-/release/"  # 與 apps/overlays/prod/gateway/httproute-release
 EXIT_REGRESSION = 10
 EXIT_PREEXISTING = 11
 EXIT_NOT_RELEASED = 12
+EXIT_UNVERIFIED = 13
 QA_RATE_LIMIT_MAX_WAIT = 70  # 公民問答的 IP 限流是每分鐘 10 次；429 最多等這麼久再試一次
 
 
 class SmokeError(RuntimeError):
     """檢查沒過；訊息就是回報給人看的原因。"""
+
+
+class Unresolved(SmokeError):
+    """網域解析不到：請求沒送到 prod，結果不能用來判斷好壞。"""
+
+
+def _unreachable(method: str, url: str, exc: Exception) -> SmokeError:
+    dns = isinstance(getattr(exc, "reason", None), socket.gaierror)
+    return (Unresolved if dns else SmokeError)(f"{method} {urllib.parse.urlsplit(url).path} 連不上：{exc}")
 
 
 class RateLimited(SmokeError):
@@ -86,7 +97,7 @@ class Http:
         except urllib.error.HTTPError as exc:
             return Resp(exc.code, exc.geturl() or url, {k.lower(): v for k, v in exc.headers.items()}, exc.read())
         except (urllib.error.URLError, OSError) as exc:
-            raise SmokeError(f"{method} {urllib.parse.urlsplit(url).path} 連不上：{exc}") from exc
+            raise _unreachable(method, url, exc) from exc
 
     def get(self, url: str) -> Resp:
         return self._open("GET", url, None, {}, self.timeout)
@@ -103,7 +114,7 @@ class Http:
                 raise RateLimited(int(exc.headers.get("Retry-After") or QA_RATE_LIMIT_MAX_WAIT)) from exc
             raise SmokeError(f"HTTP {exc.code}：{exc.read()[:120]!r}") from exc
         except (urllib.error.URLError, OSError) as exc:
-            raise SmokeError(f"POST {urllib.parse.urlsplit(url).path} 連不上：{exc}") from exc
+            raise _unreachable("POST", url, exc) from exc
         try:
             with stream:
                 for raw in stream:
@@ -203,13 +214,15 @@ def run_suite(cfg: Config, http: Any, clock: Callable[[], float] = time.monotoni
     results: dict[str, dict[str, Any]] = {}
     for name in CHECKS:
         t0 = clock()
+        unresolved = False
         try:
             detail, ok = fns[name](cfg, http), True
         except SmokeError as exc:
             detail, ok = str(exc), False
+            unresolved = isinstance(exc, Unresolved)
         except Exception as exc:  # noqa: BLE001 — 任何非預期例外都是這項檢查失敗，不能讓整個判定中斷
             detail, ok = f"非預期例外 {type(exc).__name__}: {exc}", False
-        results[name] = {"ok": ok, "ms": round((clock() - t0) * 1000), "detail": detail}
+        results[name] = {"ok": ok, "ms": round((clock() - t0) * 1000), "detail": detail, "unresolved": unresolved}
     return results
 
 
@@ -271,12 +284,15 @@ def run(
 def verdict(baseline: dict[str, Any], after: dict[str, Any]) -> tuple[int, list[str]]:
     """晉升後失敗的檢查，晉升前也失敗 → 既有故障（回退修不好）；晉升前是過的 → 退步。"""
     lines: list[str] = []
-    regressions = preexisting = 0
+    regressions = preexisting = unverified = 0
     for name in CHECKS:
         a = (after.get("checks") or {}).get(name) or {"ok": False, "detail": "（沒有結果）"}
         b = (baseline.get("checks") or {}).get(name) or {"ok": False, "detail": "（沒有結果）"}
         if a["ok"]:
             lines.append(f"✓ {name:<9} 晉升後通過：{a['detail']}")
+        elif a.get("unresolved"):
+            unverified += 1
+            lines.append(f"? {name:<9} 未驗證（網域解析不到，沒打到 prod）：{a['detail']}")
         elif b["ok"]:
             regressions += 1
             lines.append(f"✗ {name:<9} 退步（晉升前通過）：{a['detail']}")
@@ -285,6 +301,8 @@ def verdict(baseline: dict[str, Any], after: dict[str, Any]) -> tuple[int, list[
             lines.append(f"! {name:<9} 既有故障（晉升前就失敗，回退無益）：{a['detail']}｜晉升前：{b['detail']}")
     if regressions:
         return EXIT_REGRESSION, lines
+    if unverified:
+        return EXIT_UNVERIFIED, lines
     return (EXIT_PREEXISTING if preexisting else 0), lines
 
 
@@ -416,6 +434,24 @@ def _selftest() -> int:
     assert verdict(block(qa=False), block(qa=False, frontend=False))[0] == EXIT_REGRESSION  # frontend 退步，qa 是既有的
     assert verdict({"checks": {}}, block(qa=False))[0] == EXIT_PREEXISTING
     assert verdict(block(), {"checks": {}})[0] == EXIT_REGRESSION
+    # 網域解析不到＝沒打到 prod，不能算退步（回退修不好 DNS，還會退掉好的版本）
+    def dns(*_: Any, **__: Any) -> Any:
+        raise urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided"))
+
+    real = Http()
+    real._opener.open = dns  # type: ignore[method-assign]
+    lost = run_suite(cfg, real)
+    assert verdict(block(), {"checks": lost})[0] == EXIT_UNVERIFIED, lost
+
+    # 連線被拒是真的打不通，仍算退步
+    def refused(*_: Any, **__: Any) -> Any:
+        raise urllib.error.URLError(ConnectionRefusedError(61, "refused"))
+
+    real._opener.open = refused  # type: ignore[method-assign]
+    assert verdict(block(), {"checks": run_suite(cfg, real)})[0] == EXIT_REGRESSION
+    # 一項解析不到、另一項真的壞了：退步優先
+    mixed = {"checks": {"frontend": lost["frontend"], "qa": {"ok": False, "detail": "d"}}}
+    assert verdict(block(), mixed)[0] == EXIT_REGRESSION
     print("[smoke_prod] selftest OK")
     return 0
 

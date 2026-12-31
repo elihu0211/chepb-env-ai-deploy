@@ -14,7 +14,7 @@ set -euo pipefail
 # exit：0 全過；1 退步（已自動回退，或 SMOKE_AUTO_ROLLBACK=false 而未回退）；2 自動回退本身失敗、或 smoke 沒產出結果，
 #       都要人立刻處理；3 只有晉升前就有的失敗（沒回退，prod 是新版但這些項目沒被驗證到）；4 退步，但回退會跨過
 #       舊版接不上的 migration（migration_gate.py，D40）而沒有回退，prod 仍是退步的新版，要人立刻處理；
-#       5 沒有退步，但等不到新版換好，未驗證到新版（沒回退）。
+#       5 沒有退步，但等不到新版換好、或網域解析不到，未驗證到新版（沒回退）。
 # baseline 由 publish-prod-promotion.sh 從它複製的工具目錄呼叫（之後的 checkout 會換掉工作樹裡的腳本），verify 由
 # promote-prod.yml 的下一個 step 直接呼叫；需要環境變數 PROMOTE_LIVE（晉升前的 tag）、verify 還要 PROMOTE_TAG（這次建的 tag）。
 
@@ -61,10 +61,11 @@ PY
 import json, sys
 bad = set(sys.argv[2:])
 checks = ("frontend", "qa")
-json.dump({"checks": {c: {"ok": c not in bad, "detail": "d"} for c in checks}}, open(sys.argv[1], "w"))
+dns = {a.removesuffix(":dns") for a in bad if a.endswith(":dns")}
+json.dump({"checks": {c: {"ok": c not in bad | dns, "detail": "d", "unresolved": c in dns} for c in checks}}, open(sys.argv[1], "w"))
 PY
   }
-  fixture ok; fixture qa_bad qa; fixture front_qa_bad frontend qa
+  fixture ok; fixture qa_bad qa; fixture front_qa_bad frontend qa; fixture dns_lost frontend:dns qa:dns
   fail() { echo "selftest 失敗：$*" >&2; cat "$T/log" >&2; exit 1; }
   scenario() { # <名稱> <預期 exit> <預期回退次數> <baseline> <after> <回退後> [VAR=值...]
     local name="$1" want_rc="$2" want_rb="$3" base="$4" after="$5" rb="$6"; shift 6
@@ -102,6 +103,8 @@ PY
   scenario "還是舊版，既有故障"     5 0 qa_bad  qa_bad  "" STUB_SERVING=
   # 換版換到一半就壞了，也等不到換版完成：有退步仍要回退。
   scenario "沒換完就退步仍回退"     1 1 ok      qa_bad  ok STUB_SERVING=
+  # 網域解析不到：沒打到 prod，未驗證、不回退
+  scenario "解析不到不回退"         5 0 ok      dns_lost ""
   echo "[verify-prod-promotion] selftest OK"
   exit 0
 fi
@@ -148,6 +151,10 @@ if [ "$CONFIRMED" != true ] && { [ "$rc" = 0 ] || [ "$rc" = 11 ]; }; then
 fi
 case "$rc" in
   0) echo "smoke test 通過：${TAG}。"; exit 0 ;;
+  13)
+    echo "::error title=網域解析不到::smoke test 打不到 prod（DNS），${TAG} 未驗證，沒有回退。修好 DNS 後照 docs/promote-prod.md「未驗證到新版」手動驗證。"
+    exit 5
+    ;;
   11) echo "沒有退步，但有晉升前就失敗的項目（見上），這些項目沒被驗證到：${TAG} 保留，不回退。"; exit 3 ;;
   10) ;;
   *) exit "$rc" ;;

@@ -169,7 +169,7 @@ flowchart TD
 | 2 | 回退失敗，或 smoke test 沒有產出結果 | 立刻執行 `rollback-prod` |
 | 3 | 無退步，但有晉升前就失敗的項目 | 修既有故障；新版未在這些項目上驗證 |
 | 4 | 退步，但回退會跨過舊版接不上的 migration，所以沒有回退 | [回退跨過 migration](#回退跨過-migration) |
-| 5 | 時限內沒等到新版換好；檢查沒有退步，但測到的可能是舊版，也沒有回退 | [未驗證到新版](#未驗證到新版) |
+| 5 | 時限內沒等到新版換好，或網域解析不到（請求沒送到 prod）；沒有退步，也沒有回退 | [未驗證到新版](#未驗證到新版) |
 
 | 設定 | 作用 |
 |------|------|
@@ -192,6 +192,8 @@ python3 ci/release/smoke_prod.py run --out smoke.json --base-url <網址>
 ```
 
 ### 未驗證到新版
+
+log 出現「網域解析不到」時，先確認網域的 DNS 恢復（`dig <prod 網域> +short`），再照下面的指令補驗。
 
 prod 可能還在換版，也可能卡住。先看這次同步停在哪裡：
 
@@ -351,7 +353,7 @@ kubectl --context twcc-prod -n chepb get deploy -L app.kubernetes.io/version
 | 推送被拒且 `main` 沒有前進 | ruleset 要求 PR 或必要檢查，或寫入權限被政策限制 | 依 [github-settings.md](github-settings.md) 修正 |
 | `main` 一直前進，重試用完 | Image Updater 持續寫入 | 稍後重跑 |
 | 推送被拒，tag 已存在 | 有人建了更高版本 | 確認該 tag 是預期的，重跑 |
-| `未驗證到新版`（exit 5） | 時限內沒換好版 | [未驗證到新版](#未驗證到新版) |
+| `未驗證到新版`（exit 5） | 時限內沒換好版，或網域解析不到 | [未驗證到新版](#未驗證到新版) |
 | `qa` 失敗 | `RUN_ERROR` 為上游逾時或斷路器；`429` 為限流 | 修上游，或稍後再試 |
 | 有 tag、沒有 Release | Release 建立失敗 | `gh release create <tag> --verify-tag --notes-file <檔案>` |
 | Argo CD 沒換版 | tag 名稱不是 `prod/vX.Y.Z` | `argocd app get chepb-apps-prod` 看解析到的 revision |

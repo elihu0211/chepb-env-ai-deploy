@@ -481,7 +481,7 @@ replacements:
 images:
   - name: backend
     newName: ghcr.io/kmenv/chepb-env-ai/backend
-    newTag: bk-5ea3d69562c888ee
+    newTag: bk-507e479749e1b66f
   - name: frontend
     newName: ghcr.io/kmenv/chepb-env-ai/frontend
     newTag: fe-f52dd4e8ef53b6b4

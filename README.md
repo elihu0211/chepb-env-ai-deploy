@@ -148,12 +148,12 @@ config:
   look: neo
 ---
 flowchart LR
-    src[".env.&lt;env&gt;.enc<br/>SOPS 加密來源"] -->|"reseal-secrets.sh（本機）"| sealed["SealedSecret"]
+    edit["kubeseal 直接更新 SealedSecret<br/>（兩區目前停用 reseal-secrets.sh）"] --> sealed["SealedSecret"]
     sealed -->|"PR 合併、Argo CD 同步"| ctrl["sealed-secrets controller"]
     ctrl --> secret["Secret"]
 ```
 
-明文不進版控，CI 不持有解密金鑰。步驟見 [`docs/reseal-prod-secret.md`](docs/reseal-prod-secret.md)。
+明文不進版控，CI 不持有解密金鑰。目前 staging（2026-12-15 起）與 prod（2026-12-16 起）均停用 `reseal-secrets.sh`，詳見 [`docs/reseal-prod-secret.md`](docs/reseal-prod-secret.md)。
 
 ## 本機工具
 

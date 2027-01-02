@@ -65,7 +65,7 @@ class Component:
 
 
 COMPONENTS = (
-    Component("LiteLLM", "BerriAI/litellm", "ghcr.io/berriai/litellm-non_root", "pkg:pypi/litellm"),
+    Component("LiteLLM", "BerriAI/litellm", "ghcr.io/berriai/litellm", "pkg:pypi/litellm"),
     # keycloak-policy-enforcer 是客戶端函式庫，版本號自成一套。
     Component(
         "Keycloak", "keycloak/keycloak", "ghcr.io/kmenv/chepb-env-ai/kc",
@@ -426,7 +426,7 @@ def _selftest() -> int:
     digest = "@sha256:" + "0" * 64
     litellm, keycloak, seaweedfs, valkey = COMPONENTS
     images = [
-        f"ghcr.io/berriai/litellm-non_root:v1.106.6{digest}",
+        f"ghcr.io/berriai/litellm:v1.106.6{digest}",
         "ghcr.io/kmenv/chepb-env-ai/kc:26.8.2-events-0.71",
         f"ghcr.io/kmenv/chepb-env-ai/kc:26.8.2-events-0.71{digest}",
         "quay.io/adorsys/keycloak-config-cli:6.6.0-26.8.1",
@@ -436,7 +436,7 @@ def _selftest() -> int:
     assert [x.text for x in deployed_versions(images, keycloak)[0]] == ["26.8.2"]
     assert [x.text for x in deployed_versions(images, valkey)[0]] == ["8.0.13", "9.2.1"]
     assert [x.text for x in deployed_versions(images, seaweedfs)[0]] == ["4.57"]
-    assert deployed_versions([f"ghcr.io/berriai/litellm-non_root{digest}"], litellm)[1], "只釘 digest 要失敗"
+    assert deployed_versions([f"ghcr.io/berriai/litellm{digest}"], litellm)[1], "只釘 digest 要失敗"
     assert deployed_versions([], litellm)[1], "元件從清單消失要失敗"
 
     # 結束碼

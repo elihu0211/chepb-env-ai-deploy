@@ -48,15 +48,14 @@ spec:
         # litellm 專屬 egress 規則。
         valkey-access: "true"
     spec:
-      # litellm（prisma-python）在 runtime 會呼叫 node/npm（見上面 install-npm
-      # initContainer 註解），該子行程結束後 litellm 主行程（PID 1，image 沒有
+      # litellm（prisma-python）在 runtime 會呼叫 node/npm，該子行程結束後 litellm 主行程（PID 1，image 沒有
       # tini/dumb-init）從不 reap，變成永久殭屍（node-MainThread <defunct>，
       # 2026-08-12 實測每個 pod 各累積 1 隻，存活超過一天）。上游 image 不受我們
       # 控制、無法加 init 包裝；shareProcessNamespace: true 讓 pod 的共享 PID
       # namespace 改由 Kubernetes 的 pause 容器持有 PID 1（官方文件：container
       # 內第一個行程不再被分配 PID 1），pause 本身即設計來 reap 子行程，從結構上
-      # 根治。此 pod 只有一個常駐 container（litellm-proxy；install-npm/
-      # run-prisma-migrate 皆為啟動前即結束的 initContainer），無跨 container
+      # 根治。此 pod 只有一個常駐 container（litellm-proxy；run-prisma-migrate
+      # 是啟動前即結束的 initContainer），無跨 container
       # 行程可見性的副作用。
       shareProcessNamespace: true
       automountServiceAccountToken: false
@@ -69,45 +68,11 @@ spec:
       terminationGracePeriodSeconds: 80
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
+        runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
-      # litellm-non_root image 有 node 但無 npm（官方說 v1.84.2 恢復，但 main-stable 一直沒跟上：
-      # 2026-07-02 實測無，2026-10-30 對 v1.106.6 重測仍無）；prisma-python 執行 migrate 時偵測不到 npm 會 fallback 去
-      # bootstrap 整套 nodeenv（下載 ~450MB 到 /tmp，每個 pod 各自重下載一次，撐爆 emptyDir
-      # 被 kubelet evict）。這裡預先把 node:22-slim 的 npm（僅 18MB，image layer 由節點快取、
-      # 非每次網路重下載）複製進共用 volume，main container 用 PATH 指到它，
-      # prisma-python 偵測到 npm 存在就不會走 nodeenv fallback。
       initContainers:
-        - name: install-npm
-          image: node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
-          command:
-            - sh
-            - -c
-            - |
-              set -ex
-              rm -rf /npm-runtime/lib /npm-runtime/bin
-              mkdir -p /npm-runtime/lib/node_modules /npm-runtime/bin
-              cp -r /usr/local/lib/node_modules/npm /npm-runtime/lib/node_modules/npm
-              ln -sf ../lib/node_modules/npm/bin/npm-cli.js /npm-runtime/bin/npm
-              ln -sf ../lib/node_modules/npm/bin/npx-cli.js /npm-runtime/bin/npx
-              chmod -R a+rX /npm-runtime/lib /npm-runtime/bin
-          volumeMounts:
-            - name: npm-runtime
-              mountPath: /npm-runtime
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-            readOnlyRootFilesystem: true
-          resources:
-            requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
         - name: run-prisma-migrate
           # 官方 migration job 的做法（docs.litellm.ai/docs/proxy/prod「Run migrations from the Helm
           # PreSync hook」）：跑 `litellm --skip_server_startup`，serving pod 設
@@ -127,7 +92,7 @@ spec:
           # 索引建不起來會非 0 結束（Init:Error，比悄悄少索引好查）。
           #
           # 2026-07-23 事故（保留這個 initContainer 的理由）：main container 預設
-          # DISABLE_SCHEMA_UPDATE=true（non_root image 內建值），只偵測 schema 落差、不套用。
+          # DISABLE_SCHEMA_UPDATE=true（當時映像的內建值），只偵測 schema 落差、不套用。
           # renovate 升版 digest 帶入新欄位後，DB 卡在缺欄位狀態近 2 天，背景 job 每 ~30s 噴
           # ERROR（reset_budget_job / tool_registry_writer 等）。所以 migration 必須由這個
           # initContainer 負責，而它的 DISABLE_SCHEMA_UPDATE 必須明確設成 false（見下方 env）。
@@ -136,7 +101,7 @@ spec:
           # image digest 用 YAML anchor 與下方 main container 共用同一個值（非各自複製一份字串），
           # 結構上就不可能兩處各改各的、漂到不同版本——同一份 migrations 才對得上同一個 DB 狀態。
           # Re-pin 時只需改這一處，tag 與 digest 一起改（拉映像只看 digest，tag 是給人和工具讀版本的）。
-          image: &litellm_image ghcr.io/berriai/litellm-non_root:v1.108.36@sha256:dbce13b4d48070bb90823b42ad8658dd3338af25839994583dd8f8925e92f927
+          image: &litellm_image ghcr.io/berriai/litellm:v1.116.0@sha256:3da50b8ad7c69c7188b1da1bde3c42f0b60d87abdf4d931a374e916dfc041c31
           args:
             - --skip_server_startup
           securityContext:
@@ -147,10 +112,7 @@ spec:
             # 同 main container 的理由。
             readOnlyRootFilesystem: false
           env:
-            # 讓 prisma-python 找到 install-npm initContainer 準備好的 npm（同 main container）
-            - name: PATH
-              value: "/npm-runtime/bin:/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin"
-            # image 內建 DISABLE_SCHEMA_UPDATE=true；這個容器就是負責 migrate 的那一個，必須關掉，
+            # 這個容器就是負責 migrate 的那一個，明確設成 false，
             # 否則 `litellm --skip_server_startup` 只會做 schema 落差偵測、什麼都不套用。
             - name: DISABLE_SCHEMA_UPDATE
               value: "false"
@@ -177,24 +139,15 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            - name: npm-runtime
-              mountPath: /npm-runtime
-              readOnly: true
       containers:
         - name: litellm-proxy
-          # litellm-non_root 變體（非一般 litellm image）：一般 image 的 prisma engine binary 只
-          # 烘焙在 /root/.cache（mode 700），UID 1000 連目錄都進不去，HOME 又無對應 passwd entry
-          # → prisma migrate mkdir /.cache 被拒 → query engine 起不來 → CrashLoop，連帶卡死
-          # litellm-seed-models PostSync hook、拖垮整個 ArgoCD sync（2026-07-02 事故，一般 image
-          # digest bump 觸發）。non_root 變體官方烘焙 HOME=/app、PRISMA_BINARY_CACHE_DIR、
-          # XDG_CACHE_HOME 於 /app（755，任何 UID 可讀）+ PRISMA_OFFLINE_MODE=true（不需執行期
-          # 下載）；UID 1000 零額外設定即可用。勿改回一般 litellm image。
-          # 版本線是上游的 LTS 1.108（試行到 2026-12-31，之後是否延續看上游公告）。1.111 起不再發
-          # non_root 變體，跨過去要改用標準映像，執行帳號與啟動方式一起驗。公開 image，無需 pull secret。
+          # 官方標準映像（1.111 起唯一發佈的變體），預設使用者 65532，prisma client 與引擎在建置時
+          # 已產生於 /opt/prisma，執行期不需 npm 也不下載。1.110 以前的同名映像以 root 執行，回退到
+          # 舊版要連同映像名與執行帳號一起改回。公開 image，無需 pull secret。
           # Re-pin 前驗簽章（keyless）：
           #   cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
           #     --certificate-identity https://github.com/BerriAI/project-releaser/.github/workflows/release.yml@refs/heads/main \
-          #     ghcr.io/berriai/litellm-non_root@<digest>
+          #     ghcr.io/berriai/litellm@<digest>
           # YAML anchor 共用上方 run-prisma-migrate initContainer 的同一個值（見該處註解）。
           image: *litellm_image
           args:
@@ -229,14 +182,10 @@ spec:
           env:
             - name: LITELLM_LOG
               value: "ERROR"
-            # non_root image 內建預設值就是 "true"；顯式寫出來讓「schema migration 職責
-            # 屬於上方 run-prisma-migrate（官方 migration job）initContainer，main container 只偵測不套用」這件事
-            # 不依賴 image 的隱性預設（未來若官方換了預設值不會靜默改變行為）。
+            # image 不帶這個變數。schema migration 屬於上方 run-prisma-migrate（官方 migration job）
+            # initContainer，main container 只偵測不套用，拿掉這行兩個副本會各自 migrate。
             - name: DISABLE_SCHEMA_UPDATE
               value: "true"
-            # 讓 prisma-python 找到 install-npm initContainer 準備好的 npm（見上）
-            - name: PATH
-              value: "/npm-runtime/bin:/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin"
             # 叢集 pod 沒有全域 IPv6（只有 fe80）。上游 DNS 含 AAAA 時，openai SDK 經
             # getaddrinfo 拿到 AAAA-only、或先連 AAAA 卻沒有 IPv6 路由時丟 Connection
             # error；LiteLLM 映成 HTTP 500 OpenAIException，Fallbacks=None → backend
@@ -246,11 +195,10 @@ spec:
             # backup 也摘掉）、也不是恢復 cooldown／靜默 vendor fallback。
             #
             # Python 啟動時若 sys.path 上有 sitecustomize.py 會自動 import。k8s env
-            # 會整段蓋掉 image 的 PYTHONPATH，無法在 YAML 展開 image 原值；此 image
-            # 以 /app/.venv 提供套件（PATH 已指過去），Deployment 先前也未設
-            # PYTHONPATH。若未來 image 真的依賴既有 PYTHONPATH，用 : 串接保留。
+            # 會整段蓋掉 image 的 PYTHONPATH（image 設 /app），無法在 YAML 展開原值，
+            # 所以兩段一起寫。
             - name: PYTHONPATH
-              value: "/etc/litellm-ipv4"
+              value: "/etc/litellm-ipv4:/app"
             - name: LITELLM_MASTER_KEY
               valueFrom:
                 secretKeyRef:
@@ -343,9 +291,6 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
-            - name: npm-runtime
-              mountPath: /npm-runtime
-              readOnly: true
       volumes:
         - name: litellm-config
           configMap:
@@ -358,6 +303,3 @@ spec:
           # sqlite cache 等落地檔案，實測穩定於 ~190Mi，給到 256Mi 留餘裕（2026-07-02）。
           emptyDir:
             sizeLimit: 256Mi
-        - name: npm-runtime
-          emptyDir:
-            sizeLimit: 64Mi

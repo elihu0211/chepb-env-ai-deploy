@@ -782,3 +782,17 @@ applies-to: staging, prod
 - 背景：`chepb.gov.tw` 次要 DNS 的 DNSSEC 簽章過期，會驗簽章的解析器時好時壞。smoke test 從公網網址打 prod，解析失敗會被判成退步並自動回退好的版本。
 - 決定：只有名稱解析失敗（`socket.gaierror`）算未驗證，exit 5、不回退。連線被拒、逾時與 HTTP 錯誤仍算退步。同一輪另一項有真的退步時照常回退。
 - 被否決：用 `--resolve` 或寫死 IP 繞過 DNS（使用者看到的正是經 DNS 的路徑，IP 換了也不會發現）。
+
+## D51 LiteLLM 改用官方標準映像
+
+- 狀態：提議中（2027-01-02）；等下一個 LTS 版本出來、換上它的版本號並實際啟動驗證後才合併
+- 背景：上游 1.111 起只發佈 `ghcr.io/berriai/litellm`，不再發 `litellm-non_root`。目前的 1.108 LTS 公布支援到約 2027-02-10。
+- 決定：
+  1. 映像換成標準映像，執行帳號改為它的預設 65532。
+  2. 移除補裝 npm 的 initContainer：標準映像在建置時已產生 prisma client 與引擎，官方映像本身不帶 npm。
+  3. `PYTHONPATH` 寫成 `/etc/litellm-ipv4:/app`，只寫前者會蓋掉 image 的值。
+- 待驗：migration initContainer 以 65532 完成、proxy 啟動（1.110 起路由不接受的設定會讓啟動失敗）、主備援與健康檢查路由、系統設定頁新增與修改模型（1.116 起送 `null` 不再清除欄位）、回退到舊映像接上已 migrate 的資料庫。
+- 被否決：
+  - 直接升到週版：不是 LTS。
+  - 在 1.108 換標準映像：該版標準映像以 root 執行，不符 `restricted`。
+  - 換成 Bifrost：開源版沒有文件記載的主動健康檢查，應用端的管理 API 呼叫要重寫。
